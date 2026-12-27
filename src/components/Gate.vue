@@ -5,7 +5,7 @@
       杭州创营
       <text class="brand-subtitle">OPC 社区</text>
     </view>
-    <view class="panel">
+    <view class="panel entrance">
       <image src="/static/art/lake.png" mode="aspectFill" class="gate-image" />
       <view v-if="phase === 'init'" class="empty">正在打开社区…</view>
       <view v-else-if="phase === 'offline'" class="access">
@@ -23,6 +23,9 @@
       </view>
       <view v-else class="access">
         <template v-if="isShared">
+          <!-- #ifdef H5 -->
+          <view class="welcome">欢迎来到杭州创营</view>
+          <!-- #endif -->
           <view class="row modes">
             <button
               class="join-mode"
@@ -226,6 +229,9 @@ async function enter(demo?: string) {
   font-size: 26rpx;
 }
 /* #ifdef H5 */
+.welcome {
+  display: none;
+}
 .gate.shared {
   padding: calc(28px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
 }
@@ -325,6 +331,102 @@ async function enter(demo?: string) {
   }
   .shared .access {
     padding: 28px;
+  }
+}
+@media screen and (min-width: 960px) {
+  .gate,
+  .gate.shared {
+    position: relative;
+    display: grid;
+    grid-template-columns: 51% 49%;
+    grid-template-rows: 1fr auto 1fr;
+    width: min(1072px, 92vw);
+    max-width: none;
+    min-height: min(684px, 82vh);
+    margin: max(28px, calc((100vh - min(684px, 82vh)) / 2)) auto 28px;
+    padding: 0;
+    border: 1px solid #e2eae4;
+    border-radius: 24px;
+    background: white;
+    box-shadow: 0 18px 66px #234c3610;
+    overflow: hidden;
+  }
+  .gate::before {
+    content: '';
+    position: absolute;
+    inset: 0 49% 0 0;
+    background: #1b4737 url('./web/studio-window.webp') center 56% / cover no-repeat;
+  }
+  .gate .brand,
+  .gate .entrance,
+  .gate :deep(.install-guide) {
+    grid-column: 2;
+    margin: 0 auto;
+    width: calc(100% - 104px);
+    max-width: 376px;
+    min-width: 0;
+  }
+  .gate .brand,
+  .gate.shared .brand {
+    align-self: end;
+    gap: 10px;
+    font-size: 21px;
+    margin: 40px auto 30px;
+  }
+  .gate .brand-img,
+  .gate.shared .brand-img {
+    height: 40px;
+    width: 40px;
+    border-radius: 12px;
+  }
+  .gate .entrance,
+  .gate.shared .entrance {
+    overflow: visible;
+    border-radius: 0;
+    box-shadow: none;
+    margin-bottom: 24px;
+  }
+  .gate .gate-image {
+    display: none;
+  }
+  .gate .welcome {
+    display: block;
+    font-size: 25px;
+    color: #172d23;
+    font-weight: 680;
+    margin: 0 0 20px;
+  }
+  .gate .access {
+    padding: 0;
+  }
+  .gate .modes {
+    background: #f1f5f2;
+  }
+  .gate .info {
+    font-size: 14px;
+    line-height: 1.8;
+    color: #61716a;
+    padding: 16px 0 4px;
+  }
+  .gate .field {
+    background: #f9fbfa;
+    height: 48px;
+    margin-top: 14px;
+    font-size: 15px;
+  }
+  .gate .primary {
+    margin-top: 22px;
+    height: 48px;
+    background: #126b50;
+    border-radius: 11px;
+    font-size: 16px;
+  }
+  .gate .primary:hover {
+    background: #0d563f;
+  }
+  .gate :deep(.install-guide) {
+    align-self: start;
+    padding-bottom: 40px;
   }
 }
 /* #endif */

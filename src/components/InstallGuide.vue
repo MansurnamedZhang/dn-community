@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import DnIcon from '@/components/Icon.vue'
+// #ifdef H5
+import { useDesktop } from '@/lib/webLayout'
+import WebIcon from '@/components/web/WebIcon.vue'
+
+const desktop = useDesktop()
+// #endif
 
 const expanded = ref(false)
 const standalone = ref(false)
@@ -52,8 +58,18 @@ async function copyLink() {
       @keydown.enter.prevent="toggle"
       @keydown.space.prevent="toggle"
     >
-      <DnIcon name="house" color="green" :size="32" aria-hidden="true" />
-      添加到手机桌面
+      <!-- #ifdef H5 -->
+      <template v-if="desktop">
+        <WebIcon name="laptop" :size="20" />
+        添加到桌面
+      </template>
+      <template v-else>
+        <!-- #endif -->
+        <DnIcon name="house" color="green" :size="32" aria-hidden="true" />
+        添加到手机桌面
+        <!-- #ifdef H5 -->
+      </template>
+      <!-- #endif -->
       <DnIcon name="chevron-down" color="muted" :size="28" :class="{ up: expanded }" aria-hidden="true" />
     </button>
     <view v-if="standalone || expanded" :class="{ 'panel steps': !standalone }">
@@ -61,6 +77,12 @@ async function copyLink() {
         <view v-if="wechat" class="wechat">
           微信里请先点右上角「…」，选择「在浏览器打开」。也可以复制社区链接，粘贴到浏览器打开。
         </view>
+        <!-- #ifdef H5 -->
+        <view v-if="desktop && !android && !apple" class="step">
+          <text class="platform">电脑浏览器</text>
+          在 Chrome 或 Edge 中打开社区。若地址栏显示安装图标，点击后按提示安装，也可以将社区链接加入书签。
+        </view>
+        <!-- #endif -->
         <view v-if="!android" class="step">
           <text class="platform">iPhone / iPad</text>
           在 Safari 中点「分享」，选择「添加到主屏幕」，再点「添加」。
@@ -145,4 +167,54 @@ async function copyLink() {
 [role='status'] {
   text-align: center;
 }
+/* #ifdef H5 */
+@media screen and (min-width: 960px) {
+  .install-guide {
+    font-size: 13px;
+  }
+  .guide-toggle {
+    gap: 10px;
+    font-size: 14px;
+    color: #126b50;
+  }
+  .account-install {
+    padding: 8px 22px;
+    background: #fff;
+    border: 1px solid #e5eae7;
+    box-shadow: 0 2px 5px rgb(32 58 45 / 3%);
+    border-radius: 16px;
+  }
+  .account-install .guide-toggle {
+    width: 100%;
+    justify-content: flex-start;
+    font-weight: 600;
+    font-size: 15px;
+  }
+  .account-install .guide-toggle :deep(.glyph) {
+    margin-left: auto;
+  }
+  .account-install .steps {
+    border: 0;
+    border-top: 1px solid #e5eae7;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 16px 0;
+    max-width: none;
+  }
+  .platform {
+    margin-bottom: 4px;
+    font-size: 14px;
+  }
+  .step + .step {
+    margin-top: 14px;
+  }
+  .steps .copy-link {
+    border-radius: 10px;
+    min-height: 38px;
+  }
+  .copy-link:hover {
+    background: #e1f1e8;
+  }
+}
+/* #endif */
 </style>

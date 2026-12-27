@@ -2,6 +2,14 @@
 
 首页提供近期活动、公告和分类话题，短图文位于「新鲜动态」。生活办公与日常办公的成员权限一致，正式离开由管理员停用。没有会员卡、付款或强制收集手机号。
 
+## 网页与小程序
+
+- 浏览器窗口宽度达到 960 像素时使用桌面布局。首页「近期日程」的日期栏从今天起显示七天，点击日期可查看当天的活动。下方列出接下来最多三场活动，可以跨周。进入「活动日历」可查看整月，按分类、报名状态或参与情况筛选。
+- 在桌面端按 `Ctrl+K` 或 `⌘K` 搜索活动、话题、动态和成员。成员广场可按技能、兴趣和互助需求查找伙伴。发布时可拖入图片，在详情页按 `Ctrl+Enter` 或 `⌘+Enter` 发送评论。
+- 从「活动日历」导出个人日程时，ICS 文件包含本人发起或已报名、尚未开始的活动。导出后不会自动同步后续变化。
+- 收藏夹仅在当前浏览器按账号保存内容编号。手机网页可从「我的」打开成员广场和收藏夹。列表中的快捷评论草稿在切换账号或刷新页面时清空。
+- 微信小程序和手机网页的活动页默认显示一周。点日历底部的箭头展开或收起整月，左右滑动切换周或月，收起时保留选中的日期。
+
 ## 本地快速开始
 
 安装 Node.js 和 npm。建议使用 Node.js 24.22.0 或更新的 24.x 版本，以满足共享版构建工具的版本要求。克隆仓库后，在项目根目录运行以下命令，安装依赖、构建网页和微信小程序并启动本地服务。
@@ -32,7 +40,7 @@ npm start
 
 ## 目录和数据
 
-- `src/` 是 uni-app、Vue 3 和 TypeScript 前端，编译为 H5 与微信小程序。
+- `src/` 是 uni-app、Vue 3 和 TypeScript 前端，编译为 H5 与微信小程序。网页专用组件和两张 WebP 插画在 `src/components/web/`，两端共用的日历计算在 `src/lib/calendar.ts`。
 - `server/` 是 Node.js 和 SQLite 本地服务，仅监听回环地址。默认库在 `server/data/community.sqlite`，第一次启动时写入 10 个虚构账号、活动和讨论。图片二进制也保存在该库中。请勿提交本地数据库、上传内容、会话、密钥、恢复码或备份。
 - `scripts/art.mjs` 包含可编辑的社区标志、人物头像、杭州骑行等场景插画。图标使用 Lucide，许可见 [docs/LUCIDE-LICENSE](docs/LUCIDE-LICENSE)。这些素材是供讨论的设计稿，尚未采用正式品牌资产。
 - `docs/contract.md` 记录数据结构和接口。`tests/` 包括服务端与浏览器回归，使用独立库。微信模板和样式校验使用 `miniprogram-compiler` 内的 wcc 和 wcsc。
@@ -49,6 +57,10 @@ npm test
 npm run build
 npm run test:mp
 npm run test:ui
+npm run test:calendar
+npm run test:desktop
+npm run build:shared
+npm run test:shared
 ```
 
 浏览器回归使用本机 Chrome。其他安装位置可通过当前终端的 `CHROME_PATH` 指定。若修改插画源，先运行 `npm run assets` 再构建。源代码有改动时，可同时运行 `npm start` 和 `npm run dev` 查看开发版本。

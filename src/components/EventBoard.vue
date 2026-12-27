@@ -7,7 +7,9 @@
         发起活动
       </button>
     </view>
-    <view class="panel calendar"><Schedule :selected="day" @select="selectDay" /></view>
+    <view class="panel calendar">
+      <Schedule :selected="day" @select="selectDay" @month-change="showMonth" />
+    </view>
     <view class="row filters">
       <view
         v-for="(tab, i) in filters"
@@ -42,7 +44,9 @@
       <view>
         {{
           day !== undefined
-            ? '这一天还没有活动'
+            ? mode === 1
+              ? '这一天没有我参与的活动'
+              : '这一天还没有活动'
             : mode === 1
               ? '暂时没有报名或发起的活动'
               : mode === 2
@@ -50,8 +54,8 @@
                 : '还没有近期活动'
         }}
       </view>
-      <button class="link" @tap="day !== undefined ? changeMode(0) : go('/pages/write?kind=event')">
-        {{ day !== undefined ? '查看近期活动' : '发起一场活动' }}
+      <button class="link" @tap="day !== undefined ? changeMode(mode) : go('/pages/write?kind=event')">
+        {{ day !== undefined ? '全部日期' : '发起一场活动' }}
       </button>
     </view>
   </view>
@@ -60,6 +64,8 @@
 import { computed, ref } from 'vue'
 import { eventTime, member, state, dayKey, detail, go, now } from '@/lib/store'
 import { active, events, upcoming, cover, status } from '@/lib/events'
+import { monthStart } from '@/lib/calendar'
+import type { Entry } from '@/lib/model'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 const props = defineProps<{ initialDay?: number }>()
@@ -69,27 +75,41 @@ function thumbnail(item: Parameters<typeof cover>[0]) {
   return url.startsWith('/static/art/') ? url.replace('.png', '-thumb.png') : url
 }
 const day = ref(props.initialDay)
+const month = ref<number>()
 const mode = ref(0)
+function showMonth(firstDay?: number) {
+  month.value = firstDay
+  if (firstDay === undefined || mode.value === 1 || day.value !== undefined) return
+  const thisMonth = monthStart(dayKey(now.value))
+  if (firstDay !== thisMonth) mode.value = firstDay < thisMonth ? 2 : 0
+}
 function changeMode(i: number) {
   mode.value = i
   day.value = undefined
 }
 function selectDay(key?: number) {
   day.value = key
-  mode.value = key !== undefined && key < dayKey(now.value) ? 2 : 0
+  if (mode.value !== 1 && key !== undefined) mode.value = key < dayKey(now.value) ? 2 : 0
 }
+const mine = (e: Entry) => e.attendees.includes(state.me.id) || e.authorId === state.me.id
 const visible = computed(() => {
   if (day.value !== undefined)
     return events.value
-      .filter((e) => dayKey(e.startsAt!) === day.value && !e.cancelled)
+      .filter((e) => dayKey(e.startsAt!) === day.value && !e.cancelled && (mode.value !== 1 || mine(e)))
       .sort((a, b) => a.startsAt! - b.startsAt!)
-  if (mode.value === 1)
-    return events.value
-      .filter((e) => e.attendees.includes(state.me.id) || e.authorId === state.me.id)
-      .sort((a, b) => b.startsAt! - a.startsAt!)
-  if (mode.value === 2)
-    return events.value.filter((e) => !active(e)).sort((a, b) => b.startsAt! - a.startsAt!)
-  return upcoming.value
+  const list =
+    mode.value === 0
+      ? upcoming.value
+      : events.value
+          .filter((e) => (mode.value === 1 ? mine(e) : !active(e)))
+          .sort((a, b) => b.startsAt! - a.startsAt!)
+  const start = month.value
+  if (start === undefined) return list
+  const end = monthStart(start, 1)
+  return list.filter((e) => {
+    const key = dayKey(e.startsAt!)
+    return key >= start && key < end
+  })
 })
 </script>
 <style scoped>
@@ -103,7 +123,7 @@ const visible = computed(() => {
   gap: 6rpx;
 }
 .calendar {
-  padding: 28rpx;
+  padding: 20rpx 28rpx 0;
 }
 .filters {
   gap: 38rpx;

@@ -2,6 +2,12 @@
 import { onUnmounted, ref, watch } from 'vue'
 import { act, now, toast } from '@/lib/store'
 import DnIcon from '@/components/Icon.vue'
+// #ifdef H5
+import { useDesktop } from '@/lib/webLayout'
+import WebIcon from '@/components/web/WebIcon.vue'
+
+const desktop = useDesktop()
+// #endif
 
 const code = ref('')
 const busy = ref(false)
@@ -60,10 +66,18 @@ function copy() {
       @keydown.enter.prevent="generate"
       @keydown.space.prevent="generate"
     >
+      <!-- #ifdef H5 -->
+      <WebIcon v-if="desktop" name="monitor-smartphone" :size="20" />
+      <!-- #endif -->
       {{ busy ? '正在生成登录码…' : code ? '重新生成登录码' : '在另一台设备登录' }}
       <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
     </button>
-    <view class="device-info">
+    <!-- #ifdef H5 -->
+    <view v-if="desktop" class="device-info">
+      在另一台设备上打开社区，选择「成员登录」并输入这里生成的个人登录码。本机将保持登录。
+    </view>
+    <!-- #endif -->
+    <view class="device-info mobile-info">
       从微信切换到 Safari、桌面应用或其他设备时，打开社区，选择「成员登录」并输入个人登录码。本机将保持登录。
     </view>
     <template v-if="code">
@@ -130,4 +144,45 @@ function copy() {
 .privacy {
   color: #365e4b;
 }
+/* #ifdef H5 */
+@media screen and (min-width: 960px) {
+  .device {
+    margin-top: 20px;
+    padding: 14px 22px 20px;
+  }
+  .device-generate {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 10px;
+    font-size: 15px;
+    color: #126b50;
+  }
+  .device-generate :deep(.glyph) {
+    margin-left: auto;
+    transition: transform 150ms ease;
+  }
+  .device-generate:hover :deep(.glyph) {
+    transform: translateX(3px);
+  }
+  .device-info,
+  .privacy {
+    font-size: 13px;
+    line-height: 1.7;
+  }
+  .mobile-info {
+    display: none;
+  }
+  .issued {
+    margin: 16px 0 10px;
+    padding: 4px 16px;
+  }
+  .device-code {
+    font-size: 19px;
+    letter-spacing: 2px;
+  }
+  .device-copy:hover {
+    text-decoration: underline;
+  }
+}
+/* #endif */
 </style>

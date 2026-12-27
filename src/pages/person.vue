@@ -4,6 +4,15 @@ import { onLoad } from '@dcloudio/uni-app'
 import { back, detail, img, phase, state, timeAgo } from '@/lib/store'
 import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
+// #ifdef H5
+import { useDesktop } from '@/lib/webLayout'
+import PageBar from '@/components/web/PageBar.vue'
+import WebIcon from '@/components/web/WebIcon.vue'
+
+const desktop = useDesktop()
+const icons = { event: 'calendar-days', topic: 'messages-square', note: 'image' }
+const selected = ref('全部')
+// #endif
 
 const id = ref('')
 onLoad((query) => {
@@ -12,27 +21,68 @@ onLoad((query) => {
 const user = computed(() => state.members.find((item) => item.id === id.value))
 const entries = computed(() => state.entries.filter((item) => item.authorId === id.value))
 const kinds = { event: '活动', topic: '话题', note: '动态' }
+const publications = computed(() => {
+  // #ifdef H5
+  if (desktop.value && selected.value !== '全部')
+    return entries.value.filter((item) => kinds[item.kind] === selected.value)
+  // #endif
+  return entries.value
+})
 </script>
 
 <template>
+  <!-- #ifdef H5 -->
+  <PageBar title="成员主页" />
+  <!-- #endif -->
   <view class="page person">
     <template v-if="user">
       <ProfileCard :user="user" :editable="user.id === state.me.id" />
-      <view class="section-title heading">
-        发布记录
-        <text class="hint">{{ entries.length }}</text>
-      </view>
-      <view v-if="!entries.length" class="panel empty">暂时没有发布内容</view>
-      <view v-else class="panel publications">
-        <view v-for="item in entries" :key="item.id" class="row publication" @tap="detail(item.id)">
-          <image v-if="item.images.length" class="cover" :src="img(item.images[0])" mode="aspectFill" />
-          <view class="summary">
-            <view class="subject">{{ item.title || item.body }}</view>
-            <view class="hint">
-              {{ kinds[item.kind] }} · {{ item.category }} · {{ timeAgo(item.createdAt) }}
-            </view>
+      <view class="activity">
+        <view class="between">
+          <view class="section-title heading">
+            发布记录
+            <text class="hint">{{ publications.length }}</text>
           </view>
-          <DnIcon name="chevron-right" color="muted" :size="32" />
+          <!-- #ifdef H5 -->
+          <view v-if="desktop && entries.length" class="row filters">
+            <button
+              v-for="label in ['全部', ...Object.values(kinds)]"
+              :key="label"
+              role="button"
+              tabindex="0"
+              :class="{ selected: label === selected }"
+              :aria-pressed="label === selected"
+              @tap="selected = label"
+              @keydown.enter.prevent="selected = label"
+              @keydown.space.prevent="selected = label"
+            >
+              {{ label }}
+            </button>
+          </view>
+          <!-- #endif -->
+        </view>
+        <view v-if="!publications.length" class="panel empty">
+          <!-- #ifdef H5 -->
+          <view v-if="desktop" class="row placeholder"><WebIcon name="inbox" :size="24" /></view>
+          <!-- #endif -->
+          暂时没有发布内容
+        </view>
+        <view v-else class="panel publications">
+          <view v-for="item in publications" :key="item.id" class="row publication" @tap="detail(item.id)">
+            <image v-if="item.images.length" class="cover" :src="img(item.images[0])" mode="aspectFill" />
+            <!-- #ifdef H5 -->
+            <view v-else-if="desktop" class="row fallback" :class="item.kind">
+              <WebIcon :name="icons[item.kind]" :size="22" />
+            </view>
+            <!-- #endif -->
+            <view class="summary">
+              <view class="subject">{{ item.title || item.body || '图片分享' }}</view>
+              <view class="hint">
+                {{ kinds[item.kind] }} · {{ item.category }} · {{ timeAgo(item.createdAt) }}
+              </view>
+            </view>
+            <DnIcon name="chevron-right" color="muted" :size="32" />
+          </view>
         </view>
       </view>
     </template>
@@ -76,4 +126,94 @@ const kinds = { event: '活动', topic: '话题', note: '动态' }
   margin-bottom: 10rpx;
   font-weight: 600;
 }
+/* #ifdef H5 */
+@media screen and (min-width: 960px) {
+  .person {
+    width: min(1120px, 100% - 64px);
+    max-width: none;
+    padding: 28px 0 64px;
+    display: grid;
+    grid-template-columns: minmax(280px, 31%) minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .person > .empty {
+    grid-column: 1 / -1;
+    cursor: pointer;
+  }
+  .heading {
+    margin: 0;
+    font-size: 20px;
+  }
+  .heading .hint {
+    font-size: 15px;
+    font-weight: 500;
+    margin-left: 4px;
+  }
+  .activity > .between {
+    min-height: 36px;
+    margin: 0 0 18px;
+  }
+  .filters {
+    gap: 4px;
+  }
+  .filters button {
+    padding: 0 14px;
+    line-height: 34px;
+    border-radius: 9px;
+    color: #607169;
+    font-size: 14px;
+  }
+  .filters .selected,
+  .filters button:hover {
+    color: #126b50;
+    background: #e4f1ea;
+  }
+  .filters .selected {
+    font-weight: 600;
+  }
+  .publications {
+    padding: 0;
+    overflow: hidden;
+  }
+  .publication {
+    padding: 20px 24px;
+    cursor: pointer;
+  }
+  .publication:hover {
+    background: #f5faf7;
+  }
+  .subject {
+    font-size: 16px;
+    margin: 0 0 6px;
+  }
+  .cover,
+  .fallback,
+  .placeholder {
+    width: 54px;
+    height: 54px;
+    border-radius: 12px;
+    flex-shrink: 0;
+    margin-right: 16px;
+    justify-content: center;
+    background: #ecf5ef;
+    color: #126b50;
+  }
+  .fallback.topic {
+    color: #735da0;
+    background: #f4f0fc;
+  }
+  .fallback.note {
+    color: #b0742f;
+    background: #fcf4e6;
+  }
+  .activity .empty {
+    padding: 82px 24px;
+  }
+  .placeholder {
+    margin: 0 auto 14px;
+    border-radius: 50%;
+  }
+}
+/* #endif */
 </style>

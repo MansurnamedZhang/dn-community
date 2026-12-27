@@ -1,6 +1,9 @@
 <template>
+  <!-- #ifdef H5 -->
+  <PageBar :title="entry ? labels[entry.kind] + '详情' : '社区详情'" />
+  <!-- #endif -->
   <view v-if="entry" class="page detail">
-    <view class="panel">
+    <view class="panel story" :class="{ event: isEvent }">
       <view class="between header">
         <view class="row author" @tap="person(entry.authorId)">
           <Avatar :user="member(entry.authorId)" :size="78" />
@@ -12,7 +15,9 @@
         <text class="tag">{{ entry.category }}</text>
       </view>
       <view v-if="entry.title" class="title headline">{{ entry.title }}</view>
-      <view v-if="entry.body" class="copy"><text user-select>{{ entry.body }}</text></view>
+      <view v-if="entry.body" class="copy">
+        <text user-select>{{ entry.body }}</text>
+      </view>
       <view v-if="photos.length" class="row gallery">
         <image
           v-for="(src, i) in photos"
@@ -33,6 +38,20 @@
             <DnIcon name="message-circle" color="green" :size="34" />
             <text>{{ isEvent ? '讨论' : '评论' }} {{ replies.length }}</text>
           </view>
+          <!-- #ifdef H5 -->
+          <button
+            class="row action save-entry"
+            v-bind="keyboardButton"
+            :class="{ saved }"
+            :aria-pressed="saved"
+            :aria-label="saved ? '取消收藏' : '收藏'"
+            title="仅保存在本机浏览器"
+            @tap="toggleSaved(entry.id)"
+          >
+            <WebIcon :name="saved ? 'bookmark-check' : 'bookmark'" :size="18" />
+            <text class="desktop">{{ saved ? '已收藏' : '收藏' }}</text>
+          </button>
+          <!-- #endif -->
         </view>
         <view class="row tools">
           <text v-if="!mine" @tap="report('')">举报</text>
@@ -41,7 +60,7 @@
       </view>
     </view>
 
-    <view v-if="isEvent" class="panel">
+    <view v-if="isEvent" class="panel schedule">
       <view class="between">
         <text class="section-title">活动安排</text>
         <text class="tag" :class="{ closed: closedLabel }">
@@ -67,6 +86,11 @@
         <text>已报名 {{ entry.attendees.length }} / {{ entry.capacity }} 人</text>
         <text v-if="joined && !entry.cancelled" class="tag">我已报名</text>
       </view>
+      <!-- #ifdef H5 -->
+      <view v-if="entry.capacity" class="desktop occupancy">
+        <view :style="{ width: Math.min(100, (entry.attendees.length / entry.capacity) * 100) + '%' }" />
+      </view>
+      <!-- #endif -->
       <view v-if="attendees.length" class="attendees">
         <view v-for="user in attendees" :key="user.id" class="attendee" @tap="person(user.id)">
           <Avatar :user="user" :size="76" />
@@ -90,7 +114,34 @@
       <view v-if="canManage && !entry.cancelled && !started" class="cancel" @tap="cancelEvent">取消活动</view>
     </view>
 
-    <view id="discussion" class="panel">
+    <!-- #ifdef H5 -->
+    <view v-else class="desktop more">
+      <view class="panel">
+        <view class="section-title">关于作者</view>
+        <button class="row profile" @tap="person(entry.authorId)">
+          <Avatar :user="author" :size="84" />
+          <view class="identity">
+            <view class="name">{{ author.name }}</view>
+            <view class="hint">查看成员主页</view>
+          </view>
+          <WebIcon name="chevron-right" :size="18" />
+        </button>
+        <view v-if="author.bio" class="bio">{{ author.bio }}</view>
+        <view v-if="author.tags.length" class="row interests">
+          <text v-for="tag in author.tags" :key="tag" class="tag">{{ tag }}</text>
+        </view>
+      </view>
+      <view v-if="related.length" class="panel">
+        <view class="section-title">更多{{ labels[entry.kind] }}</view>
+        <button v-for="item in related" :key="item.id" class="suggestion" @tap="detail(item.id)">
+          <view class="excerpt">{{ item.title || item.body }}</view>
+          <view class="hint cut">{{ item.category }} · {{ member(item.authorId).name }}</view>
+        </button>
+      </view>
+    </view>
+    <!-- #endif -->
+
+    <view id="discussion" class="panel discussion">
       <view class="section-title">
         {{ isEvent ? '活动讨论' : '评论' }}
         <text class="hint">{{ replies.length }}</text>
@@ -101,19 +152,28 @@
         </text>
         <text class="link" @tap="replyTo = ''">取消回复</text>
       </view>
-      <textarea
-        v-if="reportTarget === null"
-        v-model="draft"
-        class="field comment"
-        :focus="focused"
-        :maxlength="500"
-        :disabled="busy"
-        :cursor-spacing="80"
-        @blur="focused = false"
-        :placeholder="replyTo ? '写下你的回复…' : isEvent ? '想问问发起人，或和大家聊聊…' : '写下你的评论…'"
-      />
+      <!-- #ifdef H5 -->
+      <view v-send-shortcut>
+        <!-- #endif -->
+        <textarea
+          v-if="reportTarget === null"
+          v-model="draft"
+          class="field comment"
+          :focus="focused"
+          :maxlength="500"
+          :disabled="busy"
+          :cursor-spacing="80"
+          @blur="focused = false"
+          :placeholder="replyTo ? '写下你的回复…' : isEvent ? '想问问发起人，或和大家聊聊…' : '写下你的评论…'"
+        />
+        <!-- #ifdef H5 -->
+      </view>
+      <!-- #endif -->
       <view class="between send-row">
         <text class="hint">{{ draft.length }} / 500</text>
+        <!-- #ifdef H5 -->
+        <text class="desktop hint shortcut">Ctrl / ⌘ + Enter 发送</text>
+        <!-- #endif -->
         <button class="primary send" :disabled="busy || !draft.trim()" @tap="send">发送</button>
       </view>
       <view v-if="!replies.length" class="hint first">
@@ -135,7 +195,9 @@
           <view v-if="item.replyTo" class="quote" @tap="scrollToComment(item.replyTo)">
             {{ quote(item.replyTo) }}
           </view>
-          <view class="message"><text user-select>{{ item.body }}</text></view>
+          <view class="message">
+            <text user-select>{{ item.body }}</text>
+          </view>
           <view class="between">
             <text class="hint">{{ timeAgo(item.createdAt) }}</text>
             <view class="row tools">
@@ -168,9 +230,15 @@
       </view>
     </view>
   </view>
-  <view v-else-if="phase !== 'init'" class="page">
+  <view v-else-if="phase !== 'init'" class="page unavailable">
     <view class="empty">
-      {{ phase === 'offline' ? '暂时无法加载，请下拉重试' : '这条内容已删除或暂时不可见' }}
+      <template v-if="phase === 'offline'">
+        <text class="pull-retry">暂时无法加载，请下拉重试</text>
+        <!-- #ifdef H5 -->
+        <button class="desktop secondary" @tap="refresh()">暂时无法加载，点击重试</button>
+        <!-- #endif -->
+      </template>
+      <template v-else>这条内容已删除或暂时不可见</template>
     </view>
     <button class="secondary" @tap="back()">返回</button>
   </view>
@@ -181,6 +249,15 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
+// #ifdef H5
+import PageBar from '@/components/web/PageBar.vue'
+import WebIcon from '@/components/web/WebIcon.vue'
+import { keyboardButton, useDesktop } from '@/lib/webLayout'
+import lake from '@/components/web/lakeside.webp'
+const desktop = useDesktop()
+import { isSaved, toggleSaved } from '@/lib/webSaved'
+import { detail } from '@/lib/store'
+// #endif
 import {
   act,
   back,
@@ -212,13 +289,48 @@ onPullDownRefresh(() => {
 })
 
 const entry = computed(() => state.entries.find((item) => item.id === id.value))
+// #ifdef H5
+const saved = computed(() => isSaved(id.value))
+const author = computed(() => member(entry.value?.authorId || ''))
+const related = computed(() =>
+  state.entries
+    .filter((item) => item.kind === entry.value?.kind && item.id !== id.value)
+    .sort(
+      (a, b) => Number(b.category === entry.value?.category) - Number(a.category === entry.value?.category),
+    )
+    .slice(0, 3),
+)
+// Listen on the DOM element to keep modifier keys and IME composition state.
+const vSendShortcut = {
+  mounted(el: HTMLElement) {
+    el.addEventListener('keydown', sendShortcut)
+  },
+  unmounted(el: HTMLElement) {
+    el.removeEventListener('keydown', sendShortcut)
+  },
+}
+function sendShortcut(event: KeyboardEvent) {
+  if (event.isComposing || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
+  if (!desktop.value) return
+  event.preventDefault()
+  if (!event.repeat && !busy.value && reportTarget.value === null) void send()
+}
+// #endif
 watch(
   () => entry.value?.kind,
   (kind) => {
     if (kind) uni.setNavigationBarTitle({ title: labels[kind] + '详情' })
   },
 )
-const photos = computed(() => entry.value?.images.map(img) || [])
+const photos = computed(
+  () =>
+    entry.value?.images.map((src) => {
+      // #ifdef H5
+      if (desktop.value && src === '/static/art/lake.png') return lake
+      // #endif
+      return img(src)
+    }) || [],
+)
 const mine = computed(() => entry.value?.authorId === state.me.id)
 const admin = computed(() => state.me.role === 'admin')
 const canManage = computed(() => mine.value || admin.value)
@@ -278,17 +390,34 @@ async function removeEntry() {
     ? '活动、报名记录和讨论都将删除，无法恢复。'
     : '内容和所有评论都将删除，无法恢复。'
   if (!(await confirm('删除' + labels[entry.value.kind] + '？', message))) return
-  if (await submit('remove', { entryId: id.value })) back()
+  const stack = getCurrentPages()
+  const original = stack[stack.length - 1]
+  if (await submit('remove', { entryId: id.value })) {
+    const current = getCurrentPages()
+    if (original === current[current.length - 1]) back()
+  }
 }
 
 const replies = computed(() => state.comments.filter((item) => item.entryId === id.value))
 const byId = computed(() => new Map(replies.value.map((item) => [item.id, item])))
+function scrollDiscussion(selector: string, duration: number, offsetTop = 0) {
+  // #ifdef H5
+  // uni.pageScrollTo ignores offsetTop on H5. Respect the sticky header and skip cached pages.
+  if (window.matchMedia('(min-width: 960px)').matches) {
+    const matches = document.querySelectorAll('#' + CSS.escape(selector.slice(1)))
+    const node = Array.from(matches).find((element) => element.getClientRects().length)
+    node?.scrollIntoView({ behavior: duration ? 'smooth' : 'auto', block: 'start' })
+    return
+  }
+  // #endif
+  uni.pageScrollTo({ selector, duration, offsetTop })
+}
 watch(
   () => byId.value.has(highlight.value),
   async (found) => {
     if (!found) return
     await nextTick()
-    uni.pageScrollTo({ selector: '#comment-' + highlight.value, offsetTop: -65, duration: 220 })
+    scrollDiscussion('#comment-' + highlight.value, 220, -65)
   },
 )
 const replyTo = ref('')
@@ -301,13 +430,13 @@ function quote(commentId: string) {
   return parent ? '回复 ' + member(parent.authorId).name + ' · ' + parent.body : '原评论已删除'
 }
 function scrollToComment(commentId: string) {
-  if (byId.value.has(commentId)) uni.pageScrollTo({ selector: '#comment-' + commentId, duration: 200 })
+  if (byId.value.has(commentId)) scrollDiscussion('#comment-' + commentId, 200)
 }
 async function startReply(commentId: string) {
   if (busy.value) return
   replyTo.value = commentId
   await nextTick()
-  uni.pageScrollTo({ selector: '#discussion', duration: 0 })
+  scrollDiscussion('#discussion', 0)
   focused.value = true
 }
 async function send() {
@@ -591,6 +720,318 @@ async function submitReport() {
 .quote,
 .link {
   cursor: pointer;
+}
+.desktop {
+  display: none;
+}
+.save-entry.saved {
+  color: #126b50;
+}
+@media (max-width: 959px) {
+  .save-entry {
+    padding: 12rpx 8rpx;
+  }
+  .actions {
+    flex-wrap: wrap;
+  }
+}
+.more + .discussion {
+  margin-top: 24rpx;
+}
+@media screen and (min-width: 960px) {
+  .desktop {
+    display: flex;
+  }
+  .page.detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 336px;
+    grid-template-rows: max-content 1fr;
+    grid-template-areas: 'story rail' 'discussion rail';
+    align-items: start;
+    gap: 20px 24px;
+    max-width: 1120px;
+    width: calc(100% - 64px);
+    padding: 28px 0 64px;
+    color: #192d26;
+    font-size: 15px;
+  }
+  .detail .panel {
+    min-width: 0;
+    margin: 0;
+    padding: 24px;
+  }
+  .detail .story {
+    grid-area: story;
+    display: flex;
+    flex-direction: column;
+    padding: 30px 32px 16px;
+    overflow: hidden;
+  }
+  .hint {
+    font-size: 13px;
+    font-weight: 400;
+    color: #72827a;
+  }
+  .section-title {
+    font-size: 18px;
+  }
+  .tag {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 7px;
+  }
+  .headline {
+    order: -1;
+    font-size: 27px;
+    letter-spacing: 0.01em;
+    margin: 0 0 18px;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+  .copy {
+    font-size: 16px;
+    color: #293e36;
+    line-height: 1.9;
+    margin-top: 22px;
+    user-select: text;
+  }
+  .gallery {
+    gap: 12px;
+    margin-top: 20px;
+  }
+  .gallery image {
+    cursor: zoom-in;
+    border-radius: 12px;
+  }
+  .photo {
+    height: clamp(150px, 15vw, 218px);
+  }
+  .hero {
+    max-height: 560px;
+  }
+  .hero :deep(div) {
+    background-size: contain !important;
+  }
+  .event .gallery {
+    order: -2;
+    margin: -30px -32px 26px;
+    gap: 4px;
+  }
+  .event .gallery image {
+    border-radius: 0;
+  }
+  .event .hero {
+    max-height: 390px;
+  }
+  .actions {
+    margin-top: 24px;
+    padding-top: 12px;
+    font-size: 14px;
+  }
+  .action {
+    align-items: center;
+    padding: 9px 10px;
+    border-radius: 9px;
+  }
+  .actions > .row:first-child {
+    margin-left: -10px;
+    gap: 4px;
+  }
+  .discuss {
+    margin: 0;
+  }
+  .saved,
+  .action:hover,
+  .profile:hover,
+  .suggestion:hover,
+  .author:hover .name,
+  .attendee:hover,
+  .tools text:hover {
+    color: #126b50;
+  }
+  .action:hover,
+  .quote:hover {
+    background: #edf6f1;
+  }
+  .tools {
+    gap: 15px;
+    font-size: 13px;
+  }
+  .schedule,
+  .more {
+    grid-area: rail;
+    min-width: 0;
+  }
+  .more {
+    flex-direction: column;
+    gap: 18px;
+  }
+  .profile,
+  .suggestion {
+    width: 100%;
+    text-align: left;
+    border-radius: 0;
+  }
+  .profile {
+    margin-top: 18px;
+    gap: 8px;
+  }
+  .bio,
+  .excerpt {
+    overflow-wrap: anywhere;
+    line-height: 1.7;
+    font-size: 14px;
+  }
+  .bio {
+    margin-top: 14px;
+    color: #51645c;
+  }
+  .interests {
+    margin-top: 12px;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .suggestion {
+    padding-top: 14px;
+  }
+  .suggestion + .suggestion {
+    border-top: 1px solid #edf0ec;
+    margin-top: 14px;
+  }
+  .excerpt {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    margin-bottom: 4px;
+    font-weight: 600;
+  }
+  .fact {
+    gap: 10px;
+    margin-top: 21px;
+    font-size: 14px;
+    align-items: flex-start;
+  }
+  .fact .hint {
+    font-size: 12px;
+  }
+  .occupancy {
+    height: 5px;
+    border-radius: 5px;
+    background: #edf2ef;
+    margin-top: 12px;
+  }
+  .occupancy > view {
+    background: #31966f;
+    border-radius: inherit;
+  }
+  .attendees {
+    max-height: 230px;
+    overflow-y: auto;
+  }
+  .join,
+  .buttons button,
+  .send {
+    min-height: 44px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+  .join {
+    margin-top: 22px;
+  }
+  .cancel,
+  .toggle {
+    margin-top: 12px;
+    padding: 4px;
+    font-size: 13px;
+  }
+  .toggle:hover,
+  .cancel:hover,
+  .link:hover {
+    text-decoration: underline;
+  }
+  .detail .discussion {
+    grid-area: discussion;
+    padding: 26px 32px;
+  }
+  .discussion,
+  .reply {
+    scroll-margin-top: 88px;
+  }
+  .discussion .section-title .hint {
+    margin-left: 6px;
+  }
+  .comment,
+  .reason {
+    font-size: 15px;
+    height: 108px;
+    margin-top: 16px;
+    background: #f7f9f8;
+    border: 1px solid #e5eae7;
+    padding: 12px 14px;
+    border-radius: 10px;
+  }
+  .field:focus-within {
+    background: #fff;
+    border-color: #67a38d;
+    box-shadow: 0 0 0 3px #126b5010;
+  }
+  .send-row {
+    margin-top: 12px;
+  }
+  .shortcut {
+    margin: 0 14px 0 auto;
+    font-size: 12px;
+  }
+  .send {
+    width: 92px;
+    min-height: 38px;
+    line-height: 38px;
+    font-size: 14px;
+  }
+  .first {
+    margin: 26px 0 8px;
+  }
+  .reply {
+    padding-top: 20px;
+    margin-top: 16px;
+    gap: 14px;
+  }
+  .reply .name {
+    font-size: 14px;
+    min-width: 0;
+  }
+  .message {
+    margin: 8px 0;
+    line-height: 1.8;
+  }
+  .replying,
+  .quote {
+    padding: 10px 14px;
+    border-left: 3px solid #b2d2c5;
+    font-size: 14px;
+  }
+  .scrim {
+    z-index: 1000;
+  }
+  .detail .dialog {
+    width: 460px;
+    padding: 28px;
+  }
+  .unavailable .pull-retry {
+    display: none;
+  }
+  .unavailable .secondary {
+    margin: auto;
+    max-width: 260px;
+  }
+}
+@media screen and (min-width: 960px) and (min-height: 760px) {
+  .schedule,
+  .more {
+    position: sticky;
+    top: 96px;
+  }
 }
 /* #endif */
 </style>

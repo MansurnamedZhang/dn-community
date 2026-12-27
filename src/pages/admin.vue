@@ -17,6 +17,15 @@ import {
 import type { Member, Report } from '@/lib/model'
 import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
+// #ifdef H5
+import { useDesktop } from '@/lib/webLayout'
+import PageBar from '@/components/web/PageBar.vue'
+import WebIcon from '@/components/web/WebIcon.vue'
+
+const desktop = useDesktop()
+const icons = ['users', 'megaphone', 'flag']
+const status = ref('全部')
+// #endif
 
 const allowed = computed(() => state.me.active && state.me.role === 'admin')
 const tab = ref('成员管理')
@@ -30,7 +39,12 @@ const pending = ref(false)
 const activeCount = computed(() => state.members.filter((user) => user.active).length)
 const members = computed(() => {
   const key = search.value.trim().toLowerCase()
-  return state.members.filter((user) => user.name.toLowerCase().includes(key))
+  return state.members.filter((user) => {
+    // #ifdef H5
+    if (desktop.value && status.value !== '全部' && user.active !== (status.value === '在册')) return false
+    // #endif
+    return user.name.toLowerCase().includes(key)
+  })
 })
 
 watch(
@@ -135,15 +149,21 @@ async function resolve(report: Report, remove: boolean) {
 </script>
 
 <template>
+  <!-- #ifdef H5 -->
+  <PageBar title="社区管理" />
+  <!-- #endif -->
   <view v-if="allowed" class="page admin">
     <view class="row tabs">
       <view
-        v-for="label in tabs"
+        v-for="(label, index) in tabs"
         :key="label"
         class="tab"
         :class="{ selected: tab === label }"
         @tap="tab = label"
       >
+        <!-- #ifdef H5 -->
+        <WebIcon v-if="desktop" :name="icons[index]" :size="18" />
+        <!-- #endif -->
         {{ label }}
         <text v-if="label === '举报处理' && state.reports.length" class="counter">
           {{ state.reports.length }}
@@ -152,9 +172,14 @@ async function resolve(report: Report, remove: boolean) {
     </view>
 
     <template v-if="tab === '成员管理'">
-      <view class="panel block">
+      <view class="panel block invite">
         <view class="between">
-          <view class="section-title">邀请新成员</view>
+          <view class="section-title row">
+            <!-- #ifdef H5 -->
+            <WebIcon v-if="desktop" name="user-plus" color="#126b50" :size="20" />
+            <!-- #endif -->
+            邀请新成员
+          </view>
           <button class="primary compact" :disabled="pending" @tap="generate">生成邀请码</button>
         </view>
         <view class="hint description">
@@ -180,7 +205,26 @@ async function resolve(report: Report, remove: boolean) {
         <view v-if="isShared" class="hint description">
           成员无法登录时，请核实身份后再签发登录码。登录码 10 分钟内有效，使用后其他设备将退出该账号。
         </view>
-        <input v-model="search" class="field search" placeholder="搜索成员昵称" :maxlength="24" />
+        <view class="member-tools">
+          <input v-model="search" class="field search" placeholder="搜索成员昵称" :maxlength="24" />
+          <!-- #ifdef H5 -->
+          <view v-if="desktop" class="row statuses">
+            <button
+              v-for="option in ['全部', '在册', '已停用']"
+              :key="option"
+              role="button"
+              tabindex="0"
+              :aria-pressed="status === option"
+              :class="{ active: status === option }"
+              @tap="status = option"
+              @keydown.enter.prevent="status = option"
+              @keydown.space.prevent="status = option"
+            >
+              {{ option }}
+            </button>
+          </view>
+          <!-- #endif -->
+        </view>
         <view v-if="!members.length" class="empty">没有找到该成员</view>
         <view
           v-for="user in members"
@@ -193,7 +237,7 @@ async function resolve(report: Report, remove: boolean) {
               <Avatar :user="user" :size="80" />
               <view class="identity">
                 <view class="name">{{ user.name }}</view>
-                <view class="hint">
+                <view class="hint" :class="{ inactive: !user.active }">
                   {{ user.role === 'admin' ? '管理员' : user.active ? '在册成员' : '已停用' }}
                 </view>
               </view>
@@ -234,31 +278,44 @@ async function resolve(report: Report, remove: boolean) {
       </view>
     </template>
 
-    <view v-else-if="tab === '社区公告'" class="panel">
-      <view class="between">
-        <view class="section-title">社区公告</view>
-        <text class="hint">{{ announcement.length }}/300</text>
+    <template v-else-if="tab === '社区公告'">
+      <view class="panel announcement">
+        <view class="between">
+          <view class="section-title">社区公告</view>
+          <text class="hint">{{ announcement.length }}/300</text>
+        </view>
+        <textarea
+          v-model="announcement"
+          class="field editor"
+          placeholder="填写面向全体成员的公告"
+          :maxlength="300"
+          :disabled="pending"
+        />
+        <view class="hint">保存后全体成员可见，留空保存可撤下公告。</view>
+        <button
+          class="primary save"
+          :disabled="pending || announcement.trim() === state.announcement"
+          @tap="saveAnnouncement"
+        >
+          {{ announcement.trim() ? '保存公告' : '清空公告' }}
+        </button>
       </view>
-      <textarea
-        v-model="announcement"
-        class="field editor"
-        placeholder="填写面向全体成员的公告"
-        :maxlength="300"
-        :disabled="pending"
-      />
-      <view class="hint">保存后全体成员可见，留空保存可撤下公告。</view>
-      <button
-        class="primary save"
-        :disabled="pending || announcement.trim() === state.announcement"
-        @tap="saveAnnouncement"
-      >
-        {{ announcement.trim() ? '保存公告' : '清空公告' }}
-      </button>
-    </view>
+      <!-- #ifdef H5 -->
+      <view v-if="desktop" class="panel current">
+        <view class="section-title">当前公告</view>
+        <view class="published">{{ state.announcement || '暂未发布公告' }}</view>
+      </view>
+      <!-- #endif -->
+    </template>
 
     <template v-else>
-      <view v-if="!state.reports.length" class="panel empty">暂无待处理的举报</view>
-      <view v-for="report in state.reports" :key="report.id" class="panel block">
+      <view v-if="!state.reports.length" class="panel empty reports">
+        <!-- #ifdef H5 -->
+        <view v-if="desktop" class="row placeholder"><WebIcon name="badge-check" :size="26" /></view>
+        <!-- #endif -->
+        暂无待处理的举报
+      </view>
+      <view v-for="report in state.reports" :key="report.id" class="panel block reports">
         <view class="between">
           <text class="tag">{{ report.commentId ? '评论举报' : '内容举报' }}</text>
           <text class="hint">{{ timeAgo(report.createdAt) }}</text>
@@ -422,4 +479,230 @@ async function resolve(report: Report, remove: boolean) {
   background: #fff1ee;
   color: #b8483d;
 }
+/* #ifdef H5 */
+@media screen and (min-width: 960px) {
+  .admin {
+    width: min(1120px, 100% - 64px);
+    max-width: none;
+    padding: 28px 0 64px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(286px, 30%);
+    align-items: start;
+    gap: 22px;
+    font-size: 15px;
+  }
+  .admin .panel {
+    padding: 24px;
+    margin: 0;
+  }
+  .admin .section-title {
+    font-size: 18px;
+    gap: 10px;
+  }
+  .tabs {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    gap: 12px;
+  }
+  .tab {
+    flex: none;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    line-height: 40px;
+    background: transparent;
+    padding: 0 16px;
+    font-size: 15px;
+    cursor: pointer;
+    color: #56675e;
+    border-radius: 10px;
+  }
+  .tab:hover,
+  .statuses button:hover {
+    background: #edf2ef;
+  }
+  .tab.selected,
+  .statuses .active {
+    background: #dfeee6;
+    color: #126b50;
+    font-weight: 650;
+  }
+  .counter {
+    font-size: 12px;
+    margin: 0;
+    padding: 0 7px;
+    background: #b8483d;
+    color: white;
+    line-height: 19px;
+    border-radius: 12px;
+  }
+  .admin .directory {
+    grid-area: 2 / 1;
+    padding-bottom: 8px;
+  }
+  .description,
+  .admin .hint,
+  .instructions {
+    font-size: 13px;
+    line-height: 1.65;
+  }
+  .member-tools {
+    margin: 18px 0 6px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .search {
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    font-size: 14px;
+  }
+  .field:focus-within {
+    box-shadow: 0 0 0 2px #c4dfd0;
+  }
+  .statuses {
+    gap: 4px;
+  }
+  .statuses button {
+    font-size: 14px;
+    color: #607169;
+    padding: 0 13px;
+    border-radius: 9px;
+    line-height: 34px;
+  }
+  .member {
+    padding: 16px 0;
+    scroll-margin-top: 90px;
+  }
+  .profile {
+    cursor: pointer;
+  }
+  .profile:hover .name {
+    color: #126b50;
+  }
+  .identity {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-left: 14px;
+  }
+  .name {
+    flex: 0 1 46%;
+    margin: 0;
+  }
+  .identity .hint {
+    font-size: 12px;
+    border-radius: 8px;
+    line-height: 24px;
+    padding: 0 9px;
+    color: #126b50;
+    background: #edf6f0;
+  }
+  .identity .inactive {
+    color: #7b645d;
+    background: #f4f1ee;
+  }
+  .compact,
+  .decision,
+  .save {
+    font-size: 14px;
+    border-radius: 9px;
+    padding: 0 16px;
+    line-height: 1.5;
+    min-height: 36px;
+  }
+  .secondary:hover {
+    filter: brightness(0.97);
+  }
+  .invite {
+    grid-area: 2 / 2;
+    display: grid;
+    position: sticky;
+    top: 100px;
+  }
+  .invite > .between:first-child {
+    display: contents;
+  }
+  .invite .primary {
+    order: 1;
+    margin-top: 18px;
+    min-height: 40px;
+  }
+  .invitation {
+    padding: 10px 14px;
+    margin-top: 14px;
+    gap: 8px;
+    border-radius: 10px;
+  }
+  .code {
+    font-family: ui-monospace, monospace;
+    font-size: 17px;
+    letter-spacing: 1px;
+    user-select: all;
+    overflow-wrap: anywhere;
+  }
+  .copy:hover {
+    text-decoration: underline;
+  }
+  .editor {
+    margin: 18px 0 12px;
+    height: 200px;
+    font-size: 15px;
+  }
+  .save {
+    margin: 24px 0 0 auto;
+    width: 126px;
+    min-height: 40px;
+  }
+  .published {
+    margin-top: 14px;
+    color: #54695f;
+    font-size: 14px;
+    line-height: 1.75;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .reports {
+    grid-column: 1 / -1;
+  }
+  .reports.empty {
+    padding: 90px 24px;
+  }
+  .placeholder {
+    margin: 0 auto 14px;
+    border-radius: 50%;
+    width: 56px;
+    height: 56px;
+    justify-content: center;
+    color: #126b50;
+    background: #e5f4ed;
+  }
+  .reason {
+    margin: 18px 0 8px;
+  }
+  .quote {
+    margin: 18px 0;
+    padding: 15px 18px;
+    cursor: pointer;
+  }
+  .quote:hover {
+    background: #edf5ef;
+  }
+  .excerpt {
+    font-size: 14px;
+  }
+  .actions {
+    justify-content: flex-end;
+    gap: 12px;
+  }
+  .decision {
+    flex: none;
+  }
+}
+/* #endif */
 </style>

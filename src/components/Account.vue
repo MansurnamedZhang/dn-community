@@ -7,8 +7,20 @@ import DnIcon from '@/components/Icon.vue'
 // #ifdef H5
 import DeviceCode from '@/components/DeviceCode.vue'
 import InstallGuide from '@/components/InstallGuide.vue'
+import WebIcon from '@/components/web/WebIcon.vue'
+import { useDesktop } from '@/lib/webLayout'
+
+const desktop = useDesktop()
+const emit = defineEmits<{ events: []; navigate: [page: string] }>()
+const icons = { event: 'calendar-days', topic: 'messages-square', note: 'image' }
 // #endif
 
+const heading = computed(() => {
+  // #ifdef H5
+  if (desktop.value) return '我的空间'
+  // #endif
+  return '我的'
+})
 const selected = ref(0)
 const groups = computed(() => {
   const id = state.me.id
@@ -28,6 +40,13 @@ const groups = computed(() => {
   ]
 })
 const current = computed(() => groups.value[selected.value]!)
+// #ifdef H5
+const suggestions = ['浏览活动', '发起活动', '发布话题']
+function openSuggestion() {
+  if (selected.value === 0) return emit('events')
+  go(selected.value === 1 ? '/pages/write?kind=event' : '/pages/write?kind=topic')
+}
+// #endif
 
 function summary(item: Entry) {
   if (item.kind !== 'event')
@@ -56,47 +75,88 @@ async function signOut() {
 </script>
 
 <template>
-  <view class="page">
-    <view class="title heading">我的</view>
-    <ProfileCard :user="state.me" editable />
-    <view v-if="state.me.role === 'admin'" class="panel between management" @tap="go('/pages/admin')">
-      <view class="row action">
-        <DnIcon name="shield-check" color="green" :size="38" />
-        社区管理
+  <view class="page account">
+    <view class="title heading">{{ heading }}</view>
+    <view class="owner">
+      <ProfileCard :user="state.me" editable />
+      <!-- #ifdef H5 -->
+      <view v-if="!desktop" class="row web-links">
+        <button class="row" @tap="emit('navigate', 'members')">
+          <WebIcon name="users" :size="18" />
+          成员广场
+        </button>
+        <button class="row" @tap="emit('navigate', 'saved')">
+          <WebIcon name="bookmark" :size="18" />
+          收藏夹
+        </button>
       </view>
-      <view class="row">
-        <text v-if="state.reports.length" class="pending">{{ state.reports.length }} 条待处理</text>
-        <DnIcon name="chevron-right" color="muted" :size="34" />
-      </view>
-    </view>
-    <view class="panel history">
-      <view class="between">
-        <view
-          v-for="(group, index) in groups"
-          :key="group.label"
-          class="tab"
-          :class="{ active: selected === index }"
-          @tap="selected = index"
-        >
-          {{ group.label }}
-          <text class="count">{{ group.items.length }}</text>
+      <!-- #endif -->
+      <view v-if="state.me.role === 'admin'" class="panel between management" @tap="go('/pages/admin')">
+        <view class="row action">
+          <DnIcon name="shield-check" color="green" :size="38" />
+          社区管理
+        </view>
+        <view class="row">
+          <text v-if="state.reports.length" class="pending">{{ state.reports.length }} 条待处理</text>
+          <DnIcon name="chevron-right" color="muted" :size="34" />
         </view>
       </view>
-      <view v-if="!current.items.length" class="empty">{{ current.empty }}</view>
-      <view v-for="item in current.items" :key="item.id" class="between entry" @tap="detail(item.id)">
-        <view class="main">
-          <view class="subject">{{ item.title || item.body || '图片分享' }}</view>
-          <view class="hint">{{ summary(item) }}</view>
-        </view>
-        <DnIcon name="chevron-right" color="muted" :size="32" />
-      </view>
     </view>
-    <!-- #ifdef H5 -->
-    <template v-if="isShared">
-      <DeviceCode :key="state.me.id" />
-      <InstallGuide />
-    </template>
-    <!-- #endif -->
+    <view class="records">
+      <view class="panel history">
+        <view class="between history-tabs">
+          <view
+            v-for="(group, index) in groups"
+            :key="group.label"
+            class="tab"
+            :class="{ active: selected === index }"
+            @tap="selected = index"
+          >
+            {{ group.label }}
+            <text class="count">{{ group.items.length }}</text>
+          </view>
+        </view>
+        <view v-if="!current.items.length" class="empty">
+          <!-- #ifdef H5 -->
+          <view v-if="desktop" class="row placeholder">
+            <WebIcon :name="selected === 2 ? 'messages-square' : 'calendar-days'" :size="24" />
+          </view>
+          <!-- #endif -->
+          {{ current.empty }}
+          <!-- #ifdef H5 -->
+          <button
+            v-if="desktop"
+            tabindex="0"
+            role="button"
+            class="quick-create"
+            @tap="openSuggestion"
+            @keydown.enter.prevent="openSuggestion"
+            @keydown.space.prevent="openSuggestion"
+          >
+            {{ suggestions[selected] }}
+          </button>
+          <!-- #endif -->
+        </view>
+        <view v-for="item in current.items" :key="item.id" class="between entry" @tap="detail(item.id)">
+          <!-- #ifdef H5 -->
+          <view v-if="desktop" class="row icon" :class="item.kind">
+            <WebIcon :name="icons[item.kind]" :size="19" />
+          </view>
+          <!-- #endif -->
+          <view class="main">
+            <view class="subject">{{ item.title || item.body || '图片分享' }}</view>
+            <view class="hint">{{ summary(item) }}</view>
+          </view>
+          <DnIcon name="chevron-right" color="muted" :size="32" />
+        </view>
+      </view>
+      <!-- #ifdef H5 -->
+      <template v-if="isShared">
+        <DeviceCode :key="state.me.id" />
+        <InstallGuide class="account-install" />
+      </template>
+      <!-- #endif -->
+    </view>
     <button class="row sign-out" @tap="signOut">
       <DnIcon name="log-out" color="muted" :size="32" />
       {{ isShared ? '退出登录' : '切换身份 / 退出登录' }}
@@ -177,4 +237,162 @@ async function signOut() {
   background: transparent;
   line-height: 88rpx;
 }
+/* #ifdef H5 */
+.web-links {
+  gap: 12px;
+  margin-top: 14px;
+}
+.web-links button {
+  gap: 8px;
+  justify-content: center;
+  color: #126b50;
+  background: white;
+  border-radius: 12px;
+  flex: 1;
+  min-height: 46px;
+  font-size: 14px;
+  font-weight: 600;
+}
+@media screen and (min-width: 960px) {
+  .account {
+    display: grid;
+    grid-template-columns: clamp(265px, 33%, 348px) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+    max-width: none;
+    padding: 0;
+  }
+  .heading {
+    align-self: center;
+    margin: 0;
+    font-size: 25px;
+  }
+  .sign-out {
+    grid-area: 1 / 2;
+    justify-self: end;
+    line-height: 38px;
+    padding: 0 12px;
+    gap: 7px;
+    margin: 0;
+    font-size: 13px;
+    border-radius: 9px;
+  }
+  .sign-out:hover {
+    background: #edf0ee;
+    color: #192d26;
+  }
+  .management {
+    padding: 18px;
+    margin-top: 16px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .management:hover {
+    border-color: #bedace;
+    color: #126b50;
+  }
+  .history {
+    max-height: clamp(340px, 52vh, 620px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #cfddd5 transparent;
+    padding: 0;
+    margin: 0;
+  }
+  .history-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: white;
+    justify-content: flex-start;
+    gap: clamp(16px, 2vw, 32px);
+    padding: 0 20px;
+    border-bottom: 1px solid #e5eae7;
+  }
+  .tab {
+    display: flex;
+    align-items: center;
+    height: 58px;
+    padding: 0;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab:hover,
+  .active {
+    color: #126b50;
+  }
+  .active::after {
+    left: 0;
+    width: 100%;
+    margin-left: 0;
+    height: 2px;
+  }
+  .count {
+    margin-left: 7px;
+    padding: 1px 7px;
+    font-size: 12px;
+    background: #f2f5f3;
+    border-radius: 10px;
+  }
+  .active .count,
+  .placeholder {
+    background: #e5f4ed;
+    color: #126b50;
+  }
+  .entry {
+    padding: 18px 20px;
+    border-top: 0;
+    cursor: pointer;
+  }
+  .entry + .entry {
+    border-top: 1px solid #edf0ed;
+  }
+  .entry:hover,
+  .quick-create:hover {
+    background: #f5faf7;
+  }
+  .subject {
+    margin-bottom: 5px;
+    font-size: 15px;
+  }
+  .empty {
+    padding: 60px 24px;
+  }
+  .icon,
+  .placeholder {
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: #ecf5ef;
+    color: #126b50;
+    margin-right: 14px;
+  }
+  .placeholder {
+    width: 54px;
+    height: 54px;
+    margin: 0 auto 14px;
+    border-radius: 50%;
+  }
+  .icon.topic {
+    color: #735da0;
+    background: #f4f0fc;
+  }
+  .icon.note {
+    color: #b0742f;
+    background: #fcf4e6;
+  }
+  .quick-create {
+    width: fit-content;
+    margin: 10px auto 0;
+    padding: 6px 12px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #126b50;
+  }
+  .account-install {
+    margin-top: 14px;
+  }
+}
+/* #endif */
 </style>

@@ -160,6 +160,53 @@ textarea {
   height: calc(130rpx + env(safe-area-inset-bottom));
 }
 /* #ifdef H5 */
+@media screen and (min-width: 960px) {
+  body,
+  uni-page,
+  uni-page-body,
+  uni-page-wrapper {
+    --window-top: 0px !important;
+    background-color: #f5f7f6;
+    color: #192d26;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  uni-page-head {
+    display: none;
+  }
+  uni-button:focus-visible,
+  [tabindex='0']:focus-visible {
+    outline: 3px solid #78bb9d;
+    outline-offset: 2px;
+  }
+  uni-button::after {
+    pointer-events: none;
+  }
+  .web-desk .panel,
+  .page .panel {
+    border: 1px solid #e5eae7;
+    border-radius: 16px;
+    box-shadow: 0 2px 5px rgba(23, 50, 39, 0.025);
+  }
+  .web-desk .primary,
+  .page .primary {
+    background: #126b50;
+  }
+  .web-desk .primary:hover,
+  .page .primary:hover {
+    background: #09583f;
+  }
+  .web-desk uni-button,
+  .web-page-bar uni-button {
+    transition:
+      background-color 0.14s ease,
+      color 0.14s ease,
+      box-shadow 0.14s ease;
+  }
+  .web-desk .tap:hover {
+    opacity: 1;
+  }
+}
 body,
 uni-page-body {
   background: #f6f7f4;

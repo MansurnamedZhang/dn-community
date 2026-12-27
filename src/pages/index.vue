@@ -1,5 +1,15 @@
 <template>
   <Gate v-if="phase !== 'ready' || !state.me.active" />
+  <!-- #ifdef H5 -->
+  <WebDesk
+    v-else-if="desktop"
+    :key="state.me.id"
+    :page="page"
+    :initial-day="focusDay"
+    @navigate="switchTab"
+    @events="openSchedule"
+  />
+  <!-- #endif -->
   <view v-else class="root">
     <view class="top" :style="{ paddingTop: barHeight + 'px' }">
       <view class="header between">
@@ -7,7 +17,12 @@
           <image src="/static/art/mark.png" mode="aspectFit" class="brand-img" />
           <text class="brand">杭州创营</text>
           <text class="opc">OPC 社区</text>
-          <view v-if="isShared" class="sync-state" :class="syncStatus" :aria-label="syncStatus==='live'?'实时连接正常':'正在连接'" />
+          <view
+            v-if="isShared"
+            class="sync-state"
+            :class="syncStatus"
+            :aria-label="syncStatus === 'live' ? '实时连接正常' : '正在连接'"
+          />
         </view>
         <view class="navigation" aria-label="社区导航">
           <view
@@ -76,7 +91,20 @@
       <HomeFeed v-if="page === 'community'" @events="openSchedule" />
       <EventBoard v-else-if="page === 'events'" :initial-day="focusDay" />
       <Inbox v-else-if="page === 'inbox'" />
+      <!-- #ifdef H5 -->
+      <view v-else-if="page === 'members' || page === 'saved'" class="page narrow-web">
+        <button class="row return-account" @tap="switchTab('account')">
+          <WebIcon name="chevron-left" :size="16" />
+          我的
+        </button>
+        <MemberDesk v-if="page === 'members'" />
+        <SavedDesk v-else @navigate="switchTab" @filter="searchCategory" />
+      </view>
+      <Account v-else @navigate="switchTab" />
+      <!-- #endif -->
+      <!-- #ifndef H5 -->
       <Account v-else />
+      <!-- #endif -->
     </view>
     <view class="bottom-space" />
   </view>
@@ -93,6 +121,19 @@ import HomeFeed from '@/components/HomeFeed.vue'
 import EventBoard from '@/components/EventBoard.vue'
 import Inbox from '@/components/Inbox.vue'
 import Account from '@/components/Account.vue'
+// #ifdef H5
+import WebDesk from '@/components/web/WebDesk.vue'
+import MemberDesk from '@/components/web/MemberDesk.vue'
+import SavedDesk from '@/components/web/SavedDesk.vue'
+import WebIcon from '@/components/web/WebIcon.vue'
+import { useDesktop } from '@/lib/webLayout'
+const desktop = useDesktop()
+function searchCategory(name: string) {
+  switchTab('community')
+  searching.value = true
+  query.value = name
+}
+// #endif
 const tabs = [
   { key: 'community', name: '社区', icon: 'house' },
   { key: 'events', name: '活动', icon: 'calendar-days' },
@@ -144,9 +185,31 @@ onShow(() => {
 })
 </script>
 <style scoped>
-.sync-state { width: 13rpx; height: 13rpx; background: #d59339; border-radius: 50%; }
-.sync-state.live { background: #28a17c; }
-.disconnected { padding: 16rpx 32rpx; color: #754614; background: #fff0d5; text-align: center; font-size: 25rpx; }
+/* #ifdef H5 */
+.return-account {
+  gap: 4px;
+  font-size: 14px;
+  color: #126b50;
+  margin-bottom: 16px;
+  padding: 5px 0;
+}
+/* #endif */
+.sync-state {
+  width: 13rpx;
+  height: 13rpx;
+  background: #d59339;
+  border-radius: 50%;
+}
+.sync-state.live {
+  background: #28a17c;
+}
+.disconnected {
+  padding: 16rpx 32rpx;
+  color: #754614;
+  background: #fff0d5;
+  text-align: center;
+  font-size: 25rpx;
+}
 .top {
   background: #fff;
   border-bottom: 1px solid #e6ebe6;

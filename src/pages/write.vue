@@ -1,131 +1,185 @@
 <template>
+  <!-- #ifdef H5 -->
+  <PageBar title="发布" />
+  <!-- #endif -->
   <view v-if="state.me.active" class="page composer">
-    <view class="row kinds">
-      <view
-        v-for="key in kinds"
-        :key="key"
-        class="kind"
-        :class="{ selected: kind === key }"
-        @tap="selectKind(key)"
-      >
-        {{ labels[key] }}
-      </view>
-    </view>
-
-    <view class="panel">
-      <input v-model="title" class="headline" :maxlength="60" :placeholder="titles[kind]" />
-      <textarea
-        v-model="body"
-        class="body"
-        :maxlength="2000"
-        :placeholder="prompts[kind]"
-        :cursor-spacing="48"
-      />
-      <view class="hint count">{{ body.length }} / 2000</view>
-      <view class="row gallery">
-        <view v-for="(path, index) in paths" :key="index" class="tile">
-          <image class="preview" :src="path" mode="aspectFill" @tap="preview(index)" />
-          <view class="discard" @tap="discard(index)">
-            <DnIcon name="x" color="white" :size="28" />
-          </view>
-        </view>
-        <view v-if="paths.length < 3" class="tile add-photo" @tap="choose">
-          <DnIcon name="image-plus" color="green" :size="44" />
-          <text>{{ reading ? '读取中' : '添加图片' }}</text>
-        </view>
-      </view>
-      <view class="hint limits">最多 3 张，单张小于 1.5 MB · JPG / PNG / WebP</view>
-      <view class="section-title category-title">选择分类</view>
-      <view class="row categories">
+    <view class="writing">
+      <view class="row kinds">
         <view
-          v-for="item in categories"
-          :key="item"
-          class="category"
-          :class="{ chosen: category === item }"
-          @tap="pickCategory(item)"
+          v-for="key in kinds"
+          :key="key"
+          class="kind"
+          :class="{ selected: kind === key }"
+          @tap="selectKind(key)"
         >
-          {{ item }}
+          <!-- #ifdef H5 -->
+          <WebIcon class="desktop" :name="kindIcons[key]" :size="18" />
+          <!-- #endif -->
+          {{ labels[key] }}
+        </view>
+      </view>
+
+      <view class="panel editor">
+        <view class="title-row">
+          <input v-model="title" class="headline" :maxlength="60" :placeholder="titles[kind]" />
+          <!-- #ifdef H5 -->
+          <text class="desktop hint">{{ title.length }} / 60</text>
+          <!-- #endif -->
+        </view>
+        <textarea
+          v-model="body"
+          class="body"
+          :maxlength="2000"
+          :placeholder="prompts[kind]"
+          :cursor-spacing="48"
+        />
+        <view class="hint count">{{ body.length }} / 2000</view>
+        <!-- #ifdef H5 -->
+        <view v-photo-drop class="uploads" :class="{ dragging }">
+          <view class="desktop between photo-heading">
+            <text class="section-title">图片</text>
+            <text class="hint">{{ paths.length }} / 3</text>
+          </view>
+          <!-- #endif -->
+          <view class="row gallery">
+            <view v-for="(path, index) in paths" :key="index" class="tile">
+              <image class="preview" :src="path" mode="aspectFill" @tap="preview(index)" />
+              <view class="discard" @tap="discard(index)">
+                <DnIcon name="x" color="white" :size="28" />
+              </view>
+            </view>
+            <view v-if="paths.length < 3" class="tile add-photo" @tap="choose">
+              <DnIcon name="image-plus" color="green" :size="44" />
+              <text>{{ reading ? '读取中' : '添加图片' }}</text>
+            </view>
+            <!-- #ifdef H5 -->
+            <text v-if="!paths.length" class="desktop hint drop-hint">也可将图片拖到这里</text>
+            <!-- #endif -->
+          </view>
+          <view class="hint limits">最多 3 张，单张小于 1.5 MB · JPG / PNG / WebP</view>
+          <!-- #ifdef H5 -->
+        </view>
+        <!-- #endif -->
+        <view class="section-title category-title">选择分类</view>
+        <view class="row categories">
+          <view
+            v-for="item in categories"
+            :key="item"
+            class="category"
+            :class="{ chosen: category === item }"
+            @tap="pickCategory(item)"
+          >
+            {{ item }}
+          </view>
         </view>
       </view>
     </view>
 
-    <view v-if="kind === 'event'" class="panel settings">
-      <view class="between">
-        <text class="section-title">活动安排</text>
-        <text class="hint">北京时间</text>
-      </view>
-      <view class="row label">
-        <DnIcon name="calendar-days" color="green" :size="32" />
-        开始时间
-      </view>
-      <view class="row dates">
-        <picker
-          class="date"
-          mode="date"
-          :value="startDay"
-          :start="today"
-          @change="startDay = $event.detail.value"
-        >
-          <view class="field between">
-            {{ startDay }}
-            <DnIcon name="chevron-down" color="muted" :size="28" />
-          </view>
-        </picker>
-        <picker class="time" mode="time" :value="startTime" @change="startTime = $event.detail.value">
-          <view class="field between">
-            {{ startTime }}
-            <DnIcon name="chevron-down" color="muted" :size="28" />
-          </view>
-        </picker>
-      </view>
-      <view class="between deadline">
-        <text>报名截止</text>
-        <view class="row">
-          <text class="hint">与开始时间相同</text>
-          <switch color="#167450" :checked="sameDeadline" @change="changeDeadline" />
+    <view class="publish-sidebar">
+      <view v-if="kind === 'event'" class="panel settings">
+        <view class="between">
+          <text class="section-title">活动安排</text>
+          <text class="hint">北京时间</text>
         </view>
-      </view>
-      <view v-if="!sameDeadline" class="row dates">
-        <picker
-          class="date"
-          mode="date"
-          :value="endDay"
-          :start="today"
-          :end="startDay"
-          @change="endDay = $event.detail.value"
-        >
-          <view class="field between">
-            {{ endDay }}
-            <DnIcon name="chevron-down" color="muted" :size="28" />
-          </view>
-        </picker>
-        <picker class="time" mode="time" :value="endTime" @change="endTime = $event.detail.value">
-          <view class="field between">
-            {{ endTime }}
-            <DnIcon name="chevron-down" color="muted" :size="28" />
-          </view>
-        </picker>
-      </view>
-      <view class="row label">
-        <DnIcon name="map-pin" color="green" :size="32" />
-        活动地点
-      </view>
-      <input v-model="location" class="field" :maxlength="80" placeholder="集合地点或线上会议方式" />
-      <view class="between capacity">
         <view class="row label">
-          <DnIcon name="users" color="green" :size="32" />
-          报名名额
+          <DnIcon name="calendar-days" color="green" :size="32" />
+          开始时间
         </view>
-        <view class="row">
-          <input v-model="capacity" class="field quota" type="number" :maxlength="3" placeholder="1–500" />
-          <text>人</text>
+        <view class="row dates">
+          <picker
+            class="date"
+            mode="date"
+            :value="startDay"
+            :start="today"
+            @change="startDay = $event.detail.value"
+          >
+            <view class="field between">
+              {{ startDay }}
+              <DnIcon name="chevron-down" color="muted" :size="28" />
+            </view>
+          </picker>
+          <picker class="time" mode="time" :value="startTime" @change="startTime = $event.detail.value">
+            <view class="field between">
+              {{ startTime }}
+              <DnIcon name="chevron-down" color="muted" :size="28" />
+            </view>
+          </picker>
+        </view>
+        <view class="between deadline">
+          <text>报名截止</text>
+          <view class="row">
+            <text class="hint">与开始时间相同</text>
+            <switch color="#167450" :checked="sameDeadline" @change="changeDeadline" />
+          </view>
+        </view>
+        <view v-if="!sameDeadline" class="row dates">
+          <picker
+            class="date"
+            mode="date"
+            :value="endDay"
+            :start="today"
+            :end="startDay"
+            @change="endDay = $event.detail.value"
+          >
+            <view class="field between">
+              {{ endDay }}
+              <DnIcon name="chevron-down" color="muted" :size="28" />
+            </view>
+          </picker>
+          <picker class="time" mode="time" :value="endTime" @change="endTime = $event.detail.value">
+            <view class="field between">
+              {{ endTime }}
+              <DnIcon name="chevron-down" color="muted" :size="28" />
+            </view>
+          </picker>
+        </view>
+        <view class="row label">
+          <DnIcon name="map-pin" color="green" :size="32" />
+          活动地点
+        </view>
+        <input v-model="location" class="field" :maxlength="80" placeholder="集合地点或线上会议方式" />
+        <view class="between capacity">
+          <view class="row label">
+            <DnIcon name="users" color="green" :size="32" />
+            报名名额
+          </view>
+          <view class="row">
+            <input v-model="capacity" class="field quota" type="number" :maxlength="3" placeholder="1–500" />
+            <text>人</text>
+          </view>
+        </view>
+        <view class="hint">可设 1–500 人。发起人如要参加，发布后也需报名。</view>
+      </view>
+      <!-- #ifdef H5 -->
+      <view v-else class="desktop panel draft-card">
+        <view class="section-title">发布预览</view>
+        <view class="row preview-author">
+          <Avatar :user="state.me" :size="72" />
+          <text class="cut">{{ state.me.name }}</text>
+          <text class="tag">{{ category }}</text>
+        </view>
+        <view
+          v-if="title.trim() || kind === 'topic'"
+          class="draft-title"
+          :class="{ placeholder: !title.trim() }"
+        >
+          {{ title.trim() || titles[kind] }}
+        </view>
+        <view class="draft-body" :class="{ placeholder: !body.trim() }">
+          {{ body.trim() || prompts[kind] }}
+        </view>
+        <view v-if="paths.length" class="row preview-images">
+          <image v-for="path in paths" :key="path" :src="path" mode="aspectFill" class="thumbnail" />
         </view>
       </view>
-      <view class="hint">可设 1–500 人。发起人如要参加，发布后也需报名。</view>
+      <!-- #endif -->
+      <button class="primary publish" :disabled="busy || reading" :loading="busy" @tap="publish">
+        <!-- #ifdef H5 -->
+        <WebIcon v-if="!busy" class="desktop" name="send" :size="17" />
+        <!-- #endif -->
+        发布{{ labels[kind] }}
+      </button>
     </view>
-    <button class="primary publish" :disabled="busy || reading" :loading="busy" @tap="publish">
-      发布{{ labels[kind] }}
-    </button>
   </view>
   <view v-else-if="phase !== 'init'" class="empty" @tap="back()">当前无法发布，点此返回</view>
 </template>
@@ -137,6 +191,12 @@ import DnIcon from '@/components/Icon.vue'
 import { categories, type Kind } from '@/lib/model'
 import { act, back, phase, state, toast } from '@/lib/store'
 import { readPhoto, releasePhoto } from '@/lib/photos'
+// #ifdef H5
+import Avatar from '@/components/Avatar.vue'
+import PageBar from '@/components/web/PageBar.vue'
+import WebIcon from '@/components/web/WebIcon.vue'
+const kindIcons = { event: 'calendar-days', topic: 'messages-square', note: 'notebook-pen' }
+// #endif
 
 const kinds: Kind[] = ['event', 'topic', 'note']
 const labels = { event: '活动', topic: '话题', note: '动态' }
@@ -189,27 +249,71 @@ function choose() {
   uni.chooseImage({
     count: 3 - paths.value.length,
     sizeType: ['compressed'],
-    async success({ tempFiles }) {
-      reading.value = true
-      try {
-        const files = Array.isArray(tempFiles) ? tempFiles : [tempFiles]
-        for (const file of files.slice(0, 3 - paths.value.length)) {
-          const photo = await readPhoto(file)
-          if (unloaded) return releasePhoto(photo.path)
-          paths.value.push(photo.path)
-          images.push(photo.data)
-        }
-      } catch (error) {
-        toast(error instanceof Error ? error.message : '读取失败，请重新选择图片')
-      } finally {
-        reading.value = false
-      }
+    success({ tempFiles }) {
+      void appendPhotos(Array.isArray(tempFiles) ? tempFiles : [tempFiles])
     },
     fail(error) {
       if (!error.errMsg?.includes('cancel')) toast('无法选择图片，请检查相册权限')
     },
   })
 }
+
+async function appendPhotos(files: (File | UniApp.ChooseImageSuccessCallbackResultFile)[]) {
+  if (busy.value || reading.value || unloaded) return
+  reading.value = true
+  try {
+    for (const file of files.slice(0, 3 - paths.value.length)) {
+      const photo = await readPhoto(file)
+      // #ifdef H5
+      // Dropped files have no uni.chooseImage temporary path.
+      if (!photo.path) photo.path = URL.createObjectURL(file as File)
+      // #endif
+      if (unloaded) return releasePhoto(photo.path)
+      paths.value.push(photo.path)
+      images.push(photo.data)
+    }
+  } catch (error) {
+    toast(error instanceof Error ? error.message : '读取失败，请重新选择图片')
+  } finally {
+    reading.value = false
+  }
+}
+
+// #ifdef H5
+const dragging = ref(false)
+// Read the native DragEvent, including FileList. The uni-app event wrapper
+// only forwards a subset of fields and drops dataTransfer on some browsers.
+const vPhotoDrop = {
+  mounted(el: HTMLElement) {
+    el.addEventListener('dragover', dragOver)
+    el.addEventListener('dragleave', dragLeave)
+    el.addEventListener('drop', dropPhotos)
+  },
+  unmounted(el: HTMLElement) {
+    el.removeEventListener('dragover', dragOver)
+    el.removeEventListener('dragleave', dragLeave)
+    el.removeEventListener('drop', dropPhotos)
+  },
+}
+function dragOver(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files') || !window.matchMedia('(min-width: 960px)').matches) return
+  event.preventDefault()
+  dragging.value = paths.value.length < 3 && !busy.value && !reading.value
+  event.dataTransfer.dropEffect = dragging.value ? 'copy' : 'none'
+}
+function dragLeave(event: DragEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null))
+    dragging.value = false
+}
+function dropPhotos(event: DragEvent) {
+  event.preventDefault()
+  dragging.value = false
+  if (!event.dataTransfer || !window.matchMedia('(min-width: 960px)').matches) return
+  const files = Array.from(event.dataTransfer.files)
+  if (files.length > 3 - paths.value.length) toast('最多 3 张，已按顺序选取')
+  void appendPhotos(files)
+}
+// #endif
 
 function discard(index: number) {
   if (busy.value || reading.value) return
@@ -439,6 +543,260 @@ async function publish() {
 .category,
 .tile {
   cursor: pointer;
+}
+.composer .desktop {
+  display: none;
+}
+@media screen and (min-width: 960px) {
+  .page.composer {
+    width: calc(100% - 64px);
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 344px;
+    gap: 24px;
+    align-items: start;
+    padding: 28px 0 64px;
+    font-size: 15px;
+    color: #192d26;
+  }
+  .composer .desktop {
+    display: flex;
+  }
+  .writing,
+  .publish-sidebar {
+    min-width: 0;
+  }
+  .hint {
+    font-size: 13px;
+    color: #72827a;
+  }
+  .section-title {
+    font-size: 16px;
+  }
+  .kinds {
+    margin-bottom: 18px;
+    padding: 5px;
+    background: #e9eeeb;
+    border-radius: 14px;
+    gap: 4px;
+  }
+  .kind {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    height: 44px;
+    border-radius: 10px;
+    font-size: 15px;
+    line-height: 1.4;
+  }
+  .kind:hover,
+  .selected {
+    color: #126b50;
+  }
+  .editor {
+    padding: 26px 30px 30px;
+  }
+  .title-row {
+    display: flex;
+    align-items: center;
+    padding-bottom: 15px;
+    border-bottom: 1px solid #e5eae7;
+    gap: 12px;
+  }
+  .title-row:focus-within {
+    border-color: #67a38d;
+  }
+  .headline {
+    flex: 1;
+    min-width: 0;
+    font-size: 23px;
+    height: 38px;
+    padding: 0;
+    border: none;
+  }
+  .body {
+    height: clamp(172px, 24vh, 340px);
+    margin-top: 18px;
+    line-height: 1.85;
+    font-size: 16px;
+    background: white;
+    color: #192d26;
+  }
+  .count,
+  .title-row .hint {
+    font-variant-numeric: tabular-nums;
+  }
+  .count {
+    padding: 8px 0 14px;
+    border-bottom: 1px solid #edf0ec;
+  }
+  .uploads {
+    padding-top: 18px;
+  }
+  .dragging .gallery {
+    outline: 2px dashed #67a38d;
+    outline-offset: 4px;
+    background: #f3faf6;
+    border-radius: 10px;
+  }
+  .gallery {
+    margin-top: 12px;
+    gap: 14px;
+  }
+  .tile {
+    width: 106px;
+    height: 94px;
+  }
+  .preview,
+  .add-photo {
+    border-radius: 10px;
+  }
+  .preview {
+    cursor: zoom-in;
+  }
+  .discard {
+    top: 5px;
+    right: 5px;
+    width: 25px;
+    height: 25px;
+  }
+  .discard:hover {
+    background: #b7483c;
+  }
+  .add-photo {
+    background: #f5faf7;
+    border-color: #99bfad;
+    color: #126b50;
+    font-size: 13px;
+  }
+  .add-photo:hover,
+  .category:hover {
+    border-color: #67a38d;
+  }
+  .limits {
+    margin-top: 12px;
+    font-size: 12px;
+  }
+  .category-title {
+    margin: 24px 0 12px;
+  }
+  .categories {
+    gap: 8px;
+  }
+  .category {
+    width: auto;
+    padding: 0 14px;
+    border-radius: 20px;
+    border: 1px solid transparent;
+    background: #f4f6f5;
+    font-size: 14px;
+    line-height: 34px;
+  }
+  .chosen {
+    color: #126b50;
+    background: #eaf6ef;
+    border-color: #b2d9c6;
+  }
+  .settings,
+  .draft-card {
+    margin: 0;
+    padding: 24px;
+    font-size: 14px;
+  }
+  .publish-sidebar .section-title {
+    font-size: 18px;
+  }
+  .label {
+    font-weight: 600;
+    margin: 20px 0 10px;
+    gap: 8px;
+  }
+  .dates {
+    gap: 10px;
+  }
+  .field {
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 9px;
+    background: #f7f9f8;
+    border: 1px solid #e5eae7;
+    font-size: 14px;
+  }
+  .field:hover,
+  .field:focus-within {
+    background: white;
+    border-color: #67a38d;
+  }
+  .deadline {
+    margin: 16px 0 10px;
+  }
+  .capacity {
+    margin: 20px 0 12px;
+  }
+  .quota {
+    width: 84px;
+    margin-right: 10px;
+  }
+  .draft-card {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .preview-author {
+    border-top: 1px solid #edf0ec;
+    padding-top: 20px;
+    gap: 10px;
+    font-weight: 600;
+  }
+  .preview-author .tag {
+    margin-left: auto;
+  }
+  .draft-title,
+  .draft-body {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .draft-title {
+    font-size: 17px;
+    font-weight: 650;
+  }
+  .draft-body {
+    white-space: pre-line;
+    line-height: 1.8;
+    color: #51645c;
+    -webkit-line-clamp: 5;
+  }
+  .placeholder {
+    color: #82918a;
+  }
+  .preview-images {
+    gap: 6px;
+  }
+  .thumbnail {
+    flex: 1;
+    min-width: 0;
+    height: 94px;
+    border-radius: 8px;
+  }
+  .thumbnail:only-child {
+    height: 140px;
+  }
+  .publish {
+    margin-top: 16px;
+    min-height: 48px;
+    font-size: 16px;
+    border-radius: 12px;
+    gap: 9px;
+  }
+}
+@media screen and (min-width: 960px) and (min-height: 740px) {
+  .publish-sidebar {
+    position: sticky;
+    top: 96px;
+  }
 }
 /* #endif */
 </style>
