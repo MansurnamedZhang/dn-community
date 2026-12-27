@@ -1,0 +1,176 @@
+import { signImage } from './image-access.mjs'
+
+export const schema = `
+  CREATE TABLE IF NOT EXISTS settings (
+    id INTEGER PRIMARY KEY CHECK(id = 1), announcement TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS members (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('member','admin')), active INTEGER NOT NULL,
+    bio TEXT NOT NULL, tags TEXT NOT NULL, offer TEXT NOT NULL, seek TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES members, expires INTEGER NOT NULL,
+    imageKey BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, memberId TEXT REFERENCES members);
+  CREATE TABLE IF NOT EXISTS access_codes (
+    hash TEXT PRIMARY KEY, purpose TEXT NOT NULL, memberId TEXT REFERENCES members, expires INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS access_code_by_member ON access_codes(memberId, purpose);
+  CREATE INDEX IF NOT EXISTS sessions_by_member ON sessions(userId);
+  CREATE TABLE IF NOT EXISTS entries (
+    id TEXT PRIMARY KEY, authorId TEXT NOT NULL REFERENCES members,
+    kind TEXT NOT NULL CHECK(kind IN ('event','topic','note')),
+    category TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+    createdAt INTEGER NOT NULL, images TEXT NOT NULL,
+    startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS images (
+    id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
+    mime TEXT NOT NULL, data BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS likes (
+    entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
+    userId TEXT NOT NULL REFERENCES members, PRIMARY KEY(entryId, userId)
+  );
+  CREATE TABLE IF NOT EXISTS attendees (
+    entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
+    userId TEXT NOT NULL REFERENCES members, PRIMARY KEY(entryId, userId)
+  );
+  CREATE TABLE IF NOT EXISTS comments (
+    id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
+    authorId TEXT NOT NULL REFERENCES members, body TEXT NOT NULL, createdAt INTEGER NOT NULL,
+    replyTo TEXT REFERENCES comments ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED,
+    parentRemoved INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS notices (
+    id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES members, text TEXT NOT NULL,
+    createdAt INTEGER NOT NULL, entryId TEXT REFERENCES entries ON DELETE SET NULL, read INTEGER NOT NULL,
+    removed INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS notices_by_user ON notices(userId, createdAt DESC);
+  CREATE TABLE IF NOT EXISTS reports (
+    id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
+    commentId TEXT REFERENCES comments ON DELETE CASCADE, reporterId TEXT NOT NULL REFERENCES members,
+    reason TEXT NOT NULL, createdAt INTEGER NOT NULL, excerpt TEXT NOT NULL
+  );
+`
+
+export function blankSeed() {
+  return {members:[],entries:[],comments:[],notices:[],announcement:''}
+}
+
+export function insertMember(sql, user) {
+  sql.run(
+    'INSERT INTO members VALUES(?,?,?,?,?,?,?,?,?)',
+    user.id,
+    user.name,
+    user.avatar,
+    user.role,
+    Number(user.active),
+    user.bio,
+    JSON.stringify(user.tags),
+    user.offer,
+    user.seek,
+  )
+}
+
+export function insertEntry(sql, entry) {
+  sql.run(
+    'INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    entry.id,
+    entry.authorId,
+    entry.kind,
+    entry.category,
+    entry.title,
+    entry.body,
+    entry.createdAt,
+    JSON.stringify(entry.images),
+    entry.startsAt ?? null,
+    entry.deadline ?? null,
+    entry.location ?? null,
+    entry.capacity ?? null,
+    entry.kind === 'event' ? Number(!!entry.cancelled) : null,
+  )
+  for (const userId of entry.likes) sql.run('INSERT INTO likes VALUES(?,?)', entry.id, userId)
+  for (const userId of entry.attendees) sql.run('INSERT INTO attendees VALUES(?,?)', entry.id, userId)
+}
+
+export function insertComment(sql, reply) {
+  sql.run(
+    'INSERT INTO comments(id,entryId,authorId,body,createdAt,replyTo) VALUES(?,?,?,?,?,?)',
+    reply.id,
+    reply.entryId,
+    reply.authorId,
+    reply.body,
+    reply.createdAt,
+    reply.replyTo ?? null,
+  )
+}
+
+export function insertNotice(sql, notice) {
+  sql.run(
+    'INSERT INTO notices(id,userId,text,createdAt,entryId,read) VALUES(?,?,?,?,?,?)',
+    notice.id,
+    notice.userId,
+    notice.text,
+    notice.createdAt,
+    notice.entryId ?? null,
+    Number(notice.read),
+  )
+}
+
+function member(row) {
+  return { ...row, active: Boolean(row.active), tags: JSON.parse(row.tags) }
+}
+
+function omitNulls(row) {
+  return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
+}
+
+export function snapshot(sql, current, sessionHash) {
+  const me = member(current)
+  if (!me.active) {
+    return { me, members: [], entries: [], comments: [], notices: [], announcement: '', reports: [] }
+  }
+
+  const session = sql.get('SELECT rowid, imageKey FROM sessions WHERE hash=?', sessionHash)
+  const members = sql.all('SELECT * FROM members').map(member)
+  const entries = sql.all('SELECT * FROM entries ORDER BY createdAt DESC, rowid DESC').map((row) => {
+    if (row.kind === 'event') row.cancelled = Boolean(row.cancelled)
+    const images = JSON.parse(row.images).map((path) => signImage(session, path))
+    return { ...omitNulls(row), images, likes: [], attendees: [] }
+  })
+  const byId = new Map(entries.map((entry) => [entry.id, entry]))
+  for (const { entryId, userId } of sql.all('SELECT * FROM likes ORDER BY rowid')) {
+    byId.get(entryId).likes.push(userId)
+  }
+  for (const { entryId, userId } of sql.all('SELECT * FROM attendees ORDER BY rowid')) {
+    byId.get(entryId).attendees.push(userId)
+  }
+  const comments = sql
+    .all(
+      `SELECT id, entryId, authorId, body, createdAt,
+    CASE WHEN parentRemoved THEN 'deleted' ELSE replyTo END AS replyTo
+    FROM comments ORDER BY createdAt, rowid`,
+    )
+    .map(omitNulls)
+  const notices = sql
+    .all(
+      `SELECT id, text, createdAt, entryId, read, removed FROM notices
+    WHERE userId=? ORDER BY createdAt DESC, rowid DESC`,
+      me.id,
+    )
+    .map(({ removed, ...row }) => ({
+      ...omitNulls(row),
+      read: Boolean(row.read),
+      ...(removed && { removed: true }),
+    }))
+  const reports =
+    me.role === 'admin'
+      ? sql.all('SELECT * FROM reports ORDER BY createdAt DESC, rowid DESC').map(omitNulls)
+      : []
+  const { announcement } = sql.get('SELECT announcement FROM settings')
+  return { me, members, entries, comments, notices, announcement, reports }
+}

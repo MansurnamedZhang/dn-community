@@ -1,0 +1,21 @@
+{
+  "pages": [
+    { "path": "pages/index", "style": { "navigationStyle": "custom", "navigationBarTitleText": "DN 杭州创营 · OPC 社区", "enablePullDownRefresh": true } },
+    { "path": "pages/detail", "style": { "navigationBarTitleText": "社区详情", "enablePullDownRefresh": true } },
+    { "path": "pages/write", "style": { "navigationBarTitleText": "发布" } },
+    { "path": "pages/person", "style": { "navigationBarTitleText": "成员主页" } },
+    { "path": "pages/edit", "style": { "navigationBarTitleText": "编辑资料" } },
+    { "path": "pages/admin", "style": { "navigationBarTitleText": "社区管理" } }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarBackgroundColor": "#f6f7f4",
+    "backgroundColor": "#f6f7f4",
+    // #ifdef H5
+    "rpxCalcMaxDeviceWidth": 500,
+    "rpxCalcBaseDeviceWidth": 390,
+    "rpxCalcIncludeWidth": 750,
+    // #endif
+    "backgroundTextStyle": "dark"
+  }
+}

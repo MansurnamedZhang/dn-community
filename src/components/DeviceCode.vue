@@ -1,0 +1,133 @@
+<script setup lang="ts">
+import { onUnmounted, ref, watch } from 'vue'
+import { act, now, toast } from '@/lib/store'
+import DnIcon from '@/components/Icon.vue'
+
+const code = ref('')
+const busy = ref(false)
+let expires = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
+
+function clearCode() {
+  clearTimeout(timer)
+  code.value = ''
+}
+
+onUnmounted(() => {
+  disposed = true
+  clearCode()
+})
+// The app updates its clock on resume, even if the browser suspended the timer.
+watch(now, () => {
+  if (code.value && Date.now() >= expires) clearCode()
+})
+
+async function generate() {
+  if (busy.value) return
+  busy.value = true
+  clearCode()
+  expires = Date.now() + 10 * 60_000
+  try {
+    const result = await act('deviceCode')
+    if (disposed || !result?.invite) return
+    const remaining = expires - Date.now()
+    if (remaining <= 0) return toast('登录码已过期，请重新生成')
+    code.value = result.invite
+    timer = setTimeout(clearCode, remaining)
+  } finally {
+    busy.value = false
+  }
+}
+
+function copy() {
+  if (!code.value || Date.now() >= expires) {
+    clearCode()
+    return toast('登录码已过期，请重新生成')
+  }
+  uni.setClipboardData({ data: code.value, fail: () => toast('复制失败，请长按登录码手动复制') })
+}
+</script>
+
+<template>
+  <view class="panel device">
+    <button
+      class="between device-generate"
+      role="button"
+      tabindex="0"
+      :disabled="busy"
+      @tap="generate"
+      @keydown.enter.prevent="generate"
+      @keydown.space.prevent="generate"
+    >
+      {{ busy ? '正在生成登录码…' : code ? '重新生成登录码' : '在另一台设备登录' }}
+      <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
+    </button>
+    <view class="device-info">
+      从微信切换到 Safari、桌面应用或其他设备时，打开社区，选择「成员登录」并输入个人登录码。本机将保持登录。
+    </view>
+    <template v-if="code">
+      <view class="between issued">
+        <text class="device-code" user-select>{{ code }}</text>
+        <button
+          class="row device-copy"
+          role="button"
+          tabindex="0"
+          @tap="copy"
+          @keydown.enter.prevent="copy"
+          @keydown.space.prevent="copy"
+        >
+          <DnIcon name="copy" color="green" :size="30" aria-hidden="true" />
+          复制
+        </button>
+      </view>
+      <view class="privacy">仅限本人使用，请勿转发。10 分钟内有效，仅可使用一次，重新生成后旧码失效。</view>
+    </template>
+  </view>
+</template>
+
+<style scoped>
+.device {
+  margin-top: 24rpx;
+  padding-top: 16rpx;
+}
+.device-generate,
+.device-copy {
+  min-height: 44px;
+  color: #167450;
+  font-weight: 600;
+}
+.device-generate {
+  font-size: 16px;
+}
+.device-info,
+.privacy {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #586961;
+}
+.issued {
+  margin: 12px 0 8px;
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: #ecf5ef;
+}
+.device-code {
+  font-family: monospace;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+.device-copy {
+  flex-shrink: 0;
+  margin-left: 8px;
+  gap: 5px;
+  font-size: 14px;
+}
+.privacy {
+  color: #365e4b;
+}
+</style>

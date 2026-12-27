@@ -1,0 +1,247 @@
+import { DurableObject } from 'cloudflare:workers'
+import { authenticated, login, logout } from '../server/community.mjs'
+import { currentSession } from '../server/access.mjs'
+import { ApiError, check } from '../server/input.mjs'
+import { readImage } from '../server/image-access.mjs'
+import { dueReminders } from '../server/reminders.mjs'
+import { database } from './sql.mjs'
+
+const headers = {
+  'Cache-Control': 'private, no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'X-Robots-Tag': 'noindex, nofollow',
+}
+const json = (value, status = 200) => Response.json(value, { status, headers })
+function errorResponse(error) {
+  if (error instanceof ApiError) return json({ error: error.message }, error.status)
+  console.error(
+    JSON.stringify({
+      message: 'Community request failed',
+      type: error?.name || 'error',
+      location: error?.stack?.split('\n')[1]?.trim(),
+    }),
+  )
+  return json({ error: '社区服务暂时不可用，请稍后重试' }, 500)
+}
+async function inputBody(request, limit) {
+  check(
+    /^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || ''),
+    '请使用 JSON 请求',
+    415,
+  )
+  check(Number(request.headers.get('content-length') || 0) <= limit, '请求过大', 413)
+  const reader = request.body?.getReader()
+  check(reader, '请求不能为空')
+  let size = 0,
+    body = ''
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let data
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        await reader.cancel()
+        throw new ApiError(413, '请求过大')
+      }
+      body += decoder.decode(value, { stream: true })
+    }
+    data = JSON.parse(body + decoder.decode())
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    throw new ApiError(400, '请求格式不正确')
+  }
+  check(data && typeof data === 'object' && !Array.isArray(data), '请求参数应为对象')
+  return data
+}
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url)
+    if (!url.pathname.startsWith('/api/')) {
+      if (url.pathname === '/') url.pathname = '/index.html'
+      return env.ASSETS.fetch(new Request(url, request))
+    }
+    try {
+      const origin = request.headers.get('Origin')
+      const site = request.headers.get('Sec-Fetch-Site')
+      check(!origin || origin === url.origin, '不允许跨站访问', 403)
+      check(!site || site === 'same-origin' || site === 'none', '不允许跨站访问', 403)
+      if (url.pathname === '/api/live') check(origin === url.origin, '仅允许本站连接', 403)
+      const hub = ctx.exports.CommunityHub.getByName('community-v1')
+      return await hub.fetch(request)
+    } catch (error) {
+      return errorResponse(error)
+    }
+  },
+}
+
+export class CommunityHub extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env)
+    this.sql = database(ctx.storage, env.DN_BOOTSTRAP_CODE)
+    this.limits = new Map()
+    this.pending = new Map()
+  }
+  // Keep per-client throttling ephemeral and bound its memory, never store addresses in the database.
+  limit(request, mode, max) {
+    const key = mode + ':' + (request.headers.get('CF-Connecting-IP') || 'loopback')
+    const now = Date.now()
+    if (this.limits.size >= 2048) {
+      for (const [k, v] of this.limits) if (v.until <= now) this.limits.delete(k)
+      if (this.limits.size >= 2048) this.limits.delete(this.limits.keys().next().value)
+    }
+    const bucket = this.limits.get(key)
+    if (!bucket || bucket.until <= now) {
+      this.limits.set(key, { count: 1, until: now + 60000 })
+      return
+    }
+    check(++bucket.count <= max, '操作过于频繁，请稍后再试', 429)
+  }
+  async fetch(request) {
+    try {
+      const url = new URL(request.url)
+      const path = url.pathname
+      const auth = request.headers.get('Authorization')
+      const sql = this.sql
+      if (path === '/api/live') {
+        check(
+          request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket',
+          '请使用实时连接',
+          426,
+        )
+        this.limit(request, 'connect', 240)
+        check(this.pending.size < 300, '实时连接繁忙，请稍后再试', 429)
+        const [client, server] = Object.values(new WebSocketPair())
+        this.ctx.acceptWebSocket(server)
+        server.serializeAttachment({ started: Date.now() })
+        this.pending.set(
+          server,
+          setTimeout(() => this.reject(server), 10000),
+        )
+        return new Response(null, { status: 101, webSocket: client })
+      }
+      if (path.startsWith('/api/images/')) {
+        check(['GET', 'HEAD'].includes(request.method), '请求方式有误', 405)
+        const image = readImage(sql, path + url.search, path)
+        return new Response(request.method === 'GET' ? image.data : null, {
+          headers: { ...headers, 'Content-Type': image.mime },
+        })
+      }
+      check(['/api/login', '/api/action', '/api/state', '/api/logout'].includes(path), '页面不存在', 404)
+      check(request.method === (path === '/api/state' ? 'GET' : 'POST'), '请求方式有误', 405)
+      if (path === '/api/state') return json(authenticated(sql, auth, undefined, { shared: true }))
+      if (path === '/api/logout') {
+        const value = sql.transaction(() => logout(sql, auth))
+        this.invalidate(true)
+        return json(value)
+      }
+      if (path === '/api/login') this.limit(request, 'login', 100)
+      else {
+        check(currentSession(sql, auth).me.active, '成员资格已停用', 403)
+        this.limit(request, 'write', 600)
+      }
+      const data = await inputBody(request, path === '/api/login' ? 4096 : 7 * 1024 * 1024)
+      const result = sql.transaction(() =>
+        path === '/api/login'
+          ? login(sql, data, { shared: true })
+          : authenticated(sql, auth, data, { shared: true }),
+      )
+      if (path === '/api/login' || !['deviceCode', 'invite'].includes(data.type)) {
+        const privateChange = path === '/api/action' && ['read', 'report'].includes(data.type)
+        this.invalidate(false, privateChange ? result.state.me.id : undefined)
+      }
+      if (
+        path === '/api/action' &&
+        ((data.type === 'create' && data.kind === 'event') || data.type === 'join')
+      )
+        this.ctx.waitUntil(this.scheduleReminder())
+      return json(result)
+    } catch (error) {
+      return errorResponse(error)
+    }
+  }
+  async scheduleReminder() {
+    const now = Date.now()
+    const event = this.sql.get(
+      'SELECT MIN(startsAt) AS next FROM entries WHERE cancelled=0 AND startsAt>?',
+      now,
+    )
+    if (!event?.next) return
+    const wake = Math.max(now + 500, event.next - 3600000)
+    const prior = await this.ctx.storage.getAlarm()
+    if (!prior || wake < prior) await this.ctx.storage.setAlarm(wake)
+  }
+  async alarm() {
+    const now = Date.now()
+    if (dueReminders(this.sql, now).changes) this.invalidate()
+    const next = this.sql.get(
+      'SELECT MIN(startsAt) AS next FROM entries WHERE cancelled=0 AND startsAt>?',
+      now + 3600000,
+    )
+    if (next?.next) await this.ctx.storage.setAlarm(next.next - 3600000)
+  }
+  valid(info) {
+    if (!info?.hash || info.expires <= Date.now()) return false
+    return !!this.sql.get(
+      'SELECT 1 FROM sessions s JOIN members m ON s.userId=m.id WHERE s.hash=? AND s.expires>? AND m.active=1',
+      info.hash,
+      Date.now(),
+    )
+  }
+  clearPending(socket) {
+    if (!this.pending.has(socket)) return
+    clearTimeout(this.pending.get(socket))
+    this.pending.delete(socket)
+  }
+  webSocketClose(socket) {
+    this.clearPending(socket)
+  }
+  webSocketError(socket) {
+    this.clearPending(socket)
+  }
+  reject(socket) {
+    this.clearPending(socket)
+    try {
+      socket.send('revoked')
+      socket.close(1008, 'Session unavailable')
+    } catch {}
+  }
+  webSocketMessage(socket, message) {
+    try {
+      const info = socket.deserializeAttachment()
+      if (typeof message !== 'string' || message.length > 256) return this.reject(socket)
+      if (!info?.hash) {
+        if (!info?.started || Date.now() - info.started > 10000) return this.reject(socket)
+        const input = JSON.parse(message)
+        if (input.type !== 'auth' || typeof input.token !== 'string') return this.reject(socket)
+        const { hash, me, expires } = currentSession(this.sql, 'Bearer ' + input.token)
+        if (!me.active) return this.reject(socket)
+        this.clearPending(socket)
+        socket.serializeAttachment({ hash, id: me.id, role: me.role, expires })
+        socket.send('ready')
+      } else if (message === 'ping' && this.valid(info)) socket.send('pong')
+      else this.reject(socket)
+    } catch {
+      this.reject(socket)
+    }
+  }
+  invalidate(checkOnly = false, privateUser) {
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        const info = ws.deserializeAttachment()
+        if (!info?.hash && info?.started > Date.now() - 10000) continue
+        if (!this.valid(info)) {
+          this.reject(ws)
+          continue
+        }
+        if (!checkOnly && (!privateUser || info.id === privateUser || info.role === 'admin'))
+          ws.send('changed')
+      } catch {
+        this.reject(ws)
+      }
+    }
+  }
+}

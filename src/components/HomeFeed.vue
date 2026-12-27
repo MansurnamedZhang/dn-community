@@ -1,0 +1,522 @@
+<template>
+  <view class="layout">
+    <view class="main-stream">
+      <view v-if="featured.length" class="feature">
+        <swiper class="slides" :current="slide" :circular="featured.length > 1" @change="onSlide">
+          <swiper-item v-for="activity in featured" :key="activity.id">
+            <view class="poster" @tap="detail(activity.id)">
+              <image class="scene" :src="cover(activity)" mode="aspectFill" />
+              <view class="veil" />
+              <view class="intro">
+                <view class="row eyebrow">
+                  <view class="dot" />
+                  近期活动
+                </view>
+                <view class="event-title cut">{{ activity.title }}</view>
+                <view class="row time">
+                  <DnIcon name="calendar-days" color="white" :size="26" />
+                  {{ eventTime(activity.startsAt!) }}
+                </view>
+                <view class="row time">
+                  <DnIcon name="map-pin" color="white" :size="26" />
+                  <text class="cut">{{ activity.location }}</text>
+                </view>
+                <view class="row cta">
+                  {{ status(activity) === '报名中' ? '查看活动' : status(activity) }}
+                  <DnIcon name="arrow-right" :size="28" />
+                </view>
+              </view>
+            </view>
+          </swiper-item>
+        </swiper>
+        <view v-if="featured.length > 1" class="row dots">
+          <view v-for="(activity, index) in featured" :key="activity.id" class="touch" @tap="slide = index">
+            <view class="indicator" :class="{ long: index === slide }" />
+          </view>
+        </view>
+      </view>
+      <view v-else class="panel between no-event">
+        <text class="section-title">下一场活动等你发起</text>
+        <button class="primary" @tap="go('/pages/write?kind=event')">发起活动</button>
+      </view>
+      <view v-if="state.announcement" class="notice row tap" @tap="announcement">
+        <DnIcon name="megaphone" :size="32" color="green" />
+        <text class="notice-text cut">{{ state.announcement }}</text>
+        <DnIcon name="chevron-right" :size="26" color="green" />
+      </view>
+      <view class="between feed-heading">
+        <view class="row modes">
+          <view
+            v-for="(m, i) in modes"
+            :key="m"
+            class="mode tap"
+            :class="{ active: i === mode }"
+            @tap="chooseMode(i)"
+          >
+            {{ m }}
+          </view>
+        </view>
+        <view class="row tap quick" @tap="write">
+          <DnIcon name="plus" color="green" :size="30" />
+          {{ mode === 1 ? '发动态' : '发话题' }}
+        </view>
+      </view>
+      <scroll-view scroll-x class="topics" :show-scrollbar="false">
+        <view class="row chips">
+          <view
+            class="chip tap"
+            v-for="cat in allCategories"
+            :key="cat"
+            :class="{ current: category === cat }"
+            @tap="category = cat"
+          >
+            {{ cat }}
+          </view>
+        </view>
+      </scroll-view>
+      <view class="stream">
+        <StreamItem v-for="post in posts" :key="post.id" :item="post" @filter="setFilter" />
+        <view v-if="!posts.length" class="empty">
+          还没有{{ category === '全部' ? '' : category
+          }}{{ mode === 0 ? '话题' : mode === 1 ? '动态' : '的讨论' }}
+          <button class="empty-action" @tap="write">写下第一条</button>
+        </view>
+      </view>
+    </view>
+    <view class="side">
+      <view class="panel agenda">
+        <Schedule compact @select="openDay" />
+        <view v-for="activity in featured" :key="activity.id" class="plan tap" @tap="detail(activity.id)">
+          <view class="row info">
+            <text>{{ eventTime(activity.startsAt!) }}</text>
+            <text class="capacity">{{ activity.attendees.length }} / {{ activity.capacity }} 人</text>
+          </view>
+          <view class="cut plan-title">{{ activity.title }}</view>
+          <view class="row location">
+            <DnIcon name="map-pin" color="muted" :size="26" />
+            <text class="cut">{{ activity.location }}</text>
+          </view>
+        </view>
+        <button class="secondary start" @tap="go('/pages/write?kind=event')">
+          <DnIcon name="plus" :size="32" color="green" />
+          发起活动
+        </button>
+      </view>
+      <view class="panel hot" v-if="ranked.length">
+        <view class="section-title">大家在聊</view>
+        <view v-for="(item, i) in ranked" :key="item.id" class="row rank tap" @tap="detail(item.id)">
+          <text class="rank-number">{{ i + 1 }}</text>
+          <text class="rank-title">{{ item.title }}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import DnIcon from './Icon.vue'
+import Schedule from './Schedule.vue'
+import StreamItem from './StreamItem.vue'
+import { categories } from '@/lib/model'
+import { eventTime, detail, go, state } from '@/lib/store'
+import { cover, status, upcoming } from '@/lib/events'
+const emit = defineEmits<{ events: [day?: number] }>()
+const modes = ['社区话题', '新鲜动态', '我参与的']
+const mode = ref(0)
+const slide = ref(0)
+const category = ref('全部')
+const allCategories = ['全部', ...categories]
+const featured = computed(() => upcoming.value.slice(0, 3))
+watch(
+  () => featured.value.length,
+  (n) => {
+    if (slide.value >= n) slide.value = 0
+  },
+)
+function onSlide(e: { detail: { current: number } }) {
+  slide.value = e.detail.current
+}
+function openDay(day?: number) {
+  emit('events', day)
+}
+function chooseMode(index: number) {
+  mode.value = index
+  category.value = '全部'
+}
+function setFilter(name: string) {
+  category.value = category.value === name ? '全部' : name
+}
+function write() {
+  go(
+    '/pages/write?kind=' +
+      (mode.value === 1 ? 'note' : 'topic') +
+      (category.value === '全部' ? '' : '&category=' + encodeURIComponent(category.value)),
+  )
+}
+function announcement() {
+  uni.showModal({
+    title: '社区公告',
+    content: state.announcement,
+    showCancel: false,
+    confirmText: '知道了',
+    confirmColor: '#167450',
+  })
+}
+const posts = computed(() => {
+  const user = state.me.id
+  const engaged = new Set(state.comments.filter((r) => r.authorId === user).map((r) => r.entryId))
+  return state.entries
+    .filter((e) => {
+      if (e.kind === 'event' || (category.value !== '全部' && e.category !== category.value)) return false
+      if (mode.value === 2) return e.authorId === user || e.likes.includes(user) || engaged.has(e.id)
+      return e.kind === (mode.value === 0 ? 'topic' : 'note')
+    })
+    .sort((a, b) => b.createdAt - a.createdAt)
+})
+const ranked = computed(() => {
+  const count = new Map<string, number>()
+  for (const c of state.comments) count.set(c.entryId, (count.get(c.entryId) || 0) + 1)
+  return state.entries
+    .filter((e) => e.kind === 'topic')
+    .map((e) => ({ ...e, score: e.likes.length + (count.get(e.id) || 0) * 2 }))
+    .filter((e) => e.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4)
+})
+</script>
+<style scoped>
+.layout {
+  max-width: 1112px;
+  margin: 0 auto;
+  padding: 26rpx 30rpx;
+}
+.main-stream {
+  min-width: 0;
+}
+.feature,
+.slides {
+  height: 352rpx;
+}
+.feature {
+  position: relative;
+  background: #194a39;
+  border-radius: 30rpx;
+  overflow: hidden;
+  transform: translateZ(0);
+}
+.poster,
+.scene,
+.veil {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.poster {
+  cursor: pointer;
+}
+.scene {
+  object-position: 75% center;
+}
+.veil {
+  background: linear-gradient(
+    90deg,
+    rgba(10, 49, 38, 0.94),
+    rgba(12, 53, 41, 0.76) 33%,
+    rgba(12, 53, 41, 0.05) 75%
+  );
+}
+.intro {
+  position: relative;
+  z-index: 1;
+  color: white;
+  padding: 32rpx 0 0 36rpx;
+  width: 71%;
+}
+.eyebrow {
+  color: #d9f9ad;
+  font-size: 22rpx;
+  font-weight: 600;
+  letter-spacing: 2rpx;
+  gap: 10rpx;
+}
+.dot {
+  width: 11rpx;
+  height: 11rpx;
+  border-radius: 50%;
+  background: #d4f59a;
+}
+.event-title {
+  font-size: 40rpx;
+  line-height: 1.45;
+  font-weight: 750;
+  margin: 13rpx 0 11rpx;
+}
+.time {
+  font-size: 24rpx;
+  gap: 11rpx;
+  margin-top: 3rpx;
+  color: #f4f6ed;
+}
+.cta {
+  display: inline-flex;
+  margin-top: 28rpx;
+  padding: 10rpx 22rpx;
+  border-radius: 30rpx;
+  background: #d7f6a3;
+  color: #153629;
+  font-size: 24rpx;
+  font-weight: 650;
+  gap: 12rpx;
+}
+.dots {
+  position: absolute;
+  bottom: 12rpx;
+  right: 20rpx;
+  z-index: 3;
+}
+.touch {
+  padding: 20rpx 6rpx;
+  cursor: pointer;
+}
+.indicator {
+  height: 9rpx;
+  width: 9rpx;
+  background: rgba(255, 255, 255, 0.48);
+  border-radius: 8rpx;
+}
+.long {
+  width: 30rpx;
+  background: white;
+}
+.notice {
+  margin-top: 18rpx;
+  background: #e9f0e7;
+  padding: 19rpx 22rpx;
+  color: #365d4b;
+  font-size: 25rpx;
+  gap: 16rpx;
+  border-radius: 18rpx;
+}
+.notice-text {
+  flex: 1;
+}
+.feed-heading {
+  padding: 34rpx 0 20rpx;
+}
+.modes {
+  gap: 28rpx;
+}
+.mode {
+  font-size: 27rpx;
+  font-weight: 500;
+  color: #7c877f;
+  position: relative;
+  padding: 6rpx 0 12rpx;
+}
+.mode.active {
+  font-weight: 700;
+  font-size: 33rpx;
+  color: #172923;
+}
+.active::after {
+  content: '';
+  height: 6rpx;
+  width: 42rpx;
+  background: #258057;
+  position: absolute;
+  bottom: 1rpx;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 5rpx;
+}
+.quick {
+  font-size: 25rpx;
+  font-weight: 600;
+  gap: 5rpx;
+  color: #17724f;
+}
+.topics {
+  white-space: nowrap;
+  margin: 0 0 20rpx;
+  width: 100%;
+}
+.chips {
+  gap: 12rpx;
+  display: inline-flex;
+}
+.chip {
+  flex-shrink: 0;
+  padding: 10rpx 22rpx;
+  background: #e9ede9;
+  color: #58665e;
+  font-size: 24rpx;
+  border-radius: 32rpx;
+}
+.chip.current {
+  background: #1c7051;
+  color: white;
+  font-weight: 600;
+}
+.stream {
+  background: #fff;
+  border-radius: 24rpx;
+  overflow: hidden;
+}
+.empty-action {
+  font-size: 26rpx;
+  color: #167450;
+  margin-top: 20rpx;
+}
+.side {
+  display: none;
+}
+.plan {
+  margin-top: 26rpx;
+  padding-top: 24rpx;
+  border-top: 1px solid #eef1ec;
+}
+.info {
+  justify-content: space-between;
+  color: #21704e;
+  font-size: 24rpx;
+  font-weight: 550;
+}
+.capacity {
+  color: #808983;
+  font-size: 23rpx;
+  font-weight: 400;
+}
+.plan-title {
+  font-weight: 650;
+  margin: 7rpx 0;
+  font-size: 29rpx;
+}
+.location {
+  font-size: 24rpx;
+  color: #7c887f;
+  gap: 8rpx;
+}
+.start {
+  margin-top: 32rpx;
+  color: #1f7253;
+  min-height: 74rpx;
+  background: #ecf5ee;
+  font-size: 27rpx;
+}
+.hot {
+  margin-top: 20px;
+}
+.rank {
+  align-items: flex-start;
+  gap: 22rpx;
+  margin-top: 24rpx;
+}
+.rank-number {
+  color: #2a7957;
+  font-size: 27rpx;
+  font-weight: 700;
+}
+.rank-title {
+  flex: 1;
+  font-size: 27rpx;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+@media screen and (min-width: 540px) and (max-width: 859px) {
+  .layout {
+    max-width: 670px;
+  }
+  .feature,
+  .slides {
+    height: 232px;
+  }
+  .intro {
+    padding: 27px;
+  }
+  .cta {
+    margin-top: 24px;
+  }
+}
+@media screen and (min-width: 860px) {
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(298px, 31.3%);
+    gap: 26px;
+    padding: 26px 24px;
+    align-items: start;
+  }
+  .side {
+    display: block;
+    min-width: 0;
+  }
+  .feature,
+  .slides {
+    height: 252px;
+  }
+  .feature {
+    border-radius: 19px;
+  }
+  .intro {
+    padding: 30px 0 0 34px;
+  }
+  .eyebrow {
+    font-size: 13px;
+  }
+  .event-title {
+    font-size: 29px;
+    margin: 12px 0 8px;
+    letter-spacing: 0.6px;
+  }
+  .time {
+    font-size: 14px;
+    gap: 9px;
+  }
+  .cta {
+    margin-top: 20px;
+    font-size: 14px;
+    padding: 8px 18px;
+  }
+  .notice {
+    padding: 12px 18px;
+    margin-top: 14px;
+    gap: 10px;
+    font-size: 14px;
+  }
+  .panel {
+    padding: 22px;
+    border-radius: 16px;
+  }
+  .feed-heading {
+    padding: 23px 0 16px;
+  }
+  .modes {
+    gap: 30px;
+  }
+  .mode {
+    font-size: 16px;
+  }
+  .mode.active {
+    font-size: 20px;
+  }
+  .chip {
+    padding: 5px 13px;
+    font-size: 13px;
+  }
+  .chips {
+    gap: 9px;
+  }
+  .topics {
+    margin-bottom: 16px;
+  }
+  .stream {
+    border-radius: 16px;
+  }
+  .quick {
+    font-size: 14px;
+  }
+}
+</style>

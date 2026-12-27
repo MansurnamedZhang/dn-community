@@ -1,0 +1,353 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { insertMember, insertComment, insertEntry, insertNotice, snapshot } from './repository.mjs'
+import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, sessionHash } from './access.mjs'
+import { check, text, profile, publication } from './input.mjs'
+
+export { authorizeSession } from './access.mjs'
+
+const sessionLifetime = 30 * 24 * 60 * 60 * 1000
+
+function issueInvite(sql, memberId, shared) {
+  let id
+  if (memberId !== undefined) {
+    id = text(memberId, '成员编号', 80)
+    const target = sql.get('SELECT active, role FROM members WHERE id=?', id)
+    check(target, '未找到成员', 404)
+    // Only accounts created through invitation have UUIDs. Seeded personas use fixed names.
+    check(
+      target.active &&
+        target.role === 'member' &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id),
+      '仅可为在地的邀请成员生成重新登录码',
+      403,
+    )
+  }
+  if (shared) return issueCode(sql, id ? 'recovery' : 'invite', id)
+  const invite = randomBytes(6).toString('hex').toUpperCase()
+  if (!id) {
+    sql.run('INSERT INTO invites(hash) VALUES(?)', digest(invite))
+  } else {
+    sql.run(
+      `INSERT INTO invites(hash, memberId) VALUES(?,?)
+      ON CONFLICT(memberId) DO UPDATE SET hash=excluded.hash`,
+      digest(invite),
+      id,
+    )
+  }
+  return { invite }
+}
+
+export function login(sql, input, { shared = false } = {}) {
+  const now = Date.now()
+  let id
+  if (input.demo !== undefined) {
+    check(!shared, '共享社区不支持演示身份', 403)
+    check(['admin', 'member', 'other'].includes(input.demo), '请选择演示身份')
+    id = input.demo
+  } else if (input.name === undefined && shared) {
+    id = redeemLogin(sql, input.invite, now)
+  } else if (input.name === undefined) {
+    const code = text(input.invite, '重新登录码', 12).toUpperCase()
+    const used = sql.get(
+      `DELETE FROM invites WHERE hash=? AND memberId IN
+      (SELECT id FROM members WHERE active=1 AND role='member') RETURNING memberId`,
+      digest(code),
+    )
+    check(used, '重新登录码无效或已使用')
+    id = used.memberId
+    sql.run('DELETE FROM sessions WHERE userId=?', id)
+  } else {
+    const name = text(input.name, '昵称', 24)
+    let role = 'member'
+    if (shared) {
+      role = redeemRegistration(sql, input.invite, now)
+    } else {
+      const code = text(input.invite, '邀请码', 12).toUpperCase()
+      check(
+        sql.run('DELETE FROM invites WHERE hash=? AND memberId IS NULL', digest(code)).changes,
+        '邀请码无效或已使用',
+      )
+    }
+    id = randomUUID()
+    insertMember(sql, {
+      id,
+      name,
+      avatar: 1,
+      role,
+      active: true,
+      tags: [],
+      bio: '',
+      offer: '',
+      seek: '',
+    })
+    notify(sql, id, '欢迎加入 DN 杭州创营，先完善你的个人名片吧。')
+  }
+  const me = sql.get('SELECT * FROM members WHERE id=?', id)
+  check(me, '演示身份不存在', 404)
+  const token = randomBytes(32).toString('hex')
+  const hash = digest(token)
+  sql.run('DELETE FROM sessions WHERE expires<=?', now)
+  sql.run('INSERT INTO sessions VALUES(?,?,?,randomblob(32))', hash, id, now + sessionLifetime)
+  return { token, state: snapshot(sql, me, hash) }
+}
+
+export function logout(sql, authorization) {
+  const result = sql.run(
+    'DELETE FROM sessions WHERE hash=? AND expires>?',
+    sessionHash(authorization),
+    Date.now(),
+  )
+  check(result.changes, '登录已过期，请重新登录', 401)
+  return { ok: true }
+}
+
+export function authenticated(sql, authorization, input, { shared = false } = {}) {
+  const { hash, me } = currentSession(sql, authorization)
+  if (!input) return { state: snapshot(sql, me, hash) }
+  check(me.active, '成员资格已停用，请联系管理员', 403)
+  const result = act(sql, me, input, shared)
+  return { ...result, state: snapshot(sql, sql.get('SELECT * FROM members WHERE id=?', me.id), hash) }
+}
+
+function notify(sql, userId, message, entryId) {
+  insertNotice(sql, { id: randomUUID(), userId, text: message, entryId, createdAt: Date.now(), read: false })
+}
+
+function findEntry(sql, id) {
+  const entry = sql.get('SELECT * FROM entries WHERE id=?', text(id, '内容编号', 80))
+  check(entry, '内容不存在或已删除', 404)
+  return entry
+}
+
+function findComment(sql, id, entryId) {
+  const comment = sql.get('SELECT * FROM comments WHERE id=?', text(id, '评论编号', 80))
+  check(comment && (!entryId || comment.entryId === entryId), '评论不存在或已删除', 404)
+  return comment
+}
+
+function requireAuthor(me, target) {
+  check(me.role === 'admin' || target.authorId === me.id, '无权修改他人的内容', 403)
+}
+
+function cancelEvent(sql, event, actor) {
+  const people = new Set(
+    sql.all('SELECT userId FROM attendees WHERE entryId=?', event.id).map((row) => row.userId),
+  )
+  people.add(event.authorId)
+  people.delete(actor.id)
+  sql.run('UPDATE entries SET cancelled=1 WHERE id=?', event.id)
+  for (const id of people) notify(sql, id, `活动「${event.title}」已取消`, event.id)
+}
+
+function registration(sql, me, action, event, now) {
+  check(event.kind === 'event', '请选择活动')
+  if (action === 'cancel') requireAuthor(me, event)
+  check(!event.cancelled, '活动已取消', 409)
+  check(now < event.startsAt, '活动已开始', 409)
+  if (action === 'cancel') return cancelEvent(sql, event, me)
+  if (action === 'join') {
+    check(now < event.deadline, '报名已截止', 409)
+    const joined = sql.get('SELECT 1 FROM attendees WHERE entryId=? AND userId=?', event.id, me.id)
+    check(!joined, '你已报名，请勿重复报名', 409)
+    const { count } = sql.get('SELECT COUNT(*) AS count FROM attendees WHERE entryId=?', event.id)
+    check(count < event.capacity, '活动名额已满', 409)
+    sql.run('INSERT INTO attendees VALUES(?,?)', event.id, me.id)
+  } else {
+    const result = sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, me.id)
+    check(result.changes, '你尚未报名', 409)
+  }
+  if (me.id !== event.authorId) {
+    const verb = action === 'join' ? '报名了' : '退出了'
+    notify(sql, event.authorId, `${me.name} ${verb}活动「${event.title}」`, event.id)
+  }
+}
+
+function setMembership(sql, me, input, now, shared) {
+  const id = text(input.memberId, '成员编号', 80)
+  const target = sql.get('SELECT * FROM members WHERE id=?', id)
+  check(target, '未找到成员', 404)
+  check(target.role !== 'admin', '不能修改管理员的成员资格', 403)
+  check(typeof input.active === 'boolean', '请选择成员状态')
+  if (Boolean(target.active) === input.active) return
+  sql.run('UPDATE members SET active=? WHERE id=?', Number(input.active), id)
+  if (input.active) {
+    notify(sql, id, '你的成员资格已恢复')
+    return
+  }
+  if (shared) sql.run('DELETE FROM access_codes WHERE memberId=?', id)
+  else sql.run('DELETE FROM invites WHERE memberId=?', id)
+  sql.run('UPDATE sessions SET imageKey=randomblob(32) WHERE userId=?', id)
+  for (const event of sql.all(
+    'SELECT * FROM entries WHERE startsAt>? AND cancelled=0 AND authorId=?',
+    now,
+    id,
+  )) {
+    cancelEvent(sql, event, me)
+  }
+  const joined = sql.all(
+    `SELECT e.* FROM entries e JOIN attendees a ON a.entryId=e.id
+    WHERE a.userId=? AND e.startsAt>?`,
+    id,
+    now,
+  )
+  for (const event of joined) {
+    sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, id)
+    if (!event.cancelled) notify(sql, event.authorId, `${target.name} 已退出活动「${event.title}」`, event.id)
+  }
+}
+
+// Capture all report owners before the delete cascades to reports, once per recipient.
+function notifyReporters(sql, entryId, commentId = null) {
+  const reporters = sql.all(
+    `SELECT DISTINCT reporterId FROM reports
+    WHERE entryId=? AND (? IS NULL OR commentId=?)`,
+    entryId,
+    commentId,
+    commentId,
+  )
+  for (const { reporterId } of reporters) notify(sql, reporterId, '举报已处理，相关内容已移除', entryId)
+}
+
+function removeComment(sql, me, commentId) {
+  const comment = findComment(sql, commentId)
+  requireAuthor(me, comment)
+  notifyReporters(sql, comment.entryId, comment.id)
+  sql.run('UPDATE comments SET parentRemoved=1 WHERE replyTo=?', comment.id)
+  sql.run('DELETE FROM comments WHERE id=?', comment.id)
+  if (comment.authorId !== me.id) notify(sql, comment.authorId, '管理员已移除你的评论', comment.entryId)
+}
+
+function removeEntry(sql, me, entryId) {
+  const entry = findEntry(sql, entryId)
+  requireAuthor(me, entry)
+  if (entry.kind === 'event' && !entry.cancelled && entry.startsAt > Date.now()) {
+    cancelEvent(sql, entry, me)
+  } else if (entry.authorId !== me.id) {
+    notify(sql, entry.authorId, '管理员已移除你的内容', entry.id)
+  }
+  notifyReporters(sql, entry.id)
+  sql.run('UPDATE notices SET removed=1 WHERE entryId=?', entry.id)
+  sql.run('DELETE FROM entries WHERE id=?', entry.id)
+}
+
+function report(sql, me, input, now) {
+  const entry = findEntry(sql, input.entryId)
+  const reason = text(input.reason, '举报原因', 200)
+  const reply = input.commentId === undefined ? undefined : findComment(sql, input.commentId, entry.id)
+  const commentId = reply?.id ?? null
+  const duplicate = sql.get(
+    'SELECT 1 FROM reports WHERE entryId=? AND commentId IS ? AND reporterId=?',
+    entry.id,
+    commentId,
+    me.id,
+  )
+  check(!duplicate, '你已举报过，管理员会尽快处理', 409)
+  const excerpt = [...(reply?.body || entry.title || entry.body)].slice(0, 100).join('')
+  sql.run(
+    'INSERT INTO reports VALUES(?,?,?,?,?,?,?)',
+    randomUUID(),
+    entry.id,
+    commentId,
+    me.id,
+    reason,
+    now,
+    excerpt,
+  )
+  for (const admin of sql.all("SELECT id FROM members WHERE role='admin' AND active=1")) {
+    notify(sql, admin.id, '收到新的举报，请在社区管理中查看', entry.id)
+  }
+}
+
+function act(sql, me, input, shared) {
+  const now = Date.now()
+  const { type, entryId } = input
+  if (['announcement', 'membership', 'invite', 'resolve'].includes(type)) {
+    check(me.role === 'admin', '仅管理员可操作', 403)
+  }
+  switch (type) {
+    case 'create': {
+      const { entry, uploads } = publication(input, me.id, now)
+      insertEntry(sql, entry)
+      for (const file of uploads) {
+        sql.run('INSERT INTO images VALUES(?,?,?,?)', file.id, entry.id, file.mime, file.data)
+      }
+      return { entryId: entry.id }
+    }
+    case 'join':
+    case 'leave':
+    case 'cancel':
+      return registration(sql, me, type, findEntry(sql, entryId), now)
+    case 'like': {
+      const entry = findEntry(sql, entryId)
+      if (!sql.run('DELETE FROM likes WHERE entryId=? AND userId=?', entry.id, me.id).changes) {
+        sql.run('INSERT INTO likes VALUES(?,?)', entry.id, me.id)
+        if (entry.authorId !== me.id) notify(sql, entry.authorId, `${me.name} 赞了你的内容`, entry.id)
+      }
+      return
+    }
+    case 'comment': {
+      const entry = findEntry(sql, entryId)
+      const body = text(input.body, '评论', 500)
+      const parent = input.replyTo === undefined ? undefined : findComment(sql, input.replyTo, entry.id)
+      insertComment(sql, {
+        id: randomUUID(),
+        entryId: entry.id,
+        authorId: me.id,
+        body,
+        createdAt: now,
+        replyTo: parent?.id,
+      })
+      const target = parent?.authorId ?? entry.authorId
+      if (target !== me.id)
+        notify(sql, target, `${me.name} ${parent ? '回复了你的评论' : '评论了你的内容'}：${body}`, entry.id)
+      return
+    }
+    case 'remove':
+      return removeEntry(sql, me, entryId)
+    case 'removeComment':
+      return removeComment(sql, me, input.commentId)
+    case 'report':
+      return report(sql, me, input, now)
+    case 'profile': {
+      const user = profile(input)
+      sql.run(
+        'UPDATE members SET name=?, avatar=?, tags=?, bio=?, offer=?, seek=? WHERE id=?',
+        user.name,
+        user.avatar,
+        JSON.stringify(user.tags),
+        user.bio,
+        user.offer,
+        user.seek,
+        me.id,
+      )
+      return
+    }
+    case 'read':
+      sql.run('UPDATE notices SET read=1 WHERE userId=?', me.id)
+      return
+    case 'announcement':
+      sql.run('UPDATE settings SET announcement=?', text(input.text, '公告', 300, false))
+      return
+    case 'membership':
+      return setMembership(sql, me, input, now, shared)
+    case 'invite':
+      return issueInvite(sql, input.memberId, shared)
+    case 'deviceCode':
+      check(shared, '仅共享社区支持设备码')
+      check(input.memberId === undefined || input.memberId === me.id, '只能为自己生成设备码', 403)
+      return issueCode(sql, 'device', me.id)
+    case 'resolve': {
+      const item = sql.get('SELECT * FROM reports WHERE id=?', text(input.reportId, '举报编号', 80))
+      check(item, '举报已处理或不存在', 404)
+      check(typeof input.remove === 'boolean', '请选择处理方式')
+      if (!input.remove) {
+        sql.run('DELETE FROM reports WHERE id=?', item.id)
+        notify(sql, item.reporterId, '管理员已核查举报，保留了相关内容', item.entryId)
+      } else if (item.commentId) removeComment(sql, me, item.commentId)
+      else removeEntry(sql, me, item.entryId)
+      return
+    }
+    default:
+      check(false, '不支持的操作')
+  }
+}

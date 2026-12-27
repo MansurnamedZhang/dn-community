@@ -1,0 +1,347 @@
+<template>
+  <Gate v-if="phase !== 'ready' || !state.me.active" />
+  <view v-else class="root">
+    <view class="top" :style="{ paddingTop: barHeight + 'px' }">
+      <view class="header between">
+        <view class="row wordmark tap" @tap="switchTab('community')">
+          <image src="/static/art/mark.png" mode="aspectFit" class="brand-img" />
+          <text class="brand">杭州创营</text>
+          <text class="opc">OPC 社区</text>
+          <view v-if="isShared" class="sync-state" :class="syncStatus" :aria-label="syncStatus==='live'?'实时连接正常':'正在连接'" />
+        </view>
+        <view class="navigation" aria-label="社区导航">
+          <view
+            v-for="tab in tabs"
+            :key="tab.key"
+            class="nav-item tap"
+            :class="{ selected: page === tab.key, create: tab.key === 'write' }"
+            @tap="switchTab(tab.key)"
+          >
+            <view class="nav-symbol">
+              <DnIcon
+                :name="tab.icon"
+                :size="tab.key === 'write' ? 48 : 43"
+                :color="tab.key === 'write' ? 'white' : page === tab.key ? 'green' : 'muted'"
+              />
+              <view v-if="tab.key === 'inbox' && unread" class="red-dot" />
+            </view>
+            <text class="nav-label">{{ tab.name }}</text>
+          </view>
+        </view>
+        <view class="row tools">
+          <button class="icon-button" aria-label="搜索社区" @tap="toggleSearch">
+            <DnIcon :name="searching ? 'x' : 'search'" :size="40" />
+          </button>
+          <button class="primary desktop-publish" @tap="publish()">
+            <DnIcon name="plus" color="white" :size="34" />
+            发布
+          </button>
+          <view class="desktop-avatar tap" @tap="switchTab('account')">
+            <Avatar :user="state.me" :size="70" />
+          </view>
+        </view>
+      </view>
+    </view>
+    <view v-if="isShared && syncStatus === 'offline'" class="disconnected" role="status">
+      实时连接暂时中断，正在重连。请在提交前确认网络。
+    </view>
+    <view v-if="searching" class="search-cap">
+      <view class="row search-bar">
+        <DnIcon name="search" color="muted" :size="36" />
+        <input
+          v-model="query"
+          class="query"
+          placeholder="搜索活动、话题、地点或发起人"
+          focus
+          confirm-type="search"
+        />
+        <view v-if="query" class="tap" @tap="query = ''"><DnIcon name="x" color="muted" :size="30" /></view>
+      </view>
+      <view v-if="query.trim()" class="search-results">
+        <view v-if="!results.length" class="empty">没有找到相关内容，换个关键词试试</view>
+        <view v-for="result in results" :key="result.id" class="hit row tap" @tap="detail(result.id)">
+          <text class="tag">{{ kindLabels[result.kind] }}</text>
+          <view class="hit-text">
+            <view class="cut">{{ result.title || result.body || '图片分享' }}</view>
+            <view class="hint cut">
+              {{ member(result.authorId).name }} ·
+              {{ result.kind === 'event' ? eventTime(result.startsAt!) : result.category }}
+            </view>
+          </view>
+          <DnIcon name="chevron-right" color="muted" :size="32" />
+        </view>
+      </view>
+    </view>
+    <view v-if="!searching || !query.trim()">
+      <HomeFeed v-if="page === 'community'" @events="openSchedule" />
+      <EventBoard v-else-if="page === 'events'" :initial-day="focusDay" />
+      <Inbox v-else-if="page === 'inbox'" />
+      <Account v-else />
+    </view>
+    <view class="bottom-space" />
+  </view>
+</template>
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { detail, eventTime, go, member, phase, refresh, state, isShared, syncStatus } from '@/lib/store'
+import { matches } from '@/lib/events'
+import Gate from '@/components/Gate.vue'
+import DnIcon from '@/components/Icon.vue'
+import Avatar from '@/components/Avatar.vue'
+import HomeFeed from '@/components/HomeFeed.vue'
+import EventBoard from '@/components/EventBoard.vue'
+import Inbox from '@/components/Inbox.vue'
+import Account from '@/components/Account.vue'
+const tabs = [
+  { key: 'community', name: '社区', icon: 'house' },
+  { key: 'events', name: '活动', icon: 'calendar-days' },
+  { key: 'write', name: '发布', icon: 'plus' },
+  { key: 'inbox', name: '消息', icon: 'bell' },
+  { key: 'account', name: '我的', icon: 'user-round' },
+]
+const kindLabels = { event: '活动', topic: '话题', note: '动态' }
+const page = ref('community')
+watch(
+  () => state.me.id,
+  (id, previous) => {
+    if (previous && previous !== id) switchTab('community')
+  },
+)
+const focusDay = ref<number | undefined>(undefined)
+const unread = computed(() => state.notices.some((n) => !n.read))
+const searching = ref(false)
+const query = ref('')
+const results = computed(() => state.entries.filter((e) => matches(e, query.value)))
+let barHeight = 0
+// #ifdef MP-WEIXIN
+const capsule = uni.getMenuButtonBoundingClientRect()
+barHeight = Math.max(0, capsule.top - 4)
+// #endif
+function publish() {
+  go('/pages/write?kind=' + (page.value === 'events' ? 'event' : 'topic'))
+}
+function switchTab(key: string) {
+  if (key === 'write') return publish()
+  focusDay.value = undefined
+  page.value = key
+  query.value = ''
+  searching.value = false
+  uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+}
+function openSchedule(day?: number) {
+  switchTab('events')
+  focusDay.value = day
+}
+function toggleSearch() {
+  query.value = ''
+  searching.value = !searching.value
+  uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+}
+onPullDownRefresh(() => refresh().finally(() => uni.stopPullDownRefresh()))
+onShow(() => {
+  if (phase.value === 'ready') void refresh(true)
+})
+</script>
+<style scoped>
+.sync-state { width: 13rpx; height: 13rpx; background: #d59339; border-radius: 50%; }
+.sync-state.live { background: #28a17c; }
+.disconnected { padding: 16rpx 32rpx; color: #754614; background: #fff0d5; text-align: center; font-size: 25rpx; }
+.top {
+  background: #fff;
+  border-bottom: 1px solid #e6ebe6;
+}
+.header {
+  max-width: 1112px;
+  margin: auto;
+  height: 124rpx;
+  padding: 0 32rpx;
+}
+.wordmark {
+  gap: 15rpx;
+}
+.brand {
+  font-size: 36rpx;
+  letter-spacing: 0.5px;
+  font-weight: 750;
+}
+.opc {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #43745d;
+  background: #edf4ee;
+  border-radius: 9rpx;
+  padding: 4rpx 12rpx;
+}
+.icon-button {
+  width: 68rpx;
+  height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.navigation {
+  display: flex;
+  align-items: center;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 12;
+  background: #fff;
+  box-shadow: 0 -1px 0 rgba(19, 47, 33, 0.07);
+  padding: 12rpx 0 calc(9rpx + env(safe-area-inset-bottom));
+}
+.nav-item {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5rpx;
+  font-size: 22rpx;
+  color: #77837e;
+}
+.nav-symbol {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: relative;
+}
+.create .nav-symbol {
+  width: 88rpx;
+  height: 76rpx;
+  border-radius: 29rpx;
+  background: #177752;
+}
+.create .nav-label,
+.desktop-publish,
+.desktop-avatar {
+  display: none;
+}
+.selected {
+  color: #167450;
+  font-weight: 700;
+}
+.red-dot {
+  position: absolute;
+  top: -2rpx;
+  right: -6rpx;
+  border-radius: 50%;
+  background: #e46c49;
+  width: 17rpx;
+  height: 17rpx;
+  border: 3rpx solid white;
+}
+.search-cap {
+  margin: 0 auto;
+  max-width: 840px;
+  padding: 30rpx 32rpx 0;
+}
+.search-bar,
+.search-results {
+  background: white;
+  border: 1px solid #e3eae5;
+  padding: 0 28rpx;
+  border-radius: 22rpx;
+}
+.query {
+  height: 88rpx;
+  margin-left: 20rpx;
+  flex: 1;
+  font-size: 28rpx;
+}
+.search-results {
+  margin-top: 20rpx;
+}
+.hit {
+  gap: 20rpx;
+  padding: 26rpx 0;
+  border-bottom: 1px solid #eef0ed;
+}
+.hit-text {
+  flex: 1;
+  min-width: 0;
+}
+.hit .hint {
+  margin-top: 7rpx;
+}
+/* #ifdef MP-WEIXIN */
+.header {
+  height: 46px;
+  padding-right: 106px;
+  padding-left: 14px;
+}
+.brand-img {
+  width: 31px;
+  height: 31px;
+}
+.wordmark {
+  gap: 6px;
+}
+.brand {
+  font-size: 17px;
+}
+.opc {
+  font-size: 10px;
+}
+.icon-button {
+  width: 31px;
+}
+/* #endif */
+@media screen and (min-width: 860px) {
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 12;
+  }
+  .header {
+    height: 74px;
+    padding: 0 24px;
+  }
+  .navigation {
+    position: static;
+    gap: 42px;
+    padding: 0;
+    box-shadow: none;
+  }
+  .nav-item {
+    flex: none;
+    flex-direction: row;
+    gap: 8px;
+    font-size: 16px;
+    height: 74px;
+    color: #5b6a63;
+    position: relative;
+  }
+  .nav-item.selected {
+    color: #146844;
+  }
+  .selected::after {
+    position: absolute;
+    bottom: 0;
+    left: 25%;
+    width: 50%;
+    height: 3px;
+    background: #167450;
+    border-radius: 8px;
+    content: '';
+  }
+  .create {
+    display: none;
+  }
+  .desktop-publish,
+  .desktop-avatar {
+    display: flex;
+  }
+  .desktop-publish {
+    min-height: 38px;
+    padding: 0 19px;
+    font-size: 15px;
+    gap: 5px;
+  }
+  .tools {
+    gap: 16px;
+  }
+}
+</style>

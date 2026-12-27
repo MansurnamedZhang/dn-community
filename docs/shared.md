@@ -1,0 +1,50 @@
+# 自建共享测试版
+
+## 加入与换机
+
+- 用手机打开维护者配置的社区网址。微信里可直接浏览，添加桌面时请转到系统浏览器，按站内指引操作。iPhone 上主屏幕应用和浏览器可能使用不同的登录状态，建议先添加再登录。
+- 首位管理员在「受邀加入」填写私下保存的 24 位激活码和昵称。激活码从共享库首次初始化起 7 天内有效，成功后永久作废。普通成员每人使用管理员签发的一枚 12 位邀请码，7 天有效，只能成功兑换一次。
+- 会话有效期为 30 天。已登录设备在「我的 → 在另一台设备登录」生成 10 分钟有效的登录码，新设备选「成员登录」。此操作保留原设备登录。
+- 完全失去登录的普通成员，可由管理员核实身份后在成员名单中重新签发登录码。使用恢复码会撤销旧会话和未兑换的设备码。请勿在群聊中公开任何码。
+
+## 数据与实时更新
+
+共享版使用 Cloudflare Workers 静态资源、同源 API 和一个 SQLite Durable Object。成员、帖子、报名、评论、图片与会话保存在 `CommunityHub` 的 `community-v1` 实例中。首次部署后应保持 Worker 名、类名和实例名稳定，变更这些标识会影响数据访问。
+
+页面使用 WebSocket 收取变动提示，随后带本人的登录凭据重新读取数据。断线时重连并定期补读，重新回到前台会同步。桌面入口只缓存公开的断网提示页，阅读和写入都要联网。站内消息没有系统推送。当前按完整快照刷新，面向小范围试用，尚未做数百人并发和大图库压测。
+
+## 本地验收
+
+按 [README](../README.md) 准备 Node.js，安装 Chrome 后在项目根目录运行以下命令。若 Chrome 不在默认位置，可通过环境变量 `CHROME_PATH` 指定可执行文件。
+
+```powershell
+npm ci
+npm run check
+npm test
+npm run build:shared
+npm run test:shared
+```
+
+`test:shared` 在本机用 Miniflare 运行打包好的 Worker，不接触线上库。它生成临时激活码和四组隔离的 Chrome 会话，检查桌面入口、离线提示、邀请、发帖、报名、评论、图片、移除、换机与停用。普通 `npm start` 和 `build:web` 使用本地演示流程，不能替代共享构建。
+
+## 配置自己的部署目标
+
+使用有权限的 Cloudflare 账号登录 `cf`，在 [cloudflare.config.ts](../cloudflare.config.ts) 中把 `worker.name` 的占位值 `my-community-test` 改为自己的测试服务名，并在 `worker` 中添加 `domains` 数组，填写自己管理的专用域名。仓库默认没有域名绑定，且 `workersDev` 和 `previewUrls` 均为 `false`。修改配置后重新运行 `npm run build:shared` 和 `npm run test:shared`，确保预构建包使用正确的目标。
+
+首次部署前，在项目根目录运行以下命令，为这个环境生成独立的管理员激活码。它将 12 个随机字节编码为 24 位大写十六进制字符，保存在 `.private/community.json` 的 `DN_BOOTSTRAP_CODE` 字段中。文件已存在时命令会停止，避免覆盖原有密钥。
+
+```powershell
+node -e "const fs = require('node:fs'); fs.mkdirSync('.private', {recursive:true, mode:0o700}); const code = require('node:crypto').randomBytes(12).toString('hex').toUpperCase(); fs.writeFileSync('.private/community.json', JSON.stringify({DN_BOOTSTRAP_CODE:code}), {flag:'wx', mode:0o600})"
+```
+
+只在受控设备上查看激活码。请勿提交 `.private/`、本地数据库、备份或任何凭据，也不要把激活码放入静态资源、网址或二维码。日常更新沿用当前密钥。未激活且已过期时，将旧密钥文件移至仓库外的安全位置，再生成新码并重新部署。首位管理员注册后重新部署不会创建第二个管理员。
+
+## 部署与恢复
+
+核对账号、服务名和域名后，在项目根目录的 PowerShell 终端中部署已验证的共享包。若 Cloudflare 报告其他服务或 DNS 记录占用，请取消操作，勿覆盖。
+
+```powershell
+& '.\node_modules\.bin\cf.cmd' deploy --prebuilt --secrets-file .private/community.json
+```
+
+管理员丢失全部设备时，站点维护者核实本人后可使用 `npm run build:shared -- --admin-recovery` 单独构建并按上面的命令部署。只在本机 `.private/admin-recovery.txt` 查看恢复码，云端包只含摘要与截止时间。自生成起 10 分钟内在「成员登录」兑换一次，会撤销该管理员的所有旧会话。普通部署使用不带恢复参数的构建。
