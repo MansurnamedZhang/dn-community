@@ -51,7 +51,7 @@
         <input
           v-model="query"
           class="query"
-          placeholder="搜索活动、话题、地点或发起人"
+          placeholder="搜索活动、话题、评论、地点或发起人"
           focus
           confirm-type="search"
         />
