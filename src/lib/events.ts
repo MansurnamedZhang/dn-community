@@ -27,7 +27,8 @@ export function status(e: Entry) {
 }
 export function matches(e: Entry, query: string) {
   if (!query.trim()) return true
-  return [e.title, e.body, e.category, e.location, member(e.authorId).name]
+  const comments = state.comments.filter((r) => r.entryId === e.id).map((r) => r.body)
+  return [e.title, e.body, e.category, e.location, member(e.authorId).name, ...comments]
     .join(' ')
     .toLowerCase()
     .includes(query.trim().toLowerCase())
