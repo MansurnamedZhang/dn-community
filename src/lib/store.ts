@@ -38,6 +38,7 @@ const empty = (): Snapshot => ({
   me: { ...emptyMember },
   members: [],
   entries: [],
+  listings: [],
   comments: [],
   notices: [],
   announcement: '',
@@ -133,6 +134,8 @@ export function go(url: string) {
   uni.navigateTo({ url, fail: () => toast('暂时无法打开页面，请稍后重试') })
 }
 export function detail(id: string, commentId?: string) {
+  if (state.listings.some((listing) => listing.id === id))
+    return go('/pages/listing?id=' + encodeURIComponent(id))
   go(
     '/pages/detail?id=' +
       encodeURIComponent(id) +
@@ -233,7 +236,7 @@ function request(path: string, data?: Record<string, unknown>) {
         }
         if (seq >= applied) {
           applied = seq
-          Object.assign(state, result.state)
+          Object.assign(state, { ...result.state, listings: result.state.listings ?? [] })
           phase.value = 'ready'
           now.value = Date.now()
           if (path !== 'login') setForeground(visible)

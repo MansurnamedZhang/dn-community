@@ -44,9 +44,15 @@ export const operations = [
     ...filters,
     includePast: { type: 'boolean', default: false, description: '是否包含已开始的活动。' },
   }),
-  operation('get_event', 'events:read', 'GET', '/events/{entryId}', '查看活动详情。', { entryId }, [
-    'entryId',
-  ]),
+  operation(
+    'get_event',
+    'events:read',
+    'GET',
+    '/events/{entryId}',
+    '查看活动详情。feeFen 为报名费（分），0 为免费。',
+    { entryId },
+    ['entryId'],
+  ),
   operation('list_posts', 'posts:read', 'GET', '/posts', '查找社区话题和动态。', filters),
   operation('get_post', 'posts:read', 'GET', '/posts/{entryId}', '查看帖子详情。', { entryId }, ['entryId']),
   operation(
@@ -94,7 +100,7 @@ export const operations = [
     'events:rsvp',
     'POST',
     '/events/{entryId}/join',
-    '为当前成员报名活动。',
+    '为当前成员报名免费活动。付费活动需本人打开活动详情确认。',
     { entryId },
     ['entryId'],
   ),
@@ -103,7 +109,7 @@ export const operations = [
     'events:rsvp',
     'POST',
     '/events/{entryId}/leave',
-    '取消当前成员的活动报名。',
+    '取消当前成员的免费活动报名。付费活动需本人打开活动详情处理。',
     { entryId },
     ['entryId'],
   ),
@@ -172,6 +178,7 @@ function resultSchema(name, method) {
       capacity: integer,
       cancelled: flag,
       attendeeCount: integer,
+      feeFen: { type: 'integer', minimum: 0, description: '每人报名费，单位为分。0 表示免费。' },
       joined: flag,
     })
   }

@@ -59,6 +59,7 @@ function read(sql, me, name, args) {
   }
   const eventColumns = event
     ? `, e.startsAt, e.deadline, e.location, e.capacity, e.cancelled,
+       COALESCE((SELECT f.feeFen FROM event_fees f WHERE f.entryId=e.id),0) AS feeFen,
        (SELECT count(*) FROM attendees WHERE entryId=e.id) AS attendeeCount,
        EXISTS(SELECT 1 FROM attendees WHERE entryId=e.id AND userId=?) AS joined`
     : ''

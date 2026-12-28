@@ -1,4 +1,6 @@
 import { signImage } from './image-access.mjs'
+import { listingSchema, listingsFor } from './listings.mjs'
+import { feeSchema, attachFees } from './event-fees.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS settings (
@@ -42,6 +44,8 @@ export const schema = `
     createdAt INTEGER NOT NULL, images TEXT NOT NULL,
     startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER
   );
+  ${listingSchema}
+  ${feeSchema}
   CREATE TABLE IF NOT EXISTS images (
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     mime TEXT NOT NULL, data BLOB NOT NULL
@@ -72,10 +76,21 @@ export const schema = `
     commentId TEXT REFERENCES comments ON DELETE CASCADE, reporterId TEXT NOT NULL REFERENCES members,
     reason TEXT NOT NULL, createdAt INTEGER NOT NULL, excerpt TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS listing_reports (
+    id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES listings(entryId) ON DELETE CASCADE,
+    commentId TEXT CHECK(commentId IS NULL), reporterId TEXT NOT NULL REFERENCES members,
+    reason TEXT NOT NULL, createdAt INTEGER NOT NULL, excerpt TEXT NOT NULL,
+    UNIQUE(entryId,reporterId)
+  );
+  CREATE TABLE IF NOT EXISTS listing_notices (
+    noticeId TEXT PRIMARY KEY REFERENCES notices(id) ON DELETE CASCADE,
+    entryId TEXT NOT NULL REFERENCES listings(entryId) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS listing_notices_by_entry ON listing_notices(entryId);
 `
 
 export function blankSeed() {
-  return {members:[],entries:[],comments:[],notices:[],announcement:''}
+  return { members: [], entries: [], comments: [], notices: [], announcement: '' }
 }
 
 export function insertMember(sql, user) {
@@ -149,17 +164,28 @@ function omitNulls(row) {
 export function snapshot(sql, current, sessionHash) {
   const me = member(current)
   if (!me.active) {
-    return { me, members: [], entries: [], comments: [], notices: [], announcement: '', reports: [] }
+    return {
+      me,
+      members: [],
+      entries: [],
+      listings: [],
+      comments: [],
+      notices: [],
+      announcement: '',
+      reports: [],
+    }
   }
 
   const session = sql.get('SELECT rowid, imageKey FROM sessions WHERE hash=?', sessionHash)
   const members = sql.all('SELECT * FROM members').map(member)
+  const listings = listingsFor(sql, me, session)
   const entries = sql.all('SELECT * FROM entries ORDER BY createdAt DESC, rowid DESC').map((row) => {
     if (row.kind === 'event') row.cancelled = Boolean(row.cancelled)
     const images = JSON.parse(row.images).map((path) => signImage(session, path))
     return { ...omitNulls(row), images, likes: [], attendees: [] }
   })
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
+  attachFees(sql, me, byId)
   for (const { entryId, userId } of sql.all('SELECT * FROM likes ORDER BY rowid')) {
     byId.get(entryId).likes.push(userId)
   }
@@ -175,8 +201,9 @@ export function snapshot(sql, current, sessionHash) {
     .map(omitNulls)
   const notices = sql
     .all(
-      `SELECT id, text, createdAt, entryId, read, removed FROM notices
-    WHERE userId=? ORDER BY createdAt DESC, rowid DESC`,
+      `SELECT n.id,n.text,n.createdAt,COALESCE(n.entryId,l.entryId) AS entryId,n.read,n.removed
+      FROM notices n LEFT JOIN listing_notices l ON l.noticeId=n.id
+      WHERE n.userId=? ORDER BY n.createdAt DESC, n.rowid DESC`,
       me.id,
     )
     .map(({ removed, ...row }) => ({
@@ -186,8 +213,12 @@ export function snapshot(sql, current, sessionHash) {
     }))
   const reports =
     me.role === 'admin'
-      ? sql.all('SELECT * FROM reports ORDER BY createdAt DESC, rowid DESC').map(omitNulls)
+      ? sql
+          .all(
+            'SELECT * FROM reports UNION ALL SELECT * FROM listing_reports ORDER BY createdAt DESC,id DESC',
+          )
+          .map(omitNulls)
       : []
   const { announcement } = sql.get('SELECT announcement FROM settings')
-  return { me, members, entries, comments, notices, announcement, reports }
+  return { me, members, entries, listings, comments, notices, announcement, reports }
 }

@@ -108,7 +108,8 @@ export class CommunityHub extends DurableObject {
       const path = url.pathname
       const auth = request.headers.get('Authorization')
       const sql = this.sql
-      if (path.startsWith('/api/agent/')) return await handleAgent(request, url, this, inputBody, json, headers)
+      if (path.startsWith('/api/agent/'))
+        return await handleAgent(request, url, this, inputBody, json, headers)
       if (path === '/api/changes') {
         check(request.method === 'GET', '请求方式有误', 405)
         check(request.headers.get('X-DN-Client') === 'weixin', '仅供小程序使用', 403)
@@ -166,7 +167,7 @@ export class CommunityHub extends DurableObject {
           ? login(sql, data, { shared: true })
           : authenticated(sql, auth, data, { shared: true }),
       )
-      if (path === '/api/login' || !['deviceCode', 'invite'].includes(data.type)) {
+      if (path === '/api/login' || !['deviceCode', 'invite', 'listingContact'].includes(data.type)) {
         const privateChange = path === '/api/action' && ['read', 'report'].includes(data.type)
         this.invalidate({ privateUser: privateChange ? result.state.me.id : undefined })
       }

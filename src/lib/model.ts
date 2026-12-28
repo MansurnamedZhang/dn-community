@@ -1,4 +1,25 @@
 export type Kind = 'event' | 'topic' | 'note'
+export const listingCategories = ['产品', '服务', '闲置'] as const
+export interface Listing {
+  id: string
+  authorId: string
+  category: (typeof listingCategories)[number]
+  title: string
+  body: string
+  images: string[]
+  priceFen: number | null
+  status: 'active' | 'hidden' | 'sold'
+  createdAt: number
+  updatedAt: number
+  contact?: string
+}
+export interface EventPayment {
+  id: string
+  memberId: string
+  status: 'pending' | 'reported' | 'reported_exit' | 'paid' | 'refund_requested' | 'refunded'
+  createdAt: number
+  updatedAt: number
+}
 export const categories = ['运动户外', '兴趣生活', '技术分享', '项目合作', '邻里互助', '日常闲聊'] as const
 export interface Member {
   id: string
@@ -27,6 +48,9 @@ export interface Entry {
   capacity?: number
   attendees: string[]
   cancelled?: boolean
+  feeFen?: number
+  payNote?: string
+  payments?: EventPayment[]
 }
 export interface Reply {
   id: string
@@ -57,6 +81,7 @@ export interface Snapshot {
   me: Member
   members: Member[]
   entries: Entry[]
+  listings: Listing[]
   comments: Reply[]
   notices: Notice[]
   announcement: string
@@ -67,5 +92,6 @@ export interface Result {
   entryId?: string
   commentId?: string
   invite?: string
+  contact?: string
   token?: string
 }

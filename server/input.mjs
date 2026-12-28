@@ -37,7 +37,7 @@ export function profile(input) {
 }
 
 const imageLimit = 1.5 * 1024 * 1024
-function image(input) {
+export function image(input) {
   check(typeof input === 'string', '图片格式不正确')
   const prefix = /^data:(image\/(?:jpeg|png|webp));base64,/.exec(input)
   check(prefix, '只支持 JPEG、PNG 或 WebP 图片')

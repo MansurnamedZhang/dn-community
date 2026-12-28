@@ -64,14 +64,15 @@ HTTP 路径均相对于 `/api/agent/v1`。MCP 只列出当前令牌可用的工�
 | 查询活动 | `list_events` | `GET /events` | `events:read` |
 | 查看活动和评论 | `get_event` | `GET /events/{entryId}` | `events:read` |
 | 发起活动 | `create_event` | `POST /events` | `events:create` |
-| 报名 | `join_event` | `POST /events/{entryId}/join` | `events:rsvp` |
-| 取消报名 | `leave_event` | `POST /events/{entryId}/leave` | `events:rsvp` |
+| 报名免费活动 | `join_event` | `POST /events/{entryId}/join` | `events:rsvp` |
+| 取消免费活动报名 | `leave_event` | `POST /events/{entryId}/leave` | `events:rsvp` |
 | 查询话题和动态 | `list_posts` | `GET /posts` | `posts:read` |
 | 查看帖子和评论 | `get_post` | `GET /posts/{entryId}` | `posts:read` |
 | 发布话题或动态 | `create_post` | `POST /posts` | `posts:create` |
 | 评论或回复 | `comment` | `POST /comments` | `comments:create` |
 
 - 列表支持 `query` 和 `limit`，默认返回 10 条，最多 30 条。查询活动时加 `includePast=true` 可包含已开始的活动。
+- 活动查询结果中的 `feeFen` 为每人报名费，单位为分，0 表示免费。Agent 可以查询付费活动，发起、报名和退出操作仅限免费活动。付费报名和收退款须由成员本人在活动详情完成。Agent 无法读取收款说明、账目或橱窗联系方式。
 - 发起活动需填 `title`、`location` 和未来的 `startsAt`。时间使用北京时间 `YYYY-MM-DD HH:mm` 或带时区的 ISO 8601 格式。人数上限 `capacity` 默认为 12，可设为 1 至 500。
 - 发帖默认发布话题，需填 `title` 和 `body`。发布动态时将 `kind` 设为 `note`，可省略标题。评论需填 `entryId` 和 `body`，回复时用 `replyTo` 指定父评论编号。
 

@@ -2,6 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { insertMember, insertComment, insertEntry, insertNotice, snapshot } from './repository.mjs'
 import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, sessionHash } from './access.mjs'
 import { check, text, profile, publication } from './input.mjs'
+import { hideMemberListings, listingAction } from './listings.mjs'
+import { saveFee, reserveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
 
 export { authorizeSession } from './access.mjs'
 
@@ -109,8 +111,17 @@ export function authenticated(sql, authorization, input, { shared = false } = {}
   return { ...result, state: snapshot(sql, sql.get('SELECT * FROM members WHERE id=?', me.id), hash) }
 }
 
-function notify(sql, userId, message, entryId) {
-  insertNotice(sql, { id: randomUUID(), userId, text: message, entryId, createdAt: Date.now(), read: false })
+function notify(sql, userId, message, entryId, listing = false) {
+  const id = randomUUID()
+  insertNotice(sql, {
+    id,
+    userId,
+    text: message,
+    entryId: listing ? undefined : entryId,
+    createdAt: Date.now(),
+    read: false,
+  })
+  if (listing) sql.run('INSERT INTO listing_notices VALUES(?,?)', id, entryId)
 }
 
 function findEntry(sql, id) {
@@ -136,10 +147,14 @@ function cancelEvent(sql, event, actor) {
   people.add(event.authorId)
   people.delete(actor.id)
   sql.run('UPDATE entries SET cancelled=1 WHERE id=?', event.id)
-  for (const id of people) notify(sql, id, `活动「${event.title}」已取消`, event.id)
+  closeFees(sql, event.id, Date.now())
+  const fee = sql.get('SELECT 1 FROM event_fees WHERE entryId=?', event.id)
+  for (const id of people)
+    notify(sql, id, `活动「${event.title}」已取消` + (fee ? '，已转账请与发起人核对线下退款' : ''), event.id)
 }
 
-function registration(sql, me, action, event, now) {
+function registration(sql, me, input, event, now) {
+  const action = input.type
   check(event.kind === 'event', '请选择活动')
   if (action === 'cancel') requireAuthor(me, event)
   check(!event.cancelled, '活动已取消', 409)
@@ -151,8 +166,10 @@ function registration(sql, me, action, event, now) {
     check(!joined, '你已报名，请勿重复报名', 409)
     const { count } = sql.get('SELECT COUNT(*) AS count FROM attendees WHERE entryId=?', event.id)
     check(count < event.capacity, '活动名额已满', 409)
+    reserveFee(sql, event, me, input, now)
     sql.run('INSERT INTO attendees VALUES(?,?)', event.id, me.id)
   } else {
+    releaseUnpaid(sql, event, me, input)
     const result = sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, me.id)
     check(result.changes, '你尚未报名', 409)
   }
@@ -177,6 +194,7 @@ function setMembership(sql, me, input, now, shared) {
   if (shared) sql.run('DELETE FROM access_codes WHERE memberId=?', id)
   else sql.run('DELETE FROM invites WHERE memberId=?', id)
   sql.run('DELETE FROM agent_keys WHERE userId=?', id)
+  hideMemberListings(sql, id, now)
   sql.run('UPDATE sessions SET imageKey=randomblob(32) WHERE userId=?', id)
   for (const event of sql.all(
     'SELECT * FROM entries WHERE startsAt>? AND cancelled=0 AND authorId=?',
@@ -192,21 +210,36 @@ function setMembership(sql, me, input, now, shared) {
     now,
   )
   for (const event of joined) {
-    sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, id)
-    if (!event.cancelled) notify(sql, event.authorId, `${target.name} 已退出活动「${event.title}」`, event.id)
+    closeFees(sql, event.id, now, id)
+    const held = sql.get(
+      "SELECT 1 FROM event_payments WHERE entryId=? AND memberId=? AND status IN ('refund_requested','reported_exit')",
+      event.id,
+      id,
+    )
+    if (!held) sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, id)
+    if (!event.cancelled)
+      notify(
+        sql,
+        event.authorId,
+        held
+          ? `${target.name} 正在退出「${event.title}」，请核实收退款后释放名额`
+          : `${target.name} 已退出活动「${event.title}」`,
+        event.id,
+      )
   }
 }
 
 // Capture all report owners before the delete cascades to reports, once per recipient.
-function notifyReporters(sql, entryId, commentId = null) {
+function notifyReporters(sql, entryId, commentId = null, listing = false) {
   const reporters = sql.all(
-    `SELECT DISTINCT reporterId FROM reports
+    `SELECT DISTINCT reporterId FROM ${listing ? 'listing_reports' : 'reports'}
     WHERE entryId=? AND (? IS NULL OR commentId=?)`,
     entryId,
     commentId,
     commentId,
   )
-  for (const { reporterId } of reporters) notify(sql, reporterId, '举报已处理，相关内容已移除', entryId)
+  for (const { reporterId } of reporters)
+    notify(sql, reporterId, '举报已处理，相关内容已移除', entryId, listing)
 }
 
 function removeComment(sql, me, commentId) {
@@ -218,9 +251,31 @@ function removeComment(sql, me, commentId) {
   if (comment.authorId !== me.id) notify(sql, comment.authorId, '管理员已移除你的评论', comment.entryId)
 }
 
-function removeEntry(sql, me, entryId) {
+function findListing(sql, id) {
+  return sql.get(
+    'SELECT entryId AS id,title,authorId,status,updatedAt FROM listings WHERE entryId=?',
+    text(id, '内容编号', 80),
+  )
+}
+
+function removeEntry(sql, me, entryId, updatedAt) {
+  const listing = findListing(sql, entryId)
+  if (listing) {
+    requireAuthor(me, listing)
+    check(listing.updatedAt === updatedAt, '橱窗内容已更新，请刷新后再操作', 409)
+    if (listing.authorId !== me.id)
+      notify(sql, listing.authorId, '管理员已移除你的橱窗内容', listing.id, true)
+    notifyReporters(sql, listing.id, null, true)
+    sql.run(
+      'UPDATE notices SET removed=1 WHERE id IN (SELECT noticeId FROM listing_notices WHERE entryId=?)',
+      listing.id,
+    )
+    sql.run('DELETE FROM listings WHERE entryId=?', listing.id)
+    return
+  }
   const entry = findEntry(sql, entryId)
   requireAuthor(me, entry)
+  if (entry.kind === 'event') checkRemoval(sql, entry, Date.now())
   if (entry.kind === 'event' && !entry.cancelled && entry.startsAt > Date.now()) {
     cancelEvent(sql, entry, me)
   } else if (entry.authorId !== me.id) {
@@ -232,12 +287,15 @@ function removeEntry(sql, me, entryId) {
 }
 
 function report(sql, me, input, now) {
-  const entry = findEntry(sql, input.entryId)
+  const listing = findListing(sql, input.entryId)
+  const entry = listing || findEntry(sql, input.entryId)
+  if (listing) check(listing.status === 'active', '橱窗内容已下架', 404)
+  const table = listing ? 'listing_reports' : 'reports'
   const reason = text(input.reason, '举报原因', 200)
   const reply = input.commentId === undefined ? undefined : findComment(sql, input.commentId, entry.id)
   const commentId = reply?.id ?? null
   const duplicate = sql.get(
-    'SELECT 1 FROM reports WHERE entryId=? AND commentId IS ? AND reporterId=?',
+    `SELECT 1 FROM ${table} WHERE entryId=? AND commentId IS ? AND reporterId=?`,
     entry.id,
     commentId,
     me.id,
@@ -245,7 +303,7 @@ function report(sql, me, input, now) {
   check(!duplicate, '你已举报过，管理员会尽快处理', 409)
   const excerpt = [...(reply?.body || entry.title || entry.body)].slice(0, 100).join('')
   sql.run(
-    'INSERT INTO reports VALUES(?,?,?,?,?,?,?)',
+    `INSERT INTO ${table} VALUES(?,?,?,?,?,?,?)`,
     randomUUID(),
     entry.id,
     commentId,
@@ -255,13 +313,20 @@ function report(sql, me, input, now) {
     excerpt,
   )
   for (const admin of sql.all("SELECT id FROM members WHERE role='admin' AND active=1")) {
-    notify(sql, admin.id, '收到新的举报，请在社区管理中查看', entry.id)
+    notify(sql, admin.id, '收到新的举报，请在社区管理中查看', entry.id, !!listing)
   }
 }
 
 // Both clients share the same business rules, but an Agent never inherits administrative privileges.
 export function applyAgentAction(sql, me, input) {
   check(me.active && ['create', 'comment', 'join', 'leave'].includes(input.type), '未授权此操作', 403)
+  if (input.type === 'join' || input.type === 'leave') {
+    check(
+      !sql.get('SELECT 1 FROM event_fees WHERE entryId=?', text(input.entryId, '活动编号', 80)),
+      '付费活动请由成员本人打开活动详情确认报名或退出',
+      403,
+    )
+  }
   return act(sql, { ...me, role: 'member' }, input, true)
 }
 
@@ -272,9 +337,15 @@ function act(sql, me, input, shared) {
     check(me.role === 'admin', '仅管理员可操作', 403)
   }
   switch (type) {
+    case 'createListing':
+    case 'editListing':
+    case 'listingStatus':
+    case 'listingContact':
+      return listingAction(sql, me, input, now)
     case 'create': {
       const { entry, uploads } = publication(input, me.id, now)
       insertEntry(sql, entry)
+      saveFee(sql, entry, input)
       for (const file of uploads) {
         sql.run('INSERT INTO images VALUES(?,?,?,?)', file.id, entry.id, file.mime, file.data)
       }
@@ -283,7 +354,13 @@ function act(sql, me, input, shared) {
     case 'join':
     case 'leave':
     case 'cancel':
-      return registration(sql, me, type, findEntry(sql, entryId), now)
+      return registration(sql, me, input, findEntry(sql, entryId), now)
+    case 'reportPayment':
+    case 'confirmPayment':
+    case 'resetPayment':
+    case 'requestRefund':
+    case 'confirmRefund':
+      return handlePayment(sql, me, findEntry(sql, entryId), input, now, notify)
     case 'like': {
       const entry = findEntry(sql, entryId)
       if (!sql.run('DELETE FROM likes WHERE entryId=? AND userId=?', entry.id, me.id).changes) {
@@ -311,7 +388,7 @@ function act(sql, me, input, shared) {
       return { commentId }
     }
     case 'remove':
-      return removeEntry(sql, me, entryId)
+      return removeEntry(sql, me, entryId, input.updatedAt)
     case 'removeComment':
       return removeComment(sql, me, input.commentId)
     case 'report':
@@ -345,14 +422,19 @@ function act(sql, me, input, shared) {
       check(input.memberId === undefined || input.memberId === me.id, '只能为自己生成设备码', 403)
       return issueCode(sql, 'device', me.id)
     case 'resolve': {
-      const item = sql.get('SELECT * FROM reports WHERE id=?', text(input.reportId, '举报编号', 80))
+      const reportId = text(input.reportId, '举报编号', 80)
+      const listing = sql.get('SELECT * FROM listing_reports WHERE id=?', reportId)
+      const item = listing || sql.get('SELECT * FROM reports WHERE id=?', reportId)
       check(item, '举报已处理或不存在', 404)
       check(typeof input.remove === 'boolean', '请选择处理方式')
       if (!input.remove) {
-        sql.run('DELETE FROM reports WHERE id=?', item.id)
-        notify(sql, item.reporterId, '管理员已核查举报，保留了相关内容', item.entryId)
+        sql.run(
+          listing ? 'DELETE FROM listing_reports WHERE id=?' : 'DELETE FROM reports WHERE id=?',
+          item.id,
+        )
+        notify(sql, item.reporterId, '管理员已核查举报，保留了相关内容', item.entryId, !!listing)
       } else if (item.commentId) removeComment(sql, me, item.commentId)
-      else removeEntry(sql, me, item.entryId)
+      else removeEntry(sql, me, item.entryId, input.updatedAt)
       return
     }
     default:

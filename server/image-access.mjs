@@ -19,7 +19,7 @@ export function readImage(sql, url, path) {
   const session =
     match &&
     sql.get(
-      `SELECT s.imageKey FROM sessions s JOIN members m ON s.userId=m.id
+      `SELECT s.imageKey, s.userId, m.role FROM sessions s JOIN members m ON s.userId=m.id
     WHERE s.rowid=? AND s.expires>? AND m.active=1`,
       match[1],
       Date.now(),
@@ -29,7 +29,16 @@ export function readImage(sql, url, path) {
     '图片访问凭证无效，请刷新页面',
     403,
   )
-  const image = sql.get('SELECT mime, data FROM images WHERE id=?', path.slice('/api/images/'.length))
+  const image = sql.get(
+    `SELECT mime,data FROM images WHERE id=? UNION ALL
+      SELECT i.mime,i.data FROM listing_images i JOIN listings l ON l.entryId=i.entryId
+      JOIN members m ON m.id=l.authorId WHERE i.id=? AND ((l.status='active' AND m.active=1)
+        OR l.authorId=? OR ?='admin') LIMIT 1`,
+    path.slice('/api/images/'.length),
+    path.slice('/api/images/'.length),
+    session.userId,
+    session.role,
+  )
   check(image, '图片不存在', 404)
   return image
 }
