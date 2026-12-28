@@ -176,6 +176,7 @@ function setMembership(sql, me, input, now, shared) {
   }
   if (shared) sql.run('DELETE FROM access_codes WHERE memberId=?', id)
   else sql.run('DELETE FROM invites WHERE memberId=?', id)
+  sql.run('DELETE FROM agent_keys WHERE userId=?', id)
   sql.run('UPDATE sessions SET imageKey=randomblob(32) WHERE userId=?', id)
   for (const event of sql.all(
     'SELECT * FROM entries WHERE startsAt>? AND cancelled=0 AND authorId=?',
@@ -258,6 +259,12 @@ function report(sql, me, input, now) {
   }
 }
 
+// Both clients share the same business rules, but an Agent never inherits administrative privileges.
+export function applyAgentAction(sql, me, input) {
+  check(me.active && ['create', 'comment', 'join', 'leave'].includes(input.type), '未授权此操作', 403)
+  return act(sql, { ...me, role: 'member' }, input, true)
+}
+
 function act(sql, me, input, shared) {
   const now = Date.now()
   const { type, entryId } = input
@@ -289,8 +296,9 @@ function act(sql, me, input, shared) {
       const entry = findEntry(sql, entryId)
       const body = text(input.body, '评论', 500)
       const parent = input.replyTo === undefined ? undefined : findComment(sql, input.replyTo, entry.id)
+      const commentId = randomUUID()
       insertComment(sql, {
-        id: randomUUID(),
+        id: commentId,
         entryId: entry.id,
         authorId: me.id,
         body,
@@ -300,7 +308,7 @@ function act(sql, me, input, shared) {
       const target = parent?.authorId ?? entry.authorId
       if (target !== me.id)
         notify(sql, target, `${me.name} ${parent ? '回复了你的评论' : '评论了你的内容'}：${body}`, entry.id)
-      return
+      return { commentId }
     }
     case 'remove':
       return removeEntry(sql, me, entryId)

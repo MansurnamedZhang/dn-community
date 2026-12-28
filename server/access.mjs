@@ -103,6 +103,7 @@ export function redeemLogin(sql, invite, now) {
   check(used, '登录码无效、已使用或已过期')
   if (used.purpose === 'recovery') {
     sql.run('DELETE FROM sessions WHERE userId=?', used.memberId)
+    sql.run('DELETE FROM agent_keys WHERE userId=?', used.memberId)
     sql.run('DELETE FROM access_codes WHERE memberId=?', used.memberId)
   }
   return used.memberId

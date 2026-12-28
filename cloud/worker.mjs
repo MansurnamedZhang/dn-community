@@ -6,6 +6,7 @@ import { readImage } from '../server/image-access.mjs'
 import { dueReminders } from '../server/reminders.mjs'
 import { database } from './sql.mjs'
 import { checkSource } from './source.mjs'
+import { handleAgent } from './agent.mjs'
 
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -107,6 +108,7 @@ export class CommunityHub extends DurableObject {
       const path = url.pathname
       const auth = request.headers.get('Authorization')
       const sql = this.sql
+      if (path.startsWith('/api/agent/')) return await handleAgent(request, url, this, inputBody, json, headers)
       if (path === '/api/changes') {
         check(request.method === 'GET', '请求方式有误', 405)
         check(request.headers.get('X-DN-Client') === 'weixin', '仅供小程序使用', 403)
@@ -172,11 +174,14 @@ export class CommunityHub extends DurableObject {
         path === '/api/action' &&
         ((data.type === 'create' && data.kind === 'event') || data.type === 'join')
       )
-        this.ctx.waitUntil(this.scheduleReminder())
+        this.queueReminder()
       return json(result)
     } catch (error) {
       return errorResponse(error)
     }
+  }
+  queueReminder() {
+    this.ctx.waitUntil(this.scheduleReminder())
   }
   async scheduleReminder() {
     const now = Date.now()

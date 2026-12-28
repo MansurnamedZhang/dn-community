@@ -6,10 +6,15 @@ import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
 import DeviceCode from '@/components/DeviceCode.vue'
 // #ifdef H5
+import { defineAsyncComponent } from 'vue'
 import InstallGuide from '@/components/InstallGuide.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { useDesktop } from '@/lib/webLayout'
 
+const AgentAccess =
+  import.meta.env.VITE_DN_MODE === 'shared'
+    ? defineAsyncComponent(() => import('@/components/web/AgentAccess.vue'))
+    : null
 const desktop = useDesktop()
 const emit = defineEmits<{ events: []; navigate: [page: string] }>()
 const icons = { event: 'calendar-days', topic: 'messages-square', note: 'image' }
@@ -152,6 +157,7 @@ async function signOut() {
       </view>
       <DeviceCode v-if="isShared" :key="state.me.id" />
       <!-- #ifdef H5 -->
+      <AgentAccess v-if="AgentAccess && isShared" :key="'agent-' + state.me.id" />
       <InstallGuide v-if="isShared" class="account-install" />
       <!-- #endif -->
     </view>

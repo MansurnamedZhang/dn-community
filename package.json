@@ -13,6 +13,7 @@
     "build:mp:shared": "node scripts/build-mp-shared.mjs",
     "test:mp:shared": "node scripts/check-mp.mjs --shared",
     "test:cross": "node tests/cross-platform.mjs",
+    "test:agent": "node tests/agent-ui.mjs && node tests/agent-integration.mjs",
     "build:mp": "uni build -p mp-weixin",
     "build": "npm run build:web && npm run build:mp",
     "assets": "node scripts/art.mjs",

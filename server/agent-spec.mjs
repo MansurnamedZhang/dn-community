@@ -1,0 +1,246 @@
+import { categories } from '../src/lib/model.ts'
+
+const string = (maxLength, description) => ({ type: 'string', maxLength, description })
+const category = (value) => ({ type: 'string', enum: [...categories], default: value })
+const entryId = string(80, '活动或帖子的编号')
+const title = string(60, '标题')
+const body = string(2000, '正文')
+const time = {
+  type: 'string',
+  description: '北京时间 YYYY-MM-DD HH:mm 或带时区的 ISO 8601 时间，如 2030-05-01T09:00:00+08:00。',
+  pattern: String.raw`^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}|T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))$`,
+}
+const filters = {
+  query: string(60, '搜索关键词'),
+  limit: { type: 'integer', minimum: 1, maximum: 30, default: 10 },
+}
+const controls = {
+  dryRun: { type: 'boolean', default: false, description: '为 true 时仅预览，不提交。' },
+  idempotencyKey: {
+    type: 'string',
+    pattern: '^[A-Za-z0-9._:-]{8,100}$',
+    description: '同一次操作重试请复用该键，24 小时内有效。未提供时，相同内容在 2 分钟内自动去重。',
+  },
+}
+
+function operation(name, scope, method, path, description, properties = {}, required = []) {
+  const inputSchema = {
+    type: 'object',
+    properties: method === 'POST' ? { ...properties, ...controls } : properties,
+    additionalProperties: false,
+  }
+  if (required.length) inputSchema.required = required
+  if (name === 'create_post') {
+    // An omitted kind defaults to topic and also requires a title.
+    inputSchema.if = { properties: { kind: { const: 'topic' } } }
+    inputSchema.then = { required: ['title'] }
+  }
+  return { name, scope, method, path, description, inputSchema }
+}
+
+export const operations = [
+  operation('agent_info', null, 'GET', '/me', '查看当前成员、授权的智能体、权限和到期时间。'),
+  operation('list_events', 'events:read', 'GET', '/events', '查找社区活动。', {
+    ...filters,
+    includePast: { type: 'boolean', default: false, description: '是否包含已开始的活动。' },
+  }),
+  operation('get_event', 'events:read', 'GET', '/events/{entryId}', '查看活动详情。', { entryId }, [
+    'entryId',
+  ]),
+  operation('list_posts', 'posts:read', 'GET', '/posts', '查找社区话题和动态。', filters),
+  operation('get_post', 'posts:read', 'GET', '/posts/{entryId}', '查看帖子详情。', { entryId }, ['entryId']),
+  operation(
+    'create_event',
+    'events:create',
+    'POST',
+    '/events',
+    '以当前成员身份发起活动。开始时间须在未来，报名截止时间默认为开始时间，且不能晚于开始时间。',
+    {
+      title,
+      startsAt: time,
+      location: string(80, '活动地点'),
+      body,
+      capacity: { type: 'integer', minimum: 1, maximum: 500, default: 12 },
+      category: category('兴趣生活'),
+      deadline: time,
+    },
+    ['title', 'startsAt', 'location'],
+  ),
+  operation(
+    'create_post',
+    'posts:create',
+    'POST',
+    '/posts',
+    '以当前成员身份发帖。默认发布话题（topic），须填标题。动态（note）可省略标题。',
+    {
+      kind: { type: 'string', enum: ['topic', 'note'], default: 'topic' },
+      title,
+      body,
+      category: category('日常闲聊'),
+    },
+    ['body'],
+  ),
+  operation(
+    'comment',
+    'comments:create',
+    'POST',
+    '/comments',
+    '以当前成员身份评论活动或帖子，也可回复其中一条评论。',
+    { entryId, body: string(500, '评论正文'), replyTo: string(80, '要回复的评论编号') },
+    ['entryId', 'body'],
+  ),
+  operation(
+    'join_event',
+    'events:rsvp',
+    'POST',
+    '/events/{entryId}/join',
+    '为当前成员报名活动。',
+    { entryId },
+    ['entryId'],
+  ),
+  operation(
+    'leave_event',
+    'events:rsvp',
+    'POST',
+    '/events/{entryId}/leave',
+    '取消当前成员的活动报名。',
+    { entryId },
+    ['entryId'],
+  ),
+]
+
+const json = (schema) => ({ 'application/json': { schema } })
+const object = (properties) => ({ type: 'object', properties })
+const array = (items) => ({ type: 'array', items })
+const text = { type: 'string' }
+const flag = { type: 'boolean' }
+const integer = { type: 'integer' }
+const timestamp = { type: 'string', format: 'date-time' }
+
+function resultSchema(name, method) {
+  if (name === 'agent_info') {
+    return object({
+      name: text,
+      agent: text,
+      scopes: array(text),
+      expiresAt: { type: 'integer', description: '令牌过期时间，Unix 毫秒时间戳。' },
+    })
+  }
+  if (method === 'POST') {
+    const summary = {
+      create_event: {
+        kind: text,
+        title,
+        category: text,
+        startsAt: timestamp,
+        deadline: timestamp,
+        location: text,
+        capacity: integer,
+      },
+      create_post: { kind: text, title, category: text },
+      comment: { commentId: text },
+      join_event: { joined: flag },
+      leave_event: { joined: flag },
+    }[name]
+    let preview = { entryId, ...summary }
+    if (name === 'comment') preview = { entryId, body: text, replyTo: text }
+    if (name.startsWith('create_')) preview = { ...summary, body }
+    return object({
+      dryRun: flag,
+      replayed: flag,
+      preview: object(preview),
+      entryId,
+      url: text,
+      ...summary,
+    })
+  }
+  const entry = {
+    entryId,
+    url: { type: 'string', format: 'uri' },
+    kind: text,
+    title,
+    category: text,
+    createdAt: timestamp,
+    likeCount: integer,
+    commentCount: integer,
+  }
+  if (name === 'get_event' || name === 'list_events') {
+    Object.assign(entry, {
+      startsAt: timestamp,
+      deadline: timestamp,
+      location: text,
+      capacity: integer,
+      cancelled: flag,
+      attendeeCount: integer,
+      joined: flag,
+    })
+  }
+  if (name.startsWith('list_')) return object({ items: array(object({ ...entry, excerpt: text })) })
+  const comment = object({
+    commentId: text,
+    body: text,
+    createdAt: timestamp,
+    replyTo: {
+      type: ['string', 'null'],
+      description: '父评论编号。父评论已删除时为 deleted，独立评论为 null。',
+    },
+  })
+  return object({ ...entry, body, comments: array(comment) })
+}
+
+function httpOperation({ name, scope, method, path, description, inputSchema }) {
+  const parameters = []
+  const properties = {}
+  const required = []
+  for (const [key, schema] of Object.entries(inputSchema.properties)) {
+    const inPath = path.includes('{' + key + '}')
+    const mandatory = inputSchema.required?.includes(key) ?? false
+    if (inPath || method === 'GET') {
+      parameters.push({ name: key, in: inPath ? 'path' : 'query', required: mandatory, schema })
+    } else {
+      properties[key] = schema
+      if (mandatory) required.push(key)
+    }
+  }
+  const op = {
+    operationId: name,
+    description: scope ? description + ' 需要权限 ' + scope + '。' : description,
+    parameters,
+    responses: {
+      200: { description: '操作结果', content: json(resultSchema(name, method)) },
+      default: {
+        description: '请求失败',
+        content: json({ type: 'object', required: ['error'], properties: { error: { type: 'string' } } }),
+      },
+    },
+  }
+  if (method === 'POST') {
+    parameters.push({ name: 'Idempotency-Key', in: 'header', schema: controls.idempotencyKey })
+    op.requestBody = {
+      required: required.length > 0,
+      content: json({ ...inputSchema, properties, required }),
+    }
+  }
+  return op
+}
+
+export function openapi(origin) {
+  const paths = {}
+  for (const op of operations) {
+    const route = (paths[op.path] ??= {})
+    route[op.method.toLowerCase()] = httpOperation(op)
+  }
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'DN 杭州创营社区',
+      version: '1.0.0',
+      description:
+        '使用独立的智能体令牌。仅代表令牌所属成员操作。写入前可用 dryRun 预览，幂等键也可通过 Idempotency-Key 请求头提供。',
+    },
+    servers: [{ url: new URL('/api/agent/v1', origin).href }],
+    security: [{ agentToken: [] }],
+    components: { securitySchemes: { agentToken: { type: 'http', scheme: 'bearer' } } },
+    paths,
+  }
+}

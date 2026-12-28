@@ -19,6 +19,22 @@ export const schema = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS access_code_by_member ON access_codes(memberId, purpose);
   CREATE INDEX IF NOT EXISTS sessions_by_member ON sessions(userId);
+  CREATE TABLE IF NOT EXISTS agent_keys (
+    id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES members ON DELETE CASCADE,
+    hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, scopes TEXT NOT NULL,
+    createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, lastUsedAt INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS agent_keys_by_member ON agent_keys(userId,expiresAt);
+  CREATE TABLE IF NOT EXISTS agent_issue_requests (
+    requestHash TEXT PRIMARY KEY, expiresAt INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agent_issue_expiry ON agent_issue_requests(expiresAt);
+  CREATE TABLE IF NOT EXISTS agent_receipts (
+    keyId TEXT NOT NULL REFERENCES agent_keys ON DELETE CASCADE,
+    requestHash TEXT NOT NULL, signature TEXT NOT NULL, result TEXT NOT NULL,
+    expiresAt INTEGER NOT NULL, PRIMARY KEY(keyId,requestHash)
+  );
+  CREATE INDEX IF NOT EXISTS agent_receipts_expiry ON agent_receipts(expiresAt);
   CREATE TABLE IF NOT EXISTS entries (
     id TEXT PRIMARY KEY, authorId TEXT NOT NULL REFERENCES members,
     kind TEXT NOT NULL CHECK(kind IN ('event','topic','note')),
@@ -49,6 +65,7 @@ export const schema = `
     createdAt INTEGER NOT NULL, entryId TEXT REFERENCES entries ON DELETE SET NULL, read INTEGER NOT NULL,
     removed INTEGER NOT NULL DEFAULT 0
   );
+  CREATE INDEX IF NOT EXISTS comments_by_entry ON comments(entryId,createdAt DESC);
   CREATE INDEX IF NOT EXISTS notices_by_user ON notices(userId, createdAt DESC);
   CREATE TABLE IF NOT EXISTS reports (
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,

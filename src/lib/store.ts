@@ -51,6 +51,41 @@ let applied = 0
 let refreshing: Promise<boolean> | undefined
 let writeTail = Promise.resolve()
 let queuedWrites = 0
+// #ifdef H5
+export interface AgentKey {
+  id: string
+  name: string
+  scopes: string[]
+  createdAt: number
+  expiresAt: number
+  lastUsedAt: number | null
+}
+
+// Issued credentials only reach the initiating view, never the shared snapshot or storage.
+export async function agentKeys(
+  action: 'list' | 'create' | 'revoke',
+  input: Record<string, unknown> = {},
+): Promise<{ keys: AgentKey[]; token?: string; issuedId?: string }> {
+  const generation = epoch
+  if (!isShared.value || !token || !state.me.active) throw new Error('请先登录共享社区')
+  const response = await fetch('/api/agent/keys', {
+    method: 'POST',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ ...input, action }),
+  })
+  const data = await response.json()
+  if (generation !== epoch || !state.me.active) throw new Error('当前身份已变更')
+  if (response.status === 401) {
+    clearSession()
+    returnToGate()
+  }
+  if (!response.ok || !Array.isArray(data?.keys)) throw new Error(data?.error || '暂时无法管理 Agent 授权')
+  return data
+}
+// #endif
 // The socket only carries invalidations. Always re-read state using the current user's session.
 const live = createLiveSync(
   {
