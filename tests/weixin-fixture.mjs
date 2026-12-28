@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { dirname, resolve } from 'node:path'
-import { runInNewContext } from 'node:vm'
+import { compileFunction, createContext } from 'node:vm'
 import { reactive, ref } from 'vue'
 import WebSocket from 'ws'
 
@@ -153,27 +153,33 @@ export function weixinFixture(site) {
 // Inspect what the compiled client actually passes to the live transport.
 export function loadWeixinStore(root, uni = { getStorageSync: () => '' }) {
   let httpsOnly
-  const modules = new Map([[resolve(root, 'common/vendor.js'), { ref, reactive, index: uni }]])
+  // Keep the emitted vendor crypto and image modules in one VM, as in the mini-program.
+  // No real platform methods are available during vendor initialization.
+  const context = createContext({
+    global: {},
+    wx: { getSystemInfoSync: () => ({ platform: 'devtools' }) },
+    App() {},
+    Page() {},
+    Component() {},
+    getApp() {},
+    getCurrentPages: () => [{ route: 'pages/index' }],
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  })
+  const vendor = resolve(root, 'common/vendor.js')
+  const modules = new Map()
   function load(filename) {
     if (modules.has(filename)) return modules.get(filename)
-    assert.equal(dirname(filename), resolve(root, 'lib'))
+    if (filename !== vendor) assert.equal(dirname(filename), resolve(root, 'lib'))
     const exports = {}
     modules.set(filename, exports)
-    runInNewContext(
-      readFileSync(filename, 'utf8'),
-      {
-        exports,
-        require: (path) => load(resolve(dirname(filename), path)),
-        getCurrentPages: () => [{ route: 'pages/index' }],
-        uni,
-        wx: uni,
-        setTimeout,
-        clearTimeout,
-        setInterval,
-        clearInterval,
-      },
-      { filename },
-    )
+    const run = compileFunction(readFileSync(filename, 'utf8'), ['exports', 'require'], {
+      filename,
+      parsingContext: context,
+    })
+    run(exports, (path) => load(resolve(dirname(filename), path)))
     if (filename === resolve(root, 'lib/live.js')) {
       const create = exports.createLiveSync
       exports.createLiveSync = (options, base, mode) => {
@@ -183,7 +189,9 @@ export function loadWeixinStore(root, uni = { getStorageSync: () => '' }) {
     }
     return exports
   }
+  Object.assign(load(vendor), { ref, reactive, index: uni })
+  context.uni = context.wx = uni
   const store = load(resolve(root, 'lib/store.js'))
   assert.equal(typeof httpsOnly, 'boolean')
-  return { store, httpsOnly }
+  return { store, httpsOnly, cache: load(resolve(root, 'lib/imageCache.js')) }
 }

@@ -154,7 +154,7 @@ try {
   await fill(a, '.body textarea', note)
   const chooser = a.waitForEvent('filechooser')
   await a.locator('.add-photo').click()
-  await (await chooser).setFiles('src/static/art/coffee.png')
+  await (await chooser).setFiles('src/static/art/coffee-thumb.png')
   await show(a, '.gallery .preview')
   const loaded = b.waitForResponse((r) => r.url().includes('/api/images/') && r.status() === 200)
   await tap(a, '发布动态')

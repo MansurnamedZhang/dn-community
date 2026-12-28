@@ -84,7 +84,7 @@
             <WebIcon name="x" :size="14" />
           </button>
         </div>
-        <article v-for="item in visible" :key="item.id" class="event">
+        <article v-for="(item, i) in visible" :key="item.id" class="event">
           <div
             class="event-main"
             role="button"
@@ -95,7 +95,9 @@
             @click="detail(item.id)"
             @keydown.enter.space.prevent="detail(item.id)"
           >
-            <image class="photo" :src="thumbnail(item)" mode="aspectFill" />
+            <view class="photo">
+              <SmartCover :src="cover(item)" :eager="i < 4" />
+            </view>
             <div class="description">
               <div class="meta">
                 <span>{{ eventTime(item.startsAt!) }}</span>
@@ -166,6 +168,7 @@ import { priceLabel } from '@/lib/money'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
 import EventMonth from './EventMonth.vue'
 import WebIcon from './WebIcon.vue'
+import SmartCover from '../SmartCover.vue'
 
 const props = defineProps<{ initialDay?: number }>()
 const filters = ['近期', '我参与的', '往期'] as const
@@ -184,11 +187,6 @@ const dateLabel = computed(() => {
 const mine = (e: Entry) => e.authorId === state.me.id || e.attendees.includes(state.me.id)
 const schedule = computed(() => upcoming.value.filter(mine))
 const launch = () => go('/pages/write?kind=event')
-
-function thumbnail(item: Entry) {
-  const url = cover(item)
-  return url.startsWith('/static/art/') ? url.replace('.png', '-thumb.png') : url
-}
 
 function clearDate() {
   day.value = undefined
@@ -521,6 +519,7 @@ function exportSchedule() {
   background: #f8faf9;
 }
 .photo {
+  overflow: hidden;
   width: 26%;
   max-width: 166px;
   height: 114px;

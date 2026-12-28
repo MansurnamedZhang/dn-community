@@ -68,7 +68,13 @@
     </view>
 
     <view v-if="results.length" class="listing-grid">
-      <ListingCard v-for="item in results.slice(0, limit)" :key="item.id" :item="item" :mine="mine" />
+      <ListingCard
+        v-for="(item, i) in results.slice(0, limit)"
+        :key="item.id"
+        :item="item"
+        :mine="mine"
+        :eager="i < 4"
+      />
     </view>
     <view v-else class="panel listing-empty">
       <view class="storefront" aria-hidden="true"><view class="awning" /></view>

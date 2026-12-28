@@ -3,9 +3,16 @@
     <view class="main-stream">
       <view v-if="featured.length" class="feature">
         <swiper class="slides" :current="slide" :circular="featured.length > 1" @change="onSlide">
-          <swiper-item v-for="activity in featured" :key="activity.id">
+          <swiper-item v-for="(activity, i) in featured" :key="activity.id">
             <view class="poster" @tap="detail(activity.id)">
-              <image class="scene" :src="cover(activity)" mode="aspectFill" />
+              <view class="scene">
+                <SmartCover
+                  :src="cover(activity)"
+                  size="preview"
+                  eager
+                  :priority="i === slide ? 'high' : 'low'"
+                />
+              </view>
               <view class="veil" />
               <view class="intro">
                 <view class="row eyebrow">
@@ -118,6 +125,7 @@
 import { computed, ref, watch } from 'vue'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
+import SmartCover from './SmartCover.vue'
 import StreamItem from './StreamItem.vue'
 import { categories } from '@/lib/model'
 import { eventTime, detail, go, state } from '@/lib/store'

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { back, detail, img, phase, state, timeAgo } from '@/lib/store'
+import { back, detail, phase, state, timeAgo } from '@/lib/store'
 import ProfileCard from '@/components/ProfileCard.vue'
 import ListingCard from '@/components/ListingCard.vue'
+import SmartCover from '@/components/SmartCover.vue'
 import { priceLabel } from '@/lib/money'
 import DnIcon from '@/components/Icon.vue'
 // #ifdef H5
@@ -49,7 +50,13 @@ const publications = computed(() => {
             <text class="hint">{{ listings.length }}</text>
           </view>
           <view class="member-listings">
-            <ListingCard v-for="listing in listings" :key="listing.id" :item="listing" :mine="false" />
+            <ListingCard
+              v-for="(listing, i) in listings"
+              :key="listing.id"
+              :item="listing"
+              :mine="false"
+              :eager="i < 3"
+            />
           </view>
         </template>
         <view class="between">
@@ -82,8 +89,15 @@ const publications = computed(() => {
           暂时没有发布内容
         </view>
         <view v-else class="panel publications">
-          <view v-for="item in publications" :key="item.id" class="row publication" @tap="detail(item.id)">
-            <image v-if="item.images.length" class="cover" :src="img(item.images[0])" mode="aspectFill" />
+          <view
+            v-for="(item, i) in publications"
+            :key="item.id"
+            class="row publication"
+            @tap="detail(item.id)"
+          >
+            <view v-if="item.images.length" class="cover">
+              <SmartCover :src="item.images[0]" :eager="!listings.length && i < 3" />
+            </view>
             <!-- #ifdef H5 -->
             <view v-else-if="desktop" class="row fallback" :class="item.kind">
               <WebIcon :name="icons[item.kind]" :size="22" />
@@ -138,6 +152,7 @@ const publications = computed(() => {
   border-top: 1rpx solid #edf0ed;
 }
 .cover {
+  overflow: hidden;
   width: 104rpx;
   height: 104rpx;
   border-radius: 16rpx;

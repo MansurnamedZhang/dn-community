@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { Resvg } from '@resvg/resvg-js'
 import { computed, reactive, shallowRef, watch, nextTick } from 'vue'
 import { runtimeSite } from './runtime.mjs'
 import { loadWeixinStore } from './weixin-fixture.mjs'
@@ -19,12 +21,11 @@ const localFileSystem = {
     success()
   },
 }
-let stop,
-  dispose,
-  preview,
-  currentPath,
-  blocked = false,
-  fetches = 0
+const stops = []
+const visible = shallowRef(false)
+const allowed = new Set()
+const requests = []
+let dispose, preview, blocked, denied, hold
 const api = {
   getStorageSync: () => '',
   getFileSystemManager: () => localFileSystem,
@@ -33,28 +34,32 @@ const api = {
     preview = input
   },
   async request({ url, header, method, responseType, success, fail }) {
-    assert.ok(url === store.apiBase + currentPath)
+    assert.ok(allowed.has(url), 'Unknown image or dropped signature')
     assert.equal(header['X-DN-Client'], 'weixin')
     assert.ok(!header.Authorization)
     assert.equal(responseType, 'arraybuffer')
     assert.equal(method, 'GET')
-    fetches++
+    requests.push(url)
     if (blocked) return fail()
-    const r = await fetch(site.origin + currentPath, {
+    if (hold) await hold.promise
+    if (url === denied) return success({ statusCode: 403, data: new ArrayBuffer(0) })
+    const r = await fetch(site.origin + url.slice(apiBase.length), {
       headers: { ...header, Referer: 'https://servicewechat.com/' + site.appid + '/1/page-frame.html' },
       redirect: 'error',
     })
     success({ statusCode: r.status, data: await r.arrayBuffer() })
   },
 }
-const { store } = loadWeixinStore(root)
+const { store, cache } = loadWeixinStore(root, api)
+const apiBase = store.img('/api/state').slice(0, -'/api/state'.length)
+assert.ok(apiBase.startsWith('https://'))
 const vendor = {
   index: api,
   computed,
   reactive,
   shallowRef,
   watch(...args) {
-    stop = watch(...args)
+    stops.push(watch(...args))
   },
   onBeforeUnmount(fn) {
     dispose = fn
@@ -67,7 +72,7 @@ const vendor = {
   t: String,
   o: (fn) => fn,
 }
-let expireImage
+let expireImage, expireSiblings
 function moduleFromBuild(name, deps) {
   let component
   const exports = {}
@@ -76,12 +81,19 @@ function moduleFromBuild(name, deps) {
     {
       exports,
       wx: { createComponent: (x) => (component = x) },
-      setTimeout(fn) {
+      setTimeout(fn, ms) {
+        if (ms === 5000) {
+          expireSiblings = fn
+          return fn
+        }
+        if (ms !== 10000) return setTimeout(fn, ms)
         expireImage = fn
         return fn
       },
       clearTimeout(fn) {
         if (fn === expireImage) expireImage = undefined
+        else if (fn === expireSiblings) expireSiblings = undefined
+        else clearTimeout(fn)
       },
       require: (id) => {
         assert.ok(Object.hasOwn(deps, id))
@@ -91,6 +103,13 @@ function moduleFromBuild(name, deps) {
     { filename: name },
   )
   return component || exports
+}
+async function until(test) {
+  for (let i = 0; i < 300; i++) {
+    if (test()) return
+    await sleep(10)
+  }
+  assert.fail('Timed out waiting for compiled gallery state')
 }
 const post = async (path, body, token) => {
   const r = await fetch(site.origin + '/api/' + path, {
@@ -104,7 +123,12 @@ const post = async (path, body, token) => {
 }
 try {
   const login = await post('login', { invite: site.code, name: '图片验收' })
-  const data = readFileSync('src/static/art/coffee.png')
+  const data = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1440">
+    <defs><linearGradient id="sky" x2="0.9" y2="1">
+      <stop stop-color="#f5b888"/><stop offset="1" stop-color="#58d9de"/>
+    </linearGradient></defs><rect width="100%" height="100%" fill="url(#sky)"/></svg>`)
+    .render()
+    .asPng()
   const { state } = await post(
     'action',
     {
@@ -117,9 +141,72 @@ try {
     },
     login.token,
   )
-  currentPath = state.entries[0].images[0]
-  const deps = { '../common/vendor.js': vendor, '../lib/store.js': store }
-  deps['../lib/weixinImage.js'] = moduleFromBuild('lib/weixinImage.js', deps)
+  const currentPath = state.entries[0].images[0]
+  store.state.imageMeta = state.imageMeta
+  const meta = state.imageMeta[currentPath.split('?')[0].split('/').at(-1)]
+  assert.ok(meta.preview && meta.thumb && meta.placeholder)
+  // Simulate a slow poll already in flight when the full-size request is denied.
+  const reads = []
+  const { store: tested } = loadWeixinStore(root, {
+    getStorageSync: () => 'fixture',
+    request: ({ success, url }) => {
+      assert.ok(url.endsWith('/api/state'))
+      reads.push((snapshot) => success({ statusCode: 200, data: { state: structuredClone(snapshot) } }))
+    },
+  })
+  tested.setForeground(false)
+  const cdnImages = Object.fromEntries(
+    [currentPath, meta.preview, meta.thumb].map((path) => {
+      const id = path.split('?')[0].split('/').at(-1)
+      return [id, 'https://images.example.invalid/dn-v1/' + id + '.bin?sign=' + 'd'.repeat(32) + '&t=1893456000']
+    }),
+  )
+  const initial = tested.refresh(true)
+  reads.shift()({ ...state, cdnImages })
+  await initial
+  assert.equal(Object.keys(tested.state.cdnImages).length, 3)
+  const stale = tested.refresh(true)
+  tested.invalidatePhoto(tested.img(currentPath))
+  assert.equal(reads.length, 2, 'a denial must start a fresh permission check')
+  reads.shift()({ ...state, cdnImages })
+  await stale
+  assert.equal(tested.state.entries[0].images.length, 0, 'stale poll must not restore the original')
+  assert.equal(Object.keys(tested.state.imageMeta).length, 0, 'stale poll must not restore cached variants')
+  assert.equal(Object.keys(tested.state.cdnImages).length, 0, 'stale poll must not restore CDN URLs')
+  const fresh = tested.refresh(true)
+  reads.shift()(state)
+  await fresh
+  assert.equal(tested.state.entries[0].images[0], currentPath, 'a new authorization can restore the image')
+  for (const url of [currentPath, meta.preview, meta.thumb]) allowed.add(store.img(url))
+  const toasts = []
+  const invalidations = []
+  const deps = {
+    '../common/vendor.js': vendor,
+    '../lib/store.js': {
+      ...store,
+      toast: (message) => toasts.push(message),
+      invalidatePhoto: (url) => invalidations.push(url),
+    },
+  }
+  deps['./store.js'] = store
+  deps['../lib/imageSources.js'] = moduleFromBuild('lib/imageSources.js', deps)
+  deps['../lib/photoVisibility.js'] = { usePhotoVisibility: () => ({ visible }) }
+  const leases = new Set()
+  deps['../lib/imageCache.js'] = {
+    ...cache,
+    async acquireImage(...args) {
+      const file = await cache.acquireImage(...args)
+      leases.add(file)
+      return {
+        src: file.src,
+        release(broken) {
+          leases.delete(file)
+          file.release(broken)
+        },
+      }
+    },
+  }
+  cache.syncImageCache(apiBase, [...allowed])
   const component = moduleFromBuild('components/PhotoGallery.js', deps)
   const markup = readFileSync(resolve(root, 'components/PhotoGallery.wxml'), 'utf8')
   const loop = markup.match(/wx:for="\{\{(\w+)\}\}"/)[1]
@@ -129,60 +216,175 @@ try {
   const first = () => render(props, {})[loop][0]
   const src = () => first()[prop('src')]
   const call = (type, payload = {}) => first()[prop(type)](payload)
-  assert.ok(src() === store.apiBase + currentPath)
+  await nextTick()
+  assert.equal(requests.length, 0, 'offscreen gallery should not request an image')
+  assert.ok(Object.values(first()).includes(meta.placeholder))
+  visible.value = true
+  await until(() => src()?.startsWith('wxfile://usr/'))
+  assert.ok(requests.length === 1 && requests[0] === store.img(meta.preview))
   assert.equal(first()[prop('mode')], 'aspectFit')
   const oldNode = { currentTarget: { dataset: { attempt: first()[prop('data-attempt')] } } }
-  await call('binderror')
-  assert.equal(fetches, 1)
-  assert.ok(src().startsWith('wxfile://usr/'))
-  assert.ok(disk.get(src()).equals(data))
-  await call('binderror', oldNode)
-  await call('bindload', { ...oldNode, detail: { width: 2, height: 1 } })
-  assert.equal(disk.size, 1)
-  assert.ok(Object.values(first()).includes('加载中…'))
-  // Retrying a slow local decode must free the old file and allow a fresh fallback.
+  assert.ok(disk.get(src()).length < data.length)
+  const oldFile = src()
+  // Retrying a slow local decode must free the old file and start a fresh transfer.
   expireImage()
   assert.ok(Object.values(first()).includes('点击重试'))
   await call('catchtap')
-  assert.equal(disk.size, 0)
-  assert.ok(src() === store.apiBase + currentPath)
-  await call('binderror')
-  assert.equal(fetches, 2)
-  assert.ok(disk.get(src()).equals(data))
-  await call('bindload', { detail: { width: 600, height: 800 } })
+  await until(() => src()?.startsWith('wxfile://usr/'))
+  assert.ok(!disk.has(oldFile))
+  assert.equal(requests.length, 2)
+  await call('binderror', oldNode)
+  await call('bindload', { ...oldNode, detail: { width: 2, height: 1 } })
+  assert.equal(disk.size, 1)
+  assert.ok(expireImage, 'stale load event must not complete a new attempt')
+  await call('bindload', { detail: { width: 720, height: 960 } })
   assert.ok(Object.values(first()).some((v) => typeof v === 'string' && v.startsWith('padding-top:133.33')))
+  const shown = src()
+  blocked = true
   await call('catchtap')
   assert.equal(preview.current, src())
+  assert.match(toasts.at(-1), /原图.*重试/)
+  assert.equal(requests.length, 4, 'transient failure should be retried once')
+  blocked = false
+  hold = Promise.withResolvers()
+  const oldPreview = preview
+  const pendingPreview = call('catchtap')
+  await until(() => requests.length === 5)
   props.urls = [currentPath]
   await nextTick()
-  assert.equal(src(), preview.current)
-  assert.equal(disk.size, 1)
-  props.urls = [currentPath, '/static/art/mark.png']
+  expireSiblings()
+  await sleep(0)
+  assert.equal(preview, oldPreview, 'the siblings deadline must not replace the selected original')
+  hold.resolve()
+  await pendingPreview
+  await until(() => disk.size === 2)
+  assert.notEqual(preview, oldPreview, 'an unrelated refresh should preserve the pending preview')
+  assert.ok(disk.get(preview.current).equals(data), 'viewer must receive the original bytes')
+  assert.equal(leases.size, 2)
+  preview.fail()
+  assert.equal(preview.current, shown, 'viewer failure must preserve the displayed image')
+  props.urls = [currentPath]
   await nextTick()
-  assert.equal(disk.size, 0)
-  assert.equal(first()[prop('mode')], 'aspectFill')
+  assert.equal(src(), shown)
+  assert.equal(disk.size, 2)
+  visible.value = false
+  await nextTick()
+  assert.equal(leases.size, 0, 'release both the preview and the original offscreen')
+  assert.equal(src(), undefined)
+  assert.ok(Object.values(first()).includes(meta.placeholder))
+  assert.ok(Object.values(first()).some((v) => typeof v === 'string' && v.startsWith('padding-top:133.33')))
+  visible.value = true
+  await until(() => src() === shown)
+  assert.equal(requests.length, 5, 're-entering the viewport should reuse the cached file')
+  await call('bindload', { detail: { width: 720, height: 960 } })
+  await call('catchtap')
+  assert.equal(leases.size, 2)
+  assert.equal(requests.length, 5)
+  denied = store.img(meta.thumb)
+  props.urls = [currentPath, '/static/art/coffee.png']
+  await nextTick()
+  await until(() => Object.values(first()).includes('点击重试'))
+  assert.equal(src(), undefined, 'HTTP 403 must not use the native network fallback')
+  denied = undefined
   blocked = true
+  const before = requests.length
+  await call('catchtap')
+  await until(() => src() === store.img(meta.thumb))
+  assert.equal(requests.length - before, 2, 'network failure retries once before native fallback')
   await call('binderror')
   assert.ok(Object.values(first()).includes('点击重试'))
   blocked = false
   await call('catchtap')
-  assert.ok(src() === store.apiBase + currentPath)
-  await call('binderror')
-  assert.ok(disk.get(src()).equals(data))
-  await call('bindload', { detail: { width: 600, height: 800 } })
+  await until(() => src()?.startsWith('wxfile://usr/'))
+  assert.equal(first()[prop('mode')], 'aspectFill')
+  assert.ok(disk.get(src()).length < disk.get(shown).length)
+  await call('bindload', { detail: { width: 270, height: 360 } })
   await call('catchtap')
   assert.equal(preview.urls.length, 1, 'do not preview unavailable images')
   const second = render(props, {})[loop][1]
+  assert.equal(second[prop('src')], '/static/art/coffee-thumb.png')
   second[prop('bindload')]({ detail: { width: 40, height: 40 } })
   await call('catchtap')
   assert.equal(preview.urls.length, 2)
+  assert.equal(preview.urls[1], '/static/art/coffee.png')
+  assert.ok(disk.get(preview.current).equals(data))
+  // Clicking retry during a stalled transfer must issue a new request before the first is released.
+  props.urls = []
+  await nextTick()
+  cache.clearImageCache()
+  assert.equal(disk.size, 0)
+  cache.syncImageCache(apiBase, [...allowed])
+  hold = Promise.withResolvers()
+  const count = requests.length
+  props.urls = [currentPath]
+  await until(() => requests.length > count)
+  expireImage()
+  const retried = call('catchtap')
+  await until(() => requests.length === count + 2)
+  hold.resolve()
+  await retried
+  await until(() => src()?.startsWith('wxfile://usr/'))
+  assert.equal(leases.size, 1)
+  visible.value = false
+  await nextTick()
+  assert.equal(expireImage, undefined)
+  assert.equal(leases.size, 0)
+  visible.value = true
+  await until(() => src()?.startsWith('wxfile://usr/'))
+  await call('bindload', { detail: { width: 720, height: 960 } })
+  const lastPreview = preview
+  hold = Promise.withResolvers()
+  const cancelled = call('catchtap')
+  await until(() => requests.length === count + 3)
+  visible.value = false
+  await nextTick()
+  hold.resolve()
+  await cancelled
+  await until(() => disk.size === 2)
+  assert.equal(preview, lastPreview, 'a hidden gallery must not reopen a stale preview')
+  assert.equal(leases.size, 0)
+  cache.clearImageCache()
+  cache.syncImageCache(apiBase, [...allowed])
+  denied = store.img(currentPath)
+  visible.value = true
+  await until(() => src()?.startsWith('wxfile://usr/'))
+  await call('bindload', { detail: { width: 720, height: 960 } })
+  hold = Promise.withResolvers()
+  const deniedAfterScroll = call('catchtap')
+  await until(() => requests.length === count + 5)
+  visible.value = false
+  await nextTick()
+  hold.resolve()
+  await deniedAfterScroll
+  await until(() => invalidations.length === 1)
+  visible.value = true
+  await nextTick()
+  assert.equal(requests.length, count + 5, 'denied original should never retry')
+  assert.equal(preview, lastPreview, 'never display a cached preview after an access denial')
+  assert.ok(invalidations.length === 1 && invalidations[0] === denied)
+  assert.equal(render(props, {})[loop].length, 0)
+  assert.equal(leases.size, 0)
+  // A late transfer must never replace a new gallery or revive it after unmount.
+  cache.clearImageCache()
+  cache.syncImageCache(apiBase, [...allowed])
+  hold = Promise.withResolvers()
+  props.urls = [currentPath]
+  await until(() => requests.length === count + 6)
+  props.urls = ['/static/art/mark.png']
+  await nextTick()
+  hold.resolve()
+  await until(() => disk.size === 1)
+  assert.equal(src(), '/static/art/mark.png')
   dispose()
+  assert.equal(leases.size, 0)
+  cache.clearImageCache()
   assert.equal(disk.size, 0)
   console.log(
-    'PASS compiled WeChat gallery: image failure → signed request → local bytes → preview, refresh, retry and cleanup',
+    'PASS compiled WeChat gallery: visibility, signed variants, original bytes, denied/slow fallback, stale events, retry and cleanup',
   )
 } finally {
-  stop?.()
+  hold?.resolve()
+  for (const stop of stops) stop()
   dispose?.()
   await site.close()
 }

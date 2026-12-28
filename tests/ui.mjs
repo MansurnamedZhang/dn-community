@@ -166,7 +166,8 @@ try {
   await enter(a, '.body textarea', '共享空间的新海报')
   const chooser = a.waitForEvent('filechooser')
   await a.locator('.add-photo').click()
-  await (await chooser).setFiles(resolve('src/static/art/coffee.png'))
+  // Use a non-bundled-original fixture to exercise signed delivery instead of the local artwork shortcut.
+  await (await chooser).setFiles(resolve('src/static/art/coffee-thumb.png'))
   await show(a, '.gallery .preview')
   const uploaded = a.waitForResponse((r) => r.url().includes('/api/images/') && r.status() === 200)
   await tap(a, '发布动态')

@@ -21,8 +21,10 @@
         {{ tab }}
       </view>
     </view>
-    <view class="event panel tap" v-for="item in visible" :key="item.id" @tap="detail(item.id)">
-      <image class="photo" :src="thumbnail(item)" mode="aspectFill" />
+    <view class="event panel tap" v-for="(item, i) in visible" :key="item.id" @tap="detail(item.id)">
+      <view class="photo">
+        <SmartCover :src="cover(item)" :eager="i < 3" />
+      </view>
       <view class="description">
         <view class="between meta">
           <text>{{ eventTime(item.startsAt!) }}</text>
@@ -70,12 +72,9 @@ import { monthStart } from '@/lib/calendar'
 import type { Entry } from '@/lib/model'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
+import SmartCover from './SmartCover.vue'
 const props = defineProps<{ initialDay?: number }>()
 const filters = ['近期', '我参与的', '往期']
-function thumbnail(item: Parameters<typeof cover>[0]) {
-  const url = cover(item)
-  return url.startsWith('/static/art/') ? url.replace('.png', '-thumb.png') : url
-}
 const day = ref(props.initialDay)
 const month = ref<number>()
 const mode = ref(0)
@@ -147,6 +146,7 @@ const visible = computed(() => {
   padding: 24rpx;
 }
 .photo {
+  overflow: hidden;
   width: 180rpx;
   height: 180rpx;
   border-radius: 18rpx;

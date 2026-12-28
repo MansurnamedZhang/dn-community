@@ -77,7 +77,17 @@ export interface Report {
   createdAt: number
   excerpt: string
 }
+export interface PhotoMeta {
+  width: number
+  height: number
+  art?: 'lake' | 'coffee' | 'studio'
+  thumb?: string
+  preview?: string
+  placeholder?: string
+}
 export interface Snapshot {
+  imageMeta?: Record<string, PhotoMeta>
+  cdnImages?: Record<string, string>
   me: Member
   members: Member[]
   entries: Entry[]

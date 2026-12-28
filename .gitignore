@@ -6,6 +6,15 @@ server/data/
 .wrangler/
 .dev.vars*
 .private/
+# Image service configuration, temporary rotations and exported cloud credentials
+community-images*.json
+dn-images.json
+img-*-key.txt
+dn-cdn-*.txt
+*-image-sync.csv
+*SecretKey*.csv
+*ApiKey*.csv
+*.roll-tmp
 server/test-db-*/
 .env*
 !.env.example

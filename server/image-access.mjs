@@ -13,7 +13,7 @@ export function signImage(session, path) {
   return path + '?access=' + session.rowid + '.' + signature(session.imageKey, path).toString('hex')
 }
 
-export function readImage(sql, url, path) {
+export function readImage(sql, url, path, metadataOnly = false) {
   const access = new URLSearchParams(url.slice(path.length)).get('access')
   const match = /^(\d{1,16})\.([a-f0-9]{64})$/.exec(access)
   const session =
@@ -29,13 +29,29 @@ export function readImage(sql, url, path) {
     '图片访问凭证无效，请刷新页面',
     403,
   )
+  const id = path.slice('/api/images/'.length)
   const image = sql.get(
-    `SELECT mime,data FROM images WHERE id=? UNION ALL
-      SELECT i.mime,i.data FROM listing_images i JOIN listings l ON l.entryId=i.entryId
+    `SELECT mime${metadataOnly ? '' : ',data'} FROM images WHERE id=? UNION ALL
+      SELECT i.mime${metadataOnly ? '' : ',i.data'} FROM listing_images i JOIN listings l ON l.entryId=i.entryId
       JOIN members m ON m.id=l.authorId WHERE i.id=? AND ((l.status='active' AND m.active=1)
-        OR l.authorId=? OR ?='admin') LIMIT 1`,
-    path.slice('/api/images/'.length),
-    path.slice('/api/images/'.length),
+        OR l.authorId=? OR ?='admin')
+      UNION ALL
+      SELECT CASE WHEN v.thumb=? THEN v.thumbMime ELSE v.previewMime END AS mime
+        ${metadataOnly ? '' : ',CASE WHEN v.thumb=? THEN v.thumbData ELSE v.previewData END AS data'}
+      FROM image_index v
+      LEFT JOIN listing_images i ON i.id=v.listingRef
+      LEFT JOIN listings l ON l.entryId=i.entryId
+      LEFT JOIN members m ON m.id=l.authorId
+      WHERE (v.thumb=? OR v.preview=?) AND (v.imageRef IS NOT NULL OR
+        (l.status='active' AND m.active=1) OR l.authorId=? OR ?='admin') LIMIT 1`,
+    id,
+    id,
+    session.userId,
+    session.role,
+    id,
+    ...(metadataOnly ? [] : [id]),
+    id,
+    id,
     session.userId,
     session.role,
   )

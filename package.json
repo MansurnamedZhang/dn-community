@@ -14,7 +14,7 @@
     "test:mp:shared": "node scripts/check-mp.mjs --shared",
     "test:cross": "node tests/cross-platform.mjs",
     "test:agent": "node tests/agent-ui.mjs && node tests/agent-integration.mjs",
-    "test:photos": "node tests/photo-ui.mjs && node tests/photo-weixin.mjs",
+    "test:photos": "node tests/photo-ui.mjs && node tests/photo-weixin.mjs && node tests/cover-ui.mjs && node tests/cover-weixin.mjs && node tests/cdn-weixin.mjs && node tests/cdn-runtime.mjs --browser",
     "test:commerce": "node tests/commerce-ui.mjs && node tests/commerce-cross.mjs",
     "build:mp": "uni build -p mp-weixin",
     "build": "npm run build:web && npm run build:mp",
@@ -28,10 +28,12 @@
     "test:desktop": "node tests/desktop-ui.mjs"
   },
   "dependencies": {
+    "@cf-wasm/photon": "0.4.2",
     "@dcloudio/uni-app": "3.0.0-5030920261208003",
     "@dcloudio/uni-components": "3.0.0-5030920261208003",
     "@dcloudio/uni-h5": "3.0.0-5030920261208003",
     "@dcloudio/uni-mp-weixin": "3.0.0-5030920261208003",
+    "@noble/ciphers": "1.3.0",
     "vue": "3.5.48",
     "vue-i18n": "11.7.1"
   },

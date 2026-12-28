@@ -1,4 +1,6 @@
 import { signImage } from './image-access.mjs'
+import { imageIndexSchema } from './image-index.mjs'
+import { imageMirrorSchema } from './image-mirror.mjs'
 import { listingSchema, listingsFor } from './listings.mjs'
 import { feeSchema, attachFees } from './event-fees.mjs'
 
@@ -50,6 +52,8 @@ export const schema = `
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     mime TEXT NOT NULL, data BLOB NOT NULL
   );
+  ${imageIndexSchema}
+  ${imageMirrorSchema}
   CREATE TABLE IF NOT EXISTS likes (
     entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     userId TEXT NOT NULL REFERENCES members, PRIMARY KEY(entryId, userId)

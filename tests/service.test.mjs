@@ -62,7 +62,8 @@ test('仅识别当前本机微信模拟器的同站请求，不放开普通网�
   const projectFile = resolve(dir, 'project.config.json')
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const { request } = await start(t, { projectFile })
-  const appid = 'wx0123456789abcdef'
+  // Both project IDs are synthetic and distinct. No registered AppID is needed.
+  const appid = 'wx' + '0a'.repeat(8)
   const headers = {
     'Sec-Fetch-Site': 'same-site',
     'User-Agent': 'Mozilla/5.0 wechatdevtools/2.02.2612010 MicroMessenger/8.0.5',
@@ -80,7 +81,7 @@ test('仅识别当前本机微信模拟器的同站请求，不放开普通网�
   await login({ 'Sec-Fetch-Site': 'cross-site' }, 403)
   await login({ 'User-Agent': 'Mozilla/5.0' }, 403)
   await login({ Referer: headers.Referer + '.other' }, 403)
-  writeFileSync(projectFile, JSON.stringify({ appid: 'wx0000000000000000' }))
+  writeFileSync(projectFile, JSON.stringify({ appid: 'wx' + '0b'.repeat(8) }))
   await login({}, 403)
 })
 

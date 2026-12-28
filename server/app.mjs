@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { login, logout, authenticated } from './community.mjs'
 import { readImage } from './image-access.mjs'
+import { withImageMetadata } from './image-index.mjs'
 import { openDatabase } from './database.mjs'
 import { ApiError, check } from './input.mjs'
 import { seedData } from './seed.mjs'
@@ -140,7 +141,7 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
       const result = sql.transaction(write, () =>
         path === '/api/login' ? login(sql, input) : authenticated(sql, authorization, input),
       )
-      json(res, 200, result)
+      json(res, 200, withImageMetadata(sql, result, authorization))
     } catch (error) {
       req.resume()
       if (error instanceof ApiError) json(res, error.status, { error: error.message })

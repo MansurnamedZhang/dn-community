@@ -1,16 +1,9 @@
 <template>
   <button class="panel listing-card" role="button" tabindex="0" @tap="open">
     <view class="cover" :class="{ service: item.category === '服务', used: item.category === '闲置' }">
-      <image
-        v-if="cover && failed !== cover"
-        :key="localCover || cover"
-        class="listing-image"
-        :src="localCover || cover"
-        mode="aspectFill"
-        webp
-        lazy-load
-        @error="coverError"
-      />
+      <view v-if="cover && failed !== cover" class="listing-image">
+        <SmartCover :src="cover" :eager="eager" @error="failed = $event" />
+      </view>
       <view v-else class="listing-placeholder" aria-hidden="true">
         <view class="motif">
           <DnIcon :name="symbol" color="green" :size="58" />
@@ -33,54 +26,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Listing } from '@/lib/model'
 import { priceLabel } from '@/lib/money'
-import { go, img, member } from '@/lib/store'
+import { go, member } from '@/lib/store'
 import Avatar from './Avatar.vue'
 import DnIcon from './Icon.vue'
-// #ifdef MP-WEIXIN
-import { onUnmounted, watch } from 'vue'
-import { apiBase } from '@/lib/store'
-import { fetchWeixinImage } from '@/lib/weixinImage'
-// #endif
+import SmartCover from './SmartCover.vue'
 
-const props = defineProps<{ item: Listing; mine: boolean }>()
+const props = defineProps<{ item: Listing; mine: boolean; eager?: boolean }>()
 const author = computed(() => member(props.item.authorId))
-const cover = computed(() => img(props.item.images[0] || ''))
+const cover = computed(() => props.item.images[0])
 const failed = ref('')
-const localCover = ref('')
-// #ifdef MP-WEIXIN
-let release: (() => void) | undefined
-let generation = 0
-function resetCover() {
-  generation++
-  release?.()
-  release = undefined
-  localCover.value = ''
+watch(cover, () => {
   failed.value = ''
-}
-watch(cover, resetCover, { flush: 'sync' })
-onUnmounted(resetCover)
-// #endif
-async function coverError() {
-  const url = cover.value
-  // #ifdef MP-WEIXIN
-  if (!localCover.value && apiBase.startsWith('https://') && url.startsWith(apiBase + '/api/images/')) {
-    const attempt = ++generation
-    try {
-      const file = await fetchWeixinImage(url, apiBase)
-      if (generation !== attempt || url !== cover.value) return file.release()
-      release = file.release
-      localCover.value = file.path
-      return
-    } catch {
-      if (generation !== attempt) return
-    }
-  }
-  // #endif
-  failed.value = url
-}
+})
 const symbol = computed(
   () => ({ 产品: 'megaphone', 服务: 'messages-square', 闲置: 'arrow-up-right' })[props.item.category],
 )

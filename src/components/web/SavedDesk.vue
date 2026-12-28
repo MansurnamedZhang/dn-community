@@ -14,10 +14,12 @@
           {{ label }}
         </button>
       </view>
-      <template v-for="item in items" :key="item.id">
+      <template v-for="(item, i) in items" :key="item.id">
         <view v-if="item.kind === 'event'" class="row saved-event">
           <button v-bind="keyboardButton" class="row open-event" @tap="detail(item.id)">
-            <image :src="cover(item)" class="thumb" mode="aspectFill" />
+            <view class="thumb">
+              <SmartCover :src="cover(item)" :eager="i < 4" />
+            </view>
             <view class="words">
               <view class="meta">
                 {{ eventTime(item.startsAt!) }} · {{ status(item) }}
@@ -64,6 +66,7 @@ import { saved, toggleSaved } from '@/lib/webSaved'
 import { repliesByEntry } from '@/lib/webReplies'
 import WebIcon from './WebIcon.vue'
 import StoryItem from './StoryItem.vue'
+import SmartCover from '../SmartCover.vue'
 const emit = defineEmits<{ navigate: [tab: string]; filter: [name: string] }>()
 const filter = ref(0)
 const items = computed(() => {
@@ -117,6 +120,7 @@ const items = computed(() => {
   gap: 18px;
 }
 .thumb {
+  overflow: hidden;
   width: 140px;
   height: 94px;
   border-radius: 10px;

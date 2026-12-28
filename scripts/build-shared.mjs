@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { join, resolve } from 'node:path'
-import { mkdir, writeFile, readFile } from 'node:fs/promises'
+import { copyFile, mkdir, writeFile, readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { WorkerConfigSchema } from '@cloudflare/config'
 import {
@@ -13,9 +13,11 @@ import {
   readBuildOutput,
 } from '@cloudflare/build-output-utils'
 import config from '../cloudflare.config.ts'
+import { imageOriginForBuild } from '../src/lib/imageOrigin.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const sourceDirectory = join(root, 'dist/build/shared')
+const cdnOrigin = imageOriginForBuild(process.env.DN_IMAGE_CDN_ORIGIN)
 const env = { ...process.env, UNI_OUTPUT_DIR: sourceDirectory, VITE_DN_MODE: 'shared' }
 function runScript(...args) {
   const child = spawnSync(process.execPath, args, { cwd: root, env, stdio: 'inherit' })
@@ -33,7 +35,7 @@ if (process.argv.slice(2).some((arg) => arg !== '--admin-recovery')) throw Error
   X-Frame-Options: DENY
   X-Robots-Tag: noindex, nofollow
   Permissions-Policy: microphone=(), geolocation=(), payment=()
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss: ${cdnOrigin}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
 /sw.js
   Cache-Control: no-cache
   Service-Worker-Allowed: /
@@ -66,16 +68,29 @@ const worker = WorkerConfigSchema.parse(config.worker)
 await cleanBuildOutputDir(root)
 const dir = getWorkerBundleDir(root)
 await mkdir(dir, { recursive: true })
+await copyFile(new URL(import.meta.resolve('@cf-wasm/photon/photon.wasm')), join(dir, 'photon.wasm'))
 await build({
   absWorkingDir: root,
   entryPoints: [worker.entrypoint],
   bundle: true,
   platform: 'neutral',
+  conditions: ['workerd'],
+  plugins: [
+    {
+      name: 'static-photon-wasm',
+      setup(build) {
+        build.onResolve({ filter: /photon_rs_bg\.wasm$/ }, () => ({ path: './photon.wasm', external: true }))
+      },
+    },
+  ],
   format: 'esm',
   outfile: join(dir, 'worker.mjs'),
   external: ['cloudflare:workers', 'node:*'],
   target: 'es2022',
-  define: { __OPERATOR_RECOVERY__: JSON.stringify(recovery) },
+  define: {
+    __OPERATOR_RECOVERY__: JSON.stringify(recovery),
+    __DN_IMAGE_CDN_ORIGIN__: JSON.stringify(cdnOrigin),
+  },
   legalComments: 'none',
   minify: false,
 })
@@ -87,7 +102,11 @@ await writeAssets({
 await writeWorkerConfig({
   root,
   config: worker,
-  manifest: { type: 'complete', mainModule: 'worker.mjs', modules: { 'worker.mjs': { type: 'esm' } } },
+  manifest: {
+    type: 'complete',
+    mainModule: 'worker.mjs',
+    modules: { 'worker.mjs': { type: 'esm' }, 'photon.wasm': { type: 'wasm' } },
+  },
 })
 await writeRootConfig({ root, buildContext: { mode: 'production', isPreview: false } })
 await readBuildOutput(root)

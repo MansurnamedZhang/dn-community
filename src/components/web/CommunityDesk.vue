@@ -3,7 +3,15 @@
     <view class="main-stream">
       <template v-if="!channel">
         <view class="spotlight" :class="{ welcome: !current }">
-          <image class="scene" :class="{ lakeside: scene === lake }" :src="scene" mode="aspectFill" />
+          <view
+            v-for="(scene, i) in scenes"
+            v-show="i === slide"
+            :key="scene.id"
+            class="scene"
+            :class="{ lakeside: scene.src === lake }"
+          >
+            <SmartCover :src="scene.src" size="preview" eager :priority="i === slide ? 'high' : 'low'" />
+          </view>
           <view class="shade" />
           <button v-bind="keyboardButton" class="hero-body" @tap="current ? detail(current.id) : launch()">
             <view class="row kicker">
@@ -117,7 +125,9 @@
             :key="event.id"
             @tap="detail(event.id)"
           >
-            <image :src="thumb(event)" class="mini" mode="aspectFill" />
+            <view class="mini">
+              <SmartCover :src="cover(event)" eager />
+            </view>
             <view class="info">
               <view class="timing">
                 {{ eventTime(event.startsAt!) }}
@@ -175,6 +185,7 @@ import WebIcon from './WebIcon.vue'
 import StoryItem from './StoryItem.vue'
 import Avatar from '../Avatar.vue'
 import Schedule from '../Schedule.vue'
+import SmartCover from '../SmartCover.vue'
 import lake from './lakeside.webp'
 const props = defineProps<{ channel: string }>()
 const emit = defineEmits<{ events: [day?: number]; navigate: [tab: string]; filter: [channel: string] }>()
@@ -191,14 +202,13 @@ watch(
     if (slide.value >= n) slide.value = 0
   },
 )
-const scene = computed(() => {
-  const src = current.value ? cover(current.value) : ''
-  return !src || src === '/static/art/lake.png' ? lake : src
+const scenes = computed(() => {
+  if (!featured.value.length) return [{ id: 'welcome', src: lake }]
+  return featured.value.map((event) => {
+    const src = cover(event)
+    return { id: event.id, src: !src || src === '/static/art/lake.png' ? lake : src }
+  })
 })
-function thumb(item: Entry) {
-  const src = cover(item)
-  return src.startsWith('/static/art/') ? src.replace('.png', '-thumb.png') : src
-}
 const people = computed(() => {
   const active = state.members.filter((m) => m.active && m.id !== state.me.id)
   const recent = new Set(state.entries.filter((e) => e.kind !== 'event').map((e) => e.authorId))
@@ -537,6 +547,7 @@ const posts = computed(() => {
   margin-top: 19px;
 }
 .mini {
+  overflow: hidden;
   width: 65px;
   height: 65px;
   border-radius: 11px;

@@ -1,7 +1,8 @@
 import { reactive, ref } from 'vue'
-import type { Member, Result, Snapshot } from './model'
+import type { Listing, Member, Result, Snapshot } from './model'
 import { dateBadge } from './presentation'
 import { createLiveSync } from './live'
+import { clearImageCache, syncImageCache } from './imageCache'
 
 export const isShared = ref(import.meta.env.VITE_DN_MODE === 'shared')
 export const syncStatus = ref<'connecting' | 'live' | 'offline'>('connecting')
@@ -35,6 +36,8 @@ const emptyMember: Member = {
   seek: '',
 }
 const empty = (): Snapshot => ({
+  imageMeta: {},
+  cdnImages: {},
   me: { ...emptyMember },
   members: [],
   entries: [],
@@ -116,6 +119,78 @@ export function setForeground(value: boolean) {
   else live.stop()
 }
 export const img = (src: string) => (src?.startsWith('/api/') ? base + src : src)
+// If a refreshed manifest still grants a failing signed URL, a second denial
+// should not trigger an unbounded image -> state -> image request loop.
+const recentlyDenied = new Map<string, { until: number; through: number }>()
+// An edit submits a replacement list. Preserve the author's exact server order
+// even while an individual file cannot be displayed. Never use this as a fetch list.
+const listingDrafts = new Map<string, string[]>()
+export function listingPhotoDraft(item: Listing) {
+  return (listingDrafts.get(item.id) ?? item.images).slice()
+}
+function syncPhotos(next: Snapshot) {
+  const urls: string[] = []
+  if (next.me.active) {
+    for (const item of [...next.entries, ...next.listings]) {
+      for (const src of item.images) if (src.startsWith('/api/images/')) urls.push(img(src))
+    }
+    for (const photo of Object.values(next.imageMeta || {})) {
+      if (photo.thumb) urls.push(img(photo.thumb))
+      if (photo.preview) urls.push(img(photo.preview))
+    }
+  }
+  syncImageCache(base, urls, next.cdnImages, revokeImageGroup)
+}
+
+function revokeImageGroup(denied: string) {
+  if (!state.me.active) return
+  for (const item of [...state.entries, ...state.listings]) {
+    for (const src of item.images) {
+      if (!src.startsWith('/api/images/')) continue
+      const id = src.slice('/api/images/'.length, src.indexOf('?'))
+      const meta = state.imageMeta?.[id]
+      if ([src, meta?.thumb, meta?.preview].some((path) => path && img(path) === denied)) {
+        invalidatePhoto(img(src))
+        return
+      }
+    }
+  }
+}
+
+// The full image may be denied just before the removal notification arrives.
+// Revoke every size for this exact session, then reconcile with the server.
+function hidePhoto(snapshot: Snapshot, original: string) {
+  let found = false
+  for (const item of [...snapshot.entries, ...snapshot.listings]) {
+    if (item.images.some((path) => img(path) === original)) {
+      found = true
+      item.images = item.images.filter((path) => img(path) !== original)
+    }
+  }
+  if (!found) return false
+  const id = original.match(/\/api\/images\/([a-f0-9]{48})\?access=/)?.[1]
+  if (id && snapshot.imageMeta) {
+    const meta = snapshot.imageMeta[id]
+    for (const path of [original, meta?.thumb, meta?.preview]) {
+      const key = path?.match(/\/api\/images\/([a-f0-9]{48})\?access=/)?.[1]
+      if (key && snapshot.cdnImages) delete snapshot.cdnImages[key]
+    }
+    delete snapshot.imageMeta[id]
+  }
+  return true
+}
+
+export function invalidatePhoto(original: string) {
+  if (!token || !state.me.active || !hidePhoto(state, original)) return
+  const time = Date.now()
+  const previous = recentlyDenied.get(original)
+  const repeated = previous && previous.until > time
+  recentlyDenied.set(original, { until: repeated ? previous.until : time + 30000, through: sequence })
+  syncPhotos(state)
+  if (repeated) return
+  refreshing = undefined
+  void refresh(true)
+}
 export const member = (id: string) => state.members.find((user) => user.id === id) || emptyMember
 export function toast(message: string) {
   uni.showToast({ title: message, icon: 'none', duration: 2200 })
@@ -151,6 +226,9 @@ export function back() {
 }
 
 function clearSession() {
+  recentlyDenied.clear()
+  listingDrafts.clear()
+  clearImageCache()
   // A different tab may already have exchanged a login code for a new session.
   if (String(uni.getStorageSync(SESSION) || '') === token) {
     uni.removeStorageSync(SESSION)
@@ -236,7 +314,30 @@ function request(path: string, data?: Record<string, unknown>) {
         }
         if (seq >= applied) {
           applied = seq
-          Object.assign(state, { ...result.state, listings: result.state.listings ?? [] })
+          const next = {
+            ...result.state,
+            listings: result.state.listings ?? [],
+            imageMeta: result.state.imageMeta ?? {},
+            cdnImages: result.state.cdnImages ?? {},
+          }
+          if (path === 'login' || next.me.id !== state.me.id || !next.me.active) {
+            recentlyDenied.clear()
+            clearImageCache()
+          }
+          listingDrafts.clear()
+          if (next.me.active) {
+            for (const item of next.listings) {
+              if (item.authorId === next.me.id) listingDrafts.set(item.id, item.images.slice())
+            }
+          }
+          // Older in-flight snapshots still carry other revocations and writes.
+          // Accept them in order and suppress only the rejected image group.
+          for (const [path, denial] of recentlyDenied) {
+            if (seq <= denial.through) hidePhoto(next, path)
+            else if (denial.until <= Date.now()) recentlyDenied.delete(path)
+          }
+          syncPhotos(next)
+          Object.assign(state, next)
           phase.value = 'ready'
           now.value = Date.now()
           if (path !== 'login') setForeground(visible)

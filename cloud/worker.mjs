@@ -3,6 +3,9 @@ import { authenticated, login, logout } from '../server/community.mjs'
 import { currentSession, sessionHash } from '../server/access.mjs'
 import { ApiError, check } from '../server/input.mjs'
 import { readImage } from '../server/image-access.mjs'
+import { withImageMetadata } from '../server/image-index.mjs'
+import { mirrorBatch, resumePausedMirrors } from '../server/image-mirror.mjs'
+import { addDelivery, deliveryConfig, deliveryTicket } from './image-delivery.mjs'
 import { dueReminders } from '../server/reminders.mjs'
 import { database } from './sql.mjs'
 import { checkSource } from './source.mjs'
@@ -80,6 +83,9 @@ export class CommunityHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
     this.sql = database(ctx.storage, env.DN_BOOTSTRAP_CODE)
+    this.delivery = deliveryConfig(env.DN_IMAGE_COS)
+    this.nextSweep = 0
+    this.alarmTail = Promise.resolve()
     this.limits = new Map()
     this.pending = new Map()
     // A new hub incarnation always forces clients to re-read their authenticated snapshot.
@@ -143,14 +149,22 @@ export class CommunityHub extends DurableObject {
       }
       if (path.startsWith('/api/images/')) {
         check(['GET', 'HEAD'].includes(request.method), '请求方式有误', 405)
-        const image = readImage(sql, path + url.search, path)
+        if (url.searchParams.has('delivery')) {
+          check(request.method === 'GET' && url.searchParams.get('delivery') === '1', '图片请求无效')
+          const weixin =
+            request.headers.get('X-DN-Client') === 'weixin' ||
+            request.headers.get('Referer')?.startsWith('https://servicewechat.com/')
+          return json(deliveryTicket(sql, url, this.delivery, weixin))
+        }
+        const image = readImage(sql, path + url.search, path, request.method === 'HEAD')
         return new Response(request.method === 'GET' ? image.data : null, {
           headers: { ...headers, 'Content-Type': image.mime },
         })
       }
       check(['/api/login', '/api/action', '/api/state', '/api/logout'].includes(path), '页面不存在', 404)
       check(request.method === (path === '/api/state' ? 'GET' : 'POST'), '请求方式有误', 405)
-      if (path === '/api/state') return json(authenticated(sql, auth, undefined, { shared: true }))
+      if (path === '/api/state')
+        return this.snapshot(authenticated(sql, auth, undefined, { shared: true }), request)
       if (path === '/api/logout') {
         const value = sql.transaction(() => logout(sql, auth))
         this.invalidate({ logoutHash: sessionHash(auth) })
@@ -176,24 +190,52 @@ export class CommunityHub extends DurableObject {
         ((data.type === 'create' && data.kind === 'event') || data.type === 'join')
       )
         this.queueReminder()
-      return json(result)
+      const imageChange =
+        path === '/api/action' &&
+        (['editListing', 'remove', 'resolve'].includes(data.type) ||
+          (['create', 'createListing'].includes(data.type) && data.images?.length > 0))
+      return this.snapshot(result, request, imageChange)
     } catch (error) {
       return errorResponse(error)
     }
+  }
+  snapshot(result, request, changed = false) {
+    const response = withImageMetadata(this.sql, result, request.headers.get('Authorization'))
+    if (this.delivery && (changed || Date.now() >= this.nextSweep)) {
+      // Persist a wake-up before uploading. The API response never waits on COS.
+      this.nextSweep = Date.now() + 30000
+      this.ctx.waitUntil(this.wakeAt(Date.now() + 500))
+    }
+    return json(
+      addDelivery(this.sql, response, this.delivery, request.headers.get('X-DN-Client') === 'weixin'),
+    )
+  }
+  // A hub has one alarm. Serialize read/modify/write so neither reminders nor
+  // a concurrent upload can move an earlier deadline into the future.
+  wakeAt(time) {
+    const update = this.alarmTail.then(async () => {
+      const prior = await this.ctx.storage.getAlarm()
+      if (prior === null || time < prior) await this.ctx.storage.setAlarm(time)
+    })
+    this.alarmTail = update.catch(() => {
+      this.nextSweep = 0
+    })
+    return update
   }
   queueReminder() {
     this.ctx.waitUntil(this.scheduleReminder())
   }
   async scheduleReminder() {
     const now = Date.now()
+    // A slow COS batch can hold the alarm while someone joins an imminent event.
+    if (dueReminders(this.sql, now).changes) this.invalidate()
     const event = this.sql.get(
       'SELECT MIN(startsAt) AS next FROM entries WHERE cancelled=0 AND startsAt>?',
-      now,
+      now + 3600000,
     )
     if (!event?.next) return
     const wake = Math.max(now + 500, event.next - 3600000)
-    const prior = await this.ctx.storage.getAlarm()
-    if (!prior || wake < prior) await this.ctx.storage.setAlarm(wake)
+    await this.wakeAt(wake)
   }
   async alarm() {
     const now = Date.now()
@@ -202,7 +244,13 @@ export class CommunityHub extends DurableObject {
       'SELECT MIN(startsAt) AS next FROM entries WHERE cancelled=0 AND startsAt>?',
       now + 3600000,
     )
-    if (next?.next) await this.ctx.storage.setAlarm(next.next - 3600000)
+    if (next?.next) await this.wakeAt(next.next - 3600000)
+    if (this.delivery) {
+      if (this.delivery.resumeVersion)
+        this.sql.transaction(() => resumePausedMirrors(this.sql, this.delivery.resumeVersion))
+      const { nextAt } = await mirrorBatch(this.sql, this.delivery.transport, 2)
+      if (nextAt !== null) await this.wakeAt(Math.max(Date.now() + 500, nextAt))
+    }
   }
   valid(info) {
     if (!info?.hash || info.expires <= Date.now()) return false

@@ -43,7 +43,15 @@
           <!-- #endif -->
           <view class="row gallery">
             <view v-for="(path, index) in paths" :key="index" class="tile">
-              <image class="preview" :src="path" mode="aspectFill" webp @tap="preview(index)" />
+              <image
+                v-if="canShow(path)"
+                class="preview"
+                :src="path"
+                mode="aspectFill"
+                webp
+                @tap="preview(index)"
+              />
+              <view v-else class="preview unavailable"><text>保留原图</text></view>
               <view class="discard" @tap="discard(index)">
                 <DnIcon name="x" color="white" :size="28" />
               </view>
@@ -236,8 +244,8 @@
         <view class="draft-body" :class="{ placeholder: !body.trim() }">
           {{ body.trim() || prompts[kind] }}
         </view>
-        <view v-if="paths.length" class="row preview-images">
-          <image v-for="path in paths" :key="path" :src="path" mode="aspectFill" class="thumbnail" />
+        <view v-if="visiblePaths.length" class="row preview-images">
+          <image v-for="path in visiblePaths" :key="path" :src="path" mode="aspectFill" class="thumbnail" />
         </view>
       </view>
       <!-- #endif -->
@@ -260,7 +268,7 @@ import { onLoad, onUnload } from '@dcloudio/uni-app'
 import DnIcon from '@/components/Icon.vue'
 import { categories, listingCategories, type Kind } from '@/lib/model'
 import { formatYuan, parseFen } from '@/lib/money'
-import { act, back, img, phase, state, toast } from '@/lib/store'
+import { act, back, img, listingPhotoDraft, phase, state, toast } from '@/lib/store'
 import { readPhoto, releasePhoto } from '@/lib/photos'
 // #ifdef H5
 import Avatar from '@/components/Avatar.vue'
@@ -349,6 +357,9 @@ onLoad((query) => {
 
 const paths = ref<string[]>([])
 const images: string[] = []
+const canShow = (path: string) =>
+  !path.startsWith(img('/api/images/')) || editing.value?.images.some((src) => img(src) === path)
+const visiblePaths = computed(() => paths.value.filter(canShow))
 // 首次拿到本人内容时初始化，后续同步保留草稿和提交时用于冲突检测的原始版本。
 watch(editing, (item) => {
   if (!item || originalVersion !== undefined) return
@@ -359,8 +370,8 @@ watch(editing, (item) => {
   contact.value = item.contact || ''
   priceMode.value = item.priceFen === null ? 'negotiable' : item.priceFen === 0 ? 'free' : 'fixed'
   if (item.priceFen) price.value = formatYuan(item.priceFen)
-  paths.value = item.images.map(img)
-  images.push(...item.images)
+  images.push(...listingPhotoDraft(item))
+  paths.value = images.map(img)
 })
 const reading = ref(false)
 let unloaded = false
@@ -448,7 +459,7 @@ function discard(index: number) {
 }
 
 function preview(index: number) {
-  uni.previewImage({ urls: paths.value, current: paths.value[index] })
+  if (canShow(paths.value[index])) uni.previewImage({ urls: visiblePaths.value, current: paths.value[index] })
 }
 
 // UTC arithmetic keeps the date pickers on Beijing time on overseas devices.
@@ -598,6 +609,15 @@ async function publish() {
   width: 100%;
   height: 100%;
   border-radius: 18rpx;
+}
+.unavailable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #586c63;
+  background: #f0f4f2;
+  font-size: 22rpx;
 }
 .discard,
 .add-photo {
