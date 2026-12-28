@@ -15,6 +15,13 @@ const files = readdirSync(cwd, { recursive: true })
   .map((f) => './' + f.replaceAll('\\', '/'))
 const templates = files.filter((f) => f.endsWith('.wxml'))
 const styles = files.filter((f) => f.endsWith('.wxss') && f !== './app.wxss')
+for (const file of files.filter((f) => f.endsWith('.js'))) {
+  assert.doesNotMatch(
+    readFileSync(join(cwd, file), 'utf8'),
+    /[\x00-\x08\x0b\x0c\x0e-\x1f]/,
+    'Raw control character in WeChat module ' + file,
+  )
+}
 assert.ok(templates.length > 0 && styles.length > 0)
 assert.equal(
   JSON.parse(readFileSync(join(root, 'src/manifest.json'), 'utf8'))['mp-weixin'].appid,

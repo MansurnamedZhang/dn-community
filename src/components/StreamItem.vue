@@ -15,17 +15,7 @@
     </view>
     <view v-if="item.title" class="subject">{{ item.title }}</view>
     <view v-if="item.body" class="body" :class="{ plain: !item.title }">{{ item.body }}</view>
-    <view v-if="item.images.length" class="row gallery">
-      <image
-        v-for="(photo, i) in item.images"
-        :key="photo"
-        :src="img(photo)"
-        class="photo"
-        :class="{ single: item.images.length === 1 }"
-        mode="aspectFill"
-        @tap.stop="preview(i)"
-      />
-    </view>
+    <PhotoGallery v-if="item.images.length" :urls="item.images" />
     <view class="row post-bottom">
       <view class="row action">
         <DnIcon name="message-circle" color="muted" :size="32" />
@@ -41,7 +31,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Entry } from '@/lib/model'
-import { act, detail, state, timeAgo, member, img, person } from '@/lib/store'
+import { act, detail, state, timeAgo, member, person } from '@/lib/store'
+import PhotoGallery from './PhotoGallery.vue'
 import Avatar from './Avatar.vue'
 import DnIcon from './Icon.vue'
 const props = defineProps<{ item: Entry }>()
@@ -55,10 +46,6 @@ async function toggleLike() {
   busy.value = true
   await act('like', { entryId: props.item.id })
   busy.value = false
-}
-function preview(index: number) {
-  const urls = props.item.images.map(img)
-  uni.previewImage({ urls, current: urls[index] })
 }
 </script>
 <style scoped>
@@ -120,19 +107,6 @@ function preview(index: number) {
   margin-top: 18rpx;
   color: #324639;
 }
-.gallery {
-  gap: 12rpx;
-  margin-top: 24rpx;
-}
-.photo {
-  width: 31%;
-  height: 180rpx;
-  border-radius: 14rpx;
-}
-.photo.single {
-  width: 100%;
-  height: 254rpx;
-}
 .post-bottom {
   gap: 48rpx;
   margin-top: 14rpx;
@@ -160,9 +134,6 @@ function preview(index: number) {
   .subject {
     font-size: 18px;
     margin-top: 14px;
-  }
-  .photo.single {
-    height: 205px;
   }
 }
 </style>

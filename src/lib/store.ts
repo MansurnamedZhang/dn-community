@@ -19,6 +19,8 @@ if (isShared.value) {
 }
 // #endif
 export const isHttpsOnly = httpsOnly
+// The WeChat image fallback accepts the same configured origin and path prefix as API calls.
+export const apiBase = base
 // A build pointed at a different site must never reuse the previous site's bearer token.
 const SESSION = isShared.value ? 'dn-hz-shared-session-v1' + (base ? ':' + base : '') : 'dn-hz-session-v1'
 const emptyMember: Member = {

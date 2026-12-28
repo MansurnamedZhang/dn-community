@@ -18,16 +18,7 @@
       <view v-if="entry.body" class="copy">
         <text user-select>{{ entry.body }}</text>
       </view>
-      <view v-if="photos.length" class="row gallery">
-        <image
-          v-for="(src, i) in photos"
-          :key="i"
-          :src="src"
-          :class="photos.length === 1 ? 'hero' : 'photo'"
-          :mode="photos.length === 1 ? 'widthFix' : 'aspectFill'"
-          @tap="preview(i)"
-        />
-      </view>
+      <PhotoGallery v-if="photos.length" :urls="photos" detail :event="isEvent" />
       <view class="between actions">
         <view class="row">
           <view class="row action" :class="{ liked }" @tap="like">
@@ -249,6 +240,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
+import PhotoGallery from '@/components/PhotoGallery.vue'
 // #ifdef H5
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
@@ -263,7 +255,6 @@ import {
   back,
   confirm,
   eventTime,
-  img,
   member,
   now,
   person,
@@ -328,7 +319,7 @@ const photos = computed(
       // #ifdef H5
       if (desktop.value && src === '/static/art/lake.png') return lake
       // #endif
-      return img(src)
+      return src
     }) || [],
 )
 const mine = computed(() => entry.value?.authorId === state.me.id)
@@ -354,10 +345,6 @@ const closedLabel = computed(() => {
   if (entry.value?.deadline && now.value >= entry.value.deadline) return '报名已截止'
   return ''
 })
-
-function preview(index: number) {
-  uni.previewImage({ urls: photos.value, current: photos.value[index] })
-}
 
 const busy = ref(false)
 async function submit(type: string, params: Record<string, unknown>) {
@@ -540,23 +527,6 @@ async function submitReport() {
   line-height: 1.75;
   margin-top: 20rpx;
 }
-.gallery {
-  margin-top: 24rpx;
-  gap: 12rpx;
-}
-.photo,
-.hero {
-  border-radius: 18rpx;
-  background: #f4f5f3;
-}
-.photo {
-  flex: 1;
-  min-width: 0;
-  height: 206rpx;
-}
-.hero {
-  width: 100%;
-}
 .actions {
   padding-top: 16rpx;
   margin-top: 28rpx;
@@ -710,7 +680,6 @@ async function submitReport() {
 }
 /* #ifdef H5 */
 .author,
-.gallery image,
 .action,
 .tools text,
 .attendee,
@@ -794,34 +763,6 @@ async function submitReport() {
     line-height: 1.9;
     margin-top: 22px;
     user-select: text;
-  }
-  .gallery {
-    gap: 12px;
-    margin-top: 20px;
-  }
-  .gallery image {
-    cursor: zoom-in;
-    border-radius: 12px;
-  }
-  .photo {
-    height: clamp(150px, 15vw, 218px);
-  }
-  .hero {
-    max-height: 560px;
-  }
-  .hero :deep(div) {
-    background-size: contain !important;
-  }
-  .event .gallery {
-    order: -2;
-    margin: -30px -32px 26px;
-    gap: 4px;
-  }
-  .event .gallery image {
-    border-radius: 0;
-  }
-  .event .hero {
-    max-height: 390px;
   }
   .actions {
     margin-top: 24px;

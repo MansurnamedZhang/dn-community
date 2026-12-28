@@ -14,18 +14,7 @@
       {{ item.title }}
     </button>
     <view class="copy" v-if="item.body">{{ item.body }}</view>
-    <view v-if="item.images.length" class="gallery">
-      <button
-        v-bind="keyboardButton"
-        v-for="(src, i) in item.images"
-        :key="src"
-        class="photo"
-        :aria-label="'查看第' + (i + 1) + '张图片'"
-        @tap.stop="preview(i)"
-      >
-        <image :src="img(src)" mode="aspectFill" />
-      </button>
-    </view>
+    <PhotoGallery v-if="item.images.length" :urls="item.images" />
     <view class="row actions">
       <button
         v-bind="keyboardButton"
@@ -91,7 +80,8 @@
 <script setup lang="ts">
 import { keyboardButton } from '@/lib/webLayout'
 import { computed, ref } from 'vue'
-import { state, detail, member, person, act, img, timeAgo } from '@/lib/store'
+import { state, detail, member, person, act, timeAgo } from '@/lib/store'
+import PhotoGallery from '../PhotoGallery.vue'
 import type { Entry, Reply } from '@/lib/model'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
 import { commentDrafts } from '@/lib/webReplies'
@@ -114,10 +104,6 @@ const liked = computed(() => props.item.likes.includes(state.me.id))
 function targetName(id: string) {
   const target = props.comments.find((c) => c.id === id)
   return target ? member(target.authorId).name : '已删除的评论'
-}
-function preview(index: number) {
-  const urls = props.item.images.map(img)
-  uni.previewImage({ urls, current: urls[index] })
 }
 async function like() {
   if (busy.value) return
@@ -211,27 +197,6 @@ async function send() {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
-}
-.gallery {
-  display: flex;
-  gap: 9px;
-  margin-top: 13px;
-}
-.photo {
-  display: block;
-  width: 30%;
-  height: 128px;
-  border-radius: 10px;
-  overflow: hidden;
-}
-.photo:only-child {
-  width: min(360px, 80%);
-  height: 172px;
-}
-.photo image {
-  width: 100%;
-  height: 100%;
-  display: block;
 }
 .actions {
   margin-top: 10px;

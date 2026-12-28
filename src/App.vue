@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { onHide, onShow } from '@dcloudio/uni-app'
 import { refresh, now, phase, isShared, setForeground, state } from './lib/store'
+// #ifdef MP-WEIXIN
+import { onLaunch } from '@dcloudio/uni-app'
+import { cleanupWeixinImages } from './lib/weixinImage'
+onLaunch(() => cleanupWeixinImages())
+// #endif
 
 let interval: ReturnType<typeof setInterval> | undefined
 onShow(() => {
