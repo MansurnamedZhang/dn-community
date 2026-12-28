@@ -19,7 +19,10 @@
           <button v-bind="keyboardButton" class="row open-event" @tap="detail(item.id)">
             <image :src="cover(item)" class="thumb" mode="aspectFill" />
             <view class="words">
-              <view class="meta">{{ eventTime(item.startsAt!) }} · {{ status(item) }}</view>
+              <view class="meta">
+                {{ eventTime(item.startsAt!) }} · {{ status(item) }}
+                <text v-if="item.feeFen">· {{ priceLabel(item.feeFen) }}/人</text>
+              </view>
               <view class="section-title cut">{{ item.title }}</view>
               <view class="hint cut">{{ item.location }}</view>
             </view>
@@ -55,6 +58,7 @@
 import { keyboardButton } from '@/lib/webLayout'
 import { computed, ref } from 'vue'
 import { state, detail, eventTime } from '@/lib/store'
+import { priceLabel } from '@/lib/money'
 import { cover, status } from '@/lib/events'
 import { saved, toggleSaved } from '@/lib/webSaved'
 import { repliesByEntry } from '@/lib/webReplies'

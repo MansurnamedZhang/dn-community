@@ -126,7 +126,7 @@ async function setMembership(user: Member) {
   const operation = active ? '恢复' : '停用'
   const message = active
     ? '恢复后可重新访问社区，之前取消的活动和报名不会自动恢复。'
-    : '适用于正式离开的成员。停用后将禁止访问社区，释放未来报名名额并取消其发起的未开始活动。保留过往内容。'
+    : '停用后将禁止访问社区，下架橱窗并取消其发起的未开始活动。已转账的报名待核实和退款后释放名额。请先与该成员核对其发起活动的收退款。'
   if (!(await confirm(operation + '成员资格？', '成员「' + user.name + '」。' + message))) return
   if (await request('membership', { memberId: user.id, active })) toast('已' + operation + '成员资格')
 }
@@ -141,10 +141,22 @@ async function saveAnnouncement() {
 }
 
 async function resolve(report: Report, remove: boolean) {
-  const target = report.commentId ? '评论' : '发布内容'
-  const message = remove ? '移除后无法恢复，举报人将收到处理通知。' : '本次举报将办结，并通知举报人。'
+  const listing = state.listings.find((item) => item.id === report.entryId)
+  const updatedAt = listing?.updatedAt
+  const target = listing ? '橱窗内容' : report.commentId ? '评论' : '发布内容'
+  const current = listing
+    ? (listing.updatedAt > report.createdAt ? '举报后内容有更新。' : '') +
+      '当前为「' +
+      listing.title +
+      '」' +
+      listing.body.slice(0, 60) +
+      (listing.body.length > 60 ? '…' : '') +
+      '\n'
+    : ''
+  const message =
+    current + (remove ? '移除后无法恢复，举报人将收到处理通知。' : '本次举报将办结，并通知举报人。')
   if (!(await confirm((remove ? '移除' : '保留') + '该' + target + '？', message))) return
-  if (await request('resolve', { reportId: report.id, remove })) toast('举报已处理')
+  if (await request('resolve', { reportId: report.id, remove, updatedAt })) toast('举报已处理')
 }
 </script>
 

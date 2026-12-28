@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import { state, now, member, img } from './store'
 import { registrationGroup } from './presentation'
-import type { Entry } from './model'
+import type { Entry, Listing } from './model'
 
 export const events = computed(() => state.entries.filter((e) => e.kind === 'event'))
 export const upcoming = computed(() =>
@@ -25,9 +25,9 @@ export function status(e: Entry) {
   if (e.attendees.length >= e.capacity!) return '已满员'
   return '报名中'
 }
-export function matches(e: Entry, query: string) {
+export function matches(e: Entry | Listing, query: string) {
   if (!query.trim()) return true
-  return [e.title, e.body, e.category, e.location, member(e.authorId).name]
+  return [e.title, e.body, e.category, 'location' in e ? e.location : '', member(e.authorId).name]
     .join(' ')
     .toLowerCase()
     .includes(query.trim().toLowerCase())

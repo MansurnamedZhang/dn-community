@@ -11,6 +11,7 @@
                 <view class="row eyebrow">
                   <view class="dot" />
                   近期活动
+                  <text v-if="activity.feeFen">· {{ priceLabel(activity.feeFen) }}/人</text>
                 </view>
                 <view class="event-title cut">{{ activity.title }}</view>
                 <view class="row time">
@@ -119,6 +120,7 @@ import Schedule from './Schedule.vue'
 import StreamItem from './StreamItem.vue'
 import { categories } from '@/lib/model'
 import { eventTime, detail, go, state } from '@/lib/store'
+import { priceLabel } from '@/lib/money'
 import { cover, status, upcoming } from '@/lib/events'
 const emit = defineEmits<{ events: [day?: number] }>()
 const modes = ['社区话题', '新鲜动态', '我参与的']

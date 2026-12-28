@@ -1,15 +1,15 @@
 <template>
   <!-- #ifdef H5 -->
-  <PageBar title="发布" />
+  <PageBar :title="editId ? '编辑小橱窗' : '发布'" />
   <!-- #endif -->
-  <view v-if="state.me.active" class="page composer">
+  <view v-if="state.me.active && (!editId || editing)" class="page composer">
     <view class="writing">
-      <view class="row kinds">
+      <view v-if="!editId" class="row kinds">
         <view
           v-for="key in kinds"
           :key="key"
           class="kind"
-          :class="{ selected: kind === key }"
+          :class="['kind-' + key, { selected: kind === key }]"
           @tap="selectKind(key)"
         >
           <!-- #ifdef H5 -->
@@ -43,7 +43,7 @@
           <!-- #endif -->
           <view class="row gallery">
             <view v-for="(path, index) in paths" :key="index" class="tile">
-              <image class="preview" :src="path" mode="aspectFill" @tap="preview(index)" />
+              <image class="preview" :src="path" mode="aspectFill" webp @tap="preview(index)" />
               <view class="discard" @tap="discard(index)">
                 <DnIcon name="x" color="white" :size="28" />
               </view>
@@ -60,13 +60,13 @@
           <!-- #ifdef H5 -->
         </view>
         <!-- #endif -->
-        <view class="section-title category-title">选择分类</view>
+        <view class="section-title category-title">{{ kind === 'listing' ? '橱窗分类' : '选择分类' }}</view>
         <view class="row categories">
           <view
-            v-for="item in categories"
+            v-for="item in categoryOptions"
             :key="item"
             class="category"
-            :class="{ chosen: category === item }"
+            :class="{ chosen: selectedCategory === item }"
             @tap="pickCategory(item)"
           >
             {{ item }}
@@ -75,7 +75,7 @@
       </view>
     </view>
 
-    <view class="publish-sidebar">
+    <view class="publish-sidebar" :class="{ 'long-form': kind === 'event' && paid }">
       <view v-if="kind === 'event'" class="panel settings">
         <view class="between">
           <text class="section-title">活动安排</text>
@@ -150,6 +150,74 @@
         </view>
         <view class="hint">可设 1–500 人。发起人如要参加，发布后也需报名。</view>
       </view>
+      <view v-if="kind === 'event' || kind === 'listing'" class="panel pricing">
+        <view class="section-title">{{ kind === 'event' ? '活动费用' : '价格与联系' }}</view>
+        <view v-if="kind === 'event'" class="row choices">
+          <button class="choice fee-free" :class="{ chosen: !paid }" @tap="paid = false">免费</button>
+          <button class="choice fee-paid" :class="{ chosen: paid }" @tap="paid = true">付费</button>
+        </view>
+        <view v-else class="row choices">
+          <button
+            v-for="option in priceOptions"
+            :key="option.key"
+            class="choice"
+            :class="['price-' + option.key, { chosen: priceMode === option.key }]"
+            @tap="priceMode = option.key"
+          >
+            {{ option.label }}
+          </button>
+        </view>
+        <template v-if="kind === 'event' && paid">
+          <view class="label">每人费用（元）</view>
+          <input
+            v-model="fee"
+            class="field fee-input"
+            :type="moneyInput"
+            inputmode="decimal"
+            placeholder="0.01–999999.99"
+            :cursor-spacing="48"
+          />
+          <view class="between label">
+            <text>收款说明</text>
+            <text class="hint">{{ payNote.length }} / 200</text>
+          </view>
+          <textarea
+            v-model="payNote"
+            class="field pay-note"
+            :maxlength="200"
+            placeholder="例如，活动当天到场后微信转账给发起人"
+            :cursor-spacing="48"
+          />
+          <view class="hint privacy">
+            说明仅向报名成功的成员展示。发起人自行通过微信转账或线下收款，社区不扣款。
+          </view>
+        </template>
+        <template v-if="kind === 'listing'">
+          <template v-if="priceMode === 'fixed'">
+            <view class="label">标价（元）</view>
+            <input
+              v-model="price"
+              class="field price-input"
+              :type="moneyInput"
+              inputmode="decimal"
+              placeholder="0.01–999999.99"
+              :cursor-spacing="48"
+            />
+          </template>
+          <view class="between label">
+            <text>联系方式</text>
+            <text class="hint">{{ contact.length }} / 100</text>
+          </view>
+          <input
+            v-model="contact"
+            class="field listing-contact"
+            :maxlength="100"
+            placeholder="微信号、电话或其他联系方法"
+            :cursor-spacing="48"
+          />
+          <view class="hint privacy">仅在册成员可按需查看联系方式，请勿写在名称、描述或图片中。</view>
+        </template>
+      </view>
       <!-- #ifdef H5 -->
       <view v-else class="desktop panel draft-card">
         <view class="section-title">发布预览</view>
@@ -175,50 +243,90 @@
       <!-- #endif -->
       <button class="primary publish" :disabled="busy || reading" :loading="busy" @tap="publish">
         <!-- #ifdef H5 -->
-        <WebIcon v-if="!busy" class="desktop" name="send" :size="17" />
+        <WebIcon v-if="!busy" class="desktop" :name="editId ? 'check' : 'send'" :size="17" />
         <!-- #endif -->
-        发布{{ labels[kind] }}
+        {{ editId ? '保存修改' : '发布' + labels[kind] }}
       </button>
     </view>
   </view>
-  <view v-else-if="phase !== 'init'" class="empty" @tap="back()">当前无法发布，点此返回</view>
+  <view v-else-if="phase !== 'init'" class="empty" @tap="back()">
+    {{ editId ? '该橱窗内容不存在或无权编辑，点此返回' : '当前无法发布，点此返回' }}
+  </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import DnIcon from '@/components/Icon.vue'
-import { categories, type Kind } from '@/lib/model'
-import { act, back, phase, state, toast } from '@/lib/store'
+import { categories, listingCategories, type Kind } from '@/lib/model'
+import { formatYuan, parseFen } from '@/lib/money'
+import { act, back, img, phase, state, toast } from '@/lib/store'
 import { readPhoto, releasePhoto } from '@/lib/photos'
 // #ifdef H5
 import Avatar from '@/components/Avatar.vue'
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
-const kindIcons = { event: 'calendar-days', topic: 'messages-square', note: 'notebook-pen' }
+const kindIcons = { event: 'calendar-days', topic: 'messages-square', note: 'notebook-pen', listing: 'tag' }
 // #endif
 
-const kinds: Kind[] = ['event', 'topic', 'note']
-const labels = { event: '活动', topic: '话题', note: '动态' }
-const titles = { event: '活动名称', topic: '话题标题', note: '添加标题（选填）' }
+type WriteKind = Kind | 'listing'
+const kinds: WriteKind[] = ['event', 'topic', 'note', 'listing']
+const labels = { event: '活动', topic: '话题', note: '动态', listing: '小橱窗' }
+const titles = {
+  event: '活动名称',
+  topic: '话题标题',
+  note: '添加标题（选填）',
+  listing: '产品、服务或闲置物品名称',
+}
 const prompts = {
   event: '介绍一下活动安排和需要准备的物品（选填）',
   topic: '说说你的想法，邀请大家一起讨论…',
   note: '分享今天的进展、灵感或生活瞬间…',
+  listing: '介绍产品、服务或闲置物品，以及交付方式…',
 }
-const kind = ref<Kind>('event')
+const kind = ref<WriteKind>('event')
 const title = ref('')
 const body = ref('')
 const category = ref<string>('')
+const listingCategory = ref<string>(listingCategories[0])
+const categoryOptions = computed(() => (kind.value === 'listing' ? listingCategories : categories))
+const selectedCategory = computed(() => (kind.value === 'listing' ? listingCategory.value : category.value))
 let explicitCategory = false
 function pickCategory(item: string) {
+  if (kind.value === 'listing') {
+    listingCategory.value = item
+    return
+  }
   explicitCategory = true
   category.value = item
 }
 const busy = ref(false)
+// 网页保留输入原文供 parseFen 校验，避免浏览器自动改写金额。
+let moneyInput = 'text'
+// #ifdef MP-WEIXIN
+moneyInput = 'digit'
+// #endif
+const paid = ref(false)
+const fee = ref('')
+const payNote = ref('')
+const priceOptions = [
+  { key: 'fixed', label: '标价' },
+  { key: 'free', label: '免费' },
+  { key: 'negotiable', label: '面议' },
+] as const
+const priceMode = ref<(typeof priceOptions)[number]['key']>('fixed')
+const price = ref('')
+const contact = ref('')
+const editId = ref('')
+const editing = computed(() =>
+  editId.value
+    ? state.listings.find((item) => item.id === editId.value && item.authorId === state.me.id)
+    : undefined,
+)
+let originalVersion: number | undefined
 
-function selectKind(key: Kind) {
-  if (busy.value) return
+function selectKind(key: WriteKind) {
+  if (busy.value || editId.value) return
   kind.value = key
   if (!explicitCategory) category.value = key === 'event' ? '兴趣生活' : '日常闲聊'
 }
@@ -232,11 +340,28 @@ onLoad((query) => {
   } catch {
     category.value = ''
   }
-  selectKind(key === 'topic' || key === 'note' ? key : 'event')
+  selectKind(key === 'topic' || key === 'note' || key === 'listing' ? key : 'event')
+  if (key === 'listing' && query?.id) {
+    editId.value = query.id
+    uni.setNavigationBarTitle({ title: '编辑小橱窗' })
+  }
 })
 
 const paths = ref<string[]>([])
 const images: string[] = []
+// 首次拿到本人内容时初始化，后续同步保留草稿和提交时用于冲突检测的原始版本。
+watch(editing, (item) => {
+  if (!item || originalVersion !== undefined) return
+  originalVersion = item.updatedAt
+  title.value = item.title
+  body.value = item.body
+  listingCategory.value = item.category
+  contact.value = item.contact || ''
+  priceMode.value = item.priceFen === null ? 'negotiable' : item.priceFen === 0 ? 'free' : 'fixed'
+  if (item.priceFen) price.value = formatYuan(item.priceFen)
+  paths.value = item.images.map(img)
+  images.push(...item.images)
+})
 const reading = ref(false)
 let unloaded = false
 onUnload(() => {
@@ -351,16 +476,31 @@ function beijingTime(day: string, time: string) {
 
 async function publish() {
   if (busy.value || reading.value) return
+  if (editId.value && (!editing.value || originalVersion === undefined)) return toast('当前无法编辑')
   const post = {
-    kind: kind.value,
-    category: category.value,
+    category: selectedCategory.value,
     title: title.value.trim(),
     body: body.value.trim(),
     images,
   }
-  if (post.kind !== 'note' && !post.title) return toast('请填写' + titles[post.kind])
-  if (post.kind !== 'event' && !post.body) return toast('请填写正文')
-  if (post.kind === 'event') {
+  if (kind.value !== 'note' && !post.title) return toast('请填写' + titles[kind.value])
+  if (kind.value !== 'event' && !post.body)
+    return toast(kind.value === 'listing' ? '请填写描述' : '请填写正文')
+  let action = 'create'
+  if (kind.value === 'listing') {
+    action = editId.value ? 'editListing' : 'createListing'
+    let priceFen: number | null = null
+    if (priceMode.value === 'fixed') {
+      priceFen = parseFen(String(price.value))
+      if (!priceFen) return toast('标价须为 0.01–999999.99 元，最多两位小数')
+    } else if (priceMode.value === 'free') priceFen = 0
+    if (!contact.value.trim()) return toast('请填写联系方式')
+    Object.assign(post, { priceFen, contact: contact.value.trim() })
+    if (editId.value) Object.assign(post, { entryId: editId.value, updatedAt: originalVersion })
+  } else {
+    Object.assign(post, { kind: kind.value })
+  }
+  if (kind.value === 'event') {
     const startsAt = beijingTime(startDay.value, startTime.value)
     const deadline = sameDeadline.value ? startsAt : beijingTime(endDay.value, endTime.value)
     if (!(startsAt > Date.now())) return toast('请选择未来的开始时间')
@@ -370,11 +510,17 @@ async function publish() {
     const count = Number(capacity.value)
     if (!Number.isInteger(count) || count < 1 || count > 500) return toast('名额须为 1–500 的整数')
     Object.assign(post, { startsAt, deadline, location: location.value.trim(), capacity: count })
+    if (paid.value) {
+      const feeFen = parseFen(String(fee.value))
+      if (!feeFen) return toast('费用须为 0.01–999999.99 元，最多两位小数')
+      if (!payNote.value.trim()) return toast('请填写收款说明')
+      Object.assign(post, { feeFen, payNote: payNote.value.trim() })
+    }
   }
   busy.value = true
   const pages = getCurrentPages()
   const origin = pages[pages.length - 1]
-  const result = await act('create', post)
+  const result = await act(action, post)
   const stack = getCurrentPages()
   if (unloaded || stack[stack.length - 1] !== origin) {
     busy.value = false
@@ -384,9 +530,10 @@ async function publish() {
     busy.value = false
     return
   }
-  if (!result.entryId) return back()
+  if (editId.value || !result.entryId) return back()
+  const page = kind.value === 'listing' ? '/pages/listing' : '/pages/detail'
   uni.redirectTo({
-    url: '/pages/detail?id=' + encodeURIComponent(result.entryId),
+    url: page + '?id=' + encodeURIComponent(result.entryId),
     success: () => toast('发布成功'),
     fail: () => {
       const current = getCurrentPages()
@@ -486,7 +633,8 @@ async function publish() {
   flex-wrap: wrap;
   gap: 14rpx;
 }
-.category {
+.category,
+.choice {
   text-align: center;
   border-radius: 36rpx;
   width: 31.5%;
@@ -495,13 +643,32 @@ async function publish() {
   line-height: 68rpx;
   font-size: 26rpx;
 }
+.choices {
+  gap: 14rpx;
+  margin-top: 20rpx;
+}
+.choice {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
 .chosen {
   color: #116443;
   background: #e4f2e8;
   font-weight: 600;
 }
-.settings {
+.settings,
+.pricing {
   margin-top: 24rpx;
+}
+.pricing .hint {
+  font-weight: 400;
+}
+.privacy {
+  margin-top: 14rpx;
+}
+.pricing .pay-note {
+  height: 180rpx;
 }
 .label {
   gap: 12rpx;
@@ -681,10 +848,15 @@ async function publish() {
   .category-title {
     margin: 24px 0 12px;
   }
-  .categories {
+  .categories,
+  .choices {
     gap: 8px;
   }
-  .category {
+  .choices {
+    margin-top: 14px;
+  }
+  .category,
+  .choice {
     width: auto;
     padding: 0 14px;
     border-radius: 20px;
@@ -693,16 +865,35 @@ async function publish() {
     font-size: 14px;
     line-height: 34px;
   }
+  .choice {
+    padding: 0;
+    border-radius: 9px;
+    line-height: 38px;
+  }
+  .choice:hover {
+    border-color: #67a38d;
+  }
   .chosen {
     color: #126b50;
     background: #eaf6ef;
     border-color: #b2d9c6;
   }
   .settings,
+  .pricing,
   .draft-card {
     margin: 0;
     padding: 24px;
     font-size: 14px;
+  }
+  .settings + .pricing {
+    margin-top: 16px;
+  }
+  .pricing .pay-note {
+    height: 100px;
+    padding: 10px 12px;
+  }
+  .privacy {
+    margin-top: 10px;
   }
   .publish-sidebar .section-title {
     font-size: 18px;
@@ -792,8 +983,8 @@ async function publish() {
     gap: 9px;
   }
 }
-@media screen and (min-width: 960px) and (min-height: 740px) {
-  .publish-sidebar {
+@media screen and (min-width: 960px) and (min-height: 840px) {
+  .publish-sidebar:not(.long-form) {
     position: sticky;
     top: 96px;
   }

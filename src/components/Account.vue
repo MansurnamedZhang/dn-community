@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { confirm, detail, eventTime, go, isShared, logout, now, state, timeAgo } from '@/lib/store'
 import type { Entry } from '@/lib/model'
+import { paymentLabels, priceLabel } from '@/lib/money'
 import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
 import DeviceCode from '@/components/DeviceCode.vue'
@@ -16,10 +17,13 @@ const AgentAccess =
     ? defineAsyncComponent(() => import('@/components/web/AgentAccess.vue'))
     : null
 const desktop = useDesktop()
-const emit = defineEmits<{ events: []; navigate: [page: string] }>()
 const icons = { event: 'calendar-days', topic: 'messages-square', note: 'image' }
 // #endif
 
+const emit = defineEmits<{ events: []; navigate: [page: string] }>()
+const listingCount = computed(
+  () => state.listings.filter((e) => e.authorId === state.me.id && e.status === 'active').length,
+)
 const heading = computed(() => {
   // #ifdef H5
   if (desktop.value) return '我的空间'
@@ -34,7 +38,9 @@ const groups = computed(() => {
     {
       label: '我的报名',
       empty: '还没有报名活动',
-      items: events.filter((item) => item.attendees.includes(id)),
+      items: events.filter(
+        (item) => item.attendees.includes(id) || item.payments?.some((p) => p.memberId === id),
+      ),
     },
     { label: '我发起的', empty: '还没有发起活动', items: events.filter((item) => item.authorId === id) },
     {
@@ -61,7 +67,20 @@ function summary(item: Entry) {
     : (item.startsAt || 0) <= now.value
       ? '已开始'
       : item.attendees.length + '/' + item.capacity + ' 人报名'
-  return eventTime(item.startsAt!) + ' · ' + status
+  const parts = [eventTime(item.startsAt!), status]
+  if (item.feeFen) {
+    parts.push(priceLabel(item.feeFen) + '/人')
+    const payments = item.payments || []
+    const mine = payments.find((p) => p.memberId === state.me.id)
+    if (mine) parts.push(paymentLabels[mine.status])
+    if (item.authorId === state.me.id) {
+      const count = payments.filter((p) =>
+        ['reported', 'reported_exit', 'refund_requested'].includes(p.status),
+      ).length
+      if (count) parts.push(count + ' 笔待处理')
+    }
+  }
+  return parts.join(' · ')
 }
 
 async function signOut() {
@@ -84,6 +103,13 @@ async function signOut() {
     <view class="title heading">{{ heading }}</view>
     <view class="owner">
       <ProfileCard :user="state.me" editable />
+      <button class="panel between my-showcase" @tap="emit('navigate', 'my-showcase')">
+        <view class="row action">我的橱窗</view>
+        <view class="row hint">
+          {{ listingCount ? '展示中 ' + listingCount + ' 件' : '展示产品、服务或闲置' }}
+          <DnIcon name="chevron-right" color="muted" :size="34" />
+        </view>
+      </button>
       <!-- #ifdef H5 -->
       <view v-if="!desktop" class="row web-links">
         <button class="row" @tap="emit('navigate', 'members')">
@@ -179,9 +205,13 @@ async function signOut() {
   flex-direction: column-reverse;
 }
 /* #endif */
+.my-showcase,
 .management,
 .history {
   margin-top: 24rpx;
+}
+.my-showcase {
+  width: 100%;
 }
 .action {
   gap: 16rpx;
@@ -292,12 +322,14 @@ async function signOut() {
     background: #edf0ee;
     color: #192d26;
   }
+  .my-showcase,
   .management {
     padding: 18px;
     margin-top: 16px;
     font-size: 15px;
     cursor: pointer;
   }
+  .my-showcase:hover,
   .management:hover {
     border-color: #bedace;
     color: #126b50;

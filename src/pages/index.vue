@@ -44,6 +44,9 @@
           </view>
         </view>
         <view class="row tools">
+          <button class="showcase-link" :class="{ current: inShowcase }" @tap="switchTab('showcase')">
+            小橱窗
+          </button>
           <button class="icon-button" aria-label="搜索社区" @tap="toggleSearch">
             <DnIcon :name="searching ? 'x' : 'search'" :size="40" />
           </button>
@@ -66,7 +69,7 @@
         <input
           v-model="query"
           class="query"
-          placeholder="搜索活动、话题、地点或发起人"
+          placeholder="搜索活动、话题、橱窗或发起人"
           focus
           confirm-type="search"
         />
@@ -81,6 +84,8 @@
             <view class="hint cut">
               {{ member(result.authorId).name }} ·
               {{ result.kind === 'event' ? eventTime(result.startsAt!) : result.category }}
+              <text v-if="result.kind === 'listing'">· {{ priceLabel(result.priceFen) }}</text>
+              <text v-else-if="result.feeFen">· {{ priceLabel(result.feeFen) }}/人</text>
             </view>
           </view>
           <DnIcon name="chevron-right" color="muted" :size="32" />
@@ -89,6 +94,7 @@
     </view>
     <view v-if="!searching || !query.trim()">
       <HomeFeed v-if="page === 'community'" @events="openSchedule" />
+      <Showcase v-else-if="inShowcase" :key="page" :initial-mine="page === 'my-showcase'" />
       <EventBoard v-else-if="page === 'events'" :initial-day="focusDay" />
       <Inbox v-else-if="page === 'inbox'" />
       <!-- #ifdef H5 -->
@@ -100,11 +106,8 @@
         <MemberDesk v-if="page === 'members'" />
         <SavedDesk v-else @navigate="switchTab" @filter="searchCategory" />
       </view>
+      <!-- #endif -->
       <Account v-else @navigate="switchTab" />
-      <!-- #endif -->
-      <!-- #ifndef H5 -->
-      <Account v-else />
-      <!-- #endif -->
     </view>
     <view class="bottom-space" />
   </view>
@@ -114,6 +117,8 @@ import { computed, ref, watch } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { detail, eventTime, go, member, phase, refresh, state, isShared, syncStatus } from '@/lib/store'
 import { matches } from '@/lib/events'
+import { priceLabel } from '@/lib/money'
+import Showcase from '@/components/Showcase.vue'
 import Gate from '@/components/Gate.vue'
 import DnIcon from '@/components/Icon.vue'
 import Avatar from '@/components/Avatar.vue'
@@ -141,7 +146,7 @@ const tabs = [
   { key: 'inbox', name: '消息', icon: 'bell' },
   { key: 'account', name: '我的', icon: 'user-round' },
 ]
-const kindLabels = { event: '活动', topic: '话题', note: '动态' }
+const kindLabels = { event: '活动', topic: '话题', note: '动态', listing: '橱窗' }
 const page = ref('community')
 watch(
   () => state.me.id,
@@ -153,14 +158,20 @@ const focusDay = ref<number | undefined>(undefined)
 const unread = computed(() => state.notices.some((n) => !n.read))
 const searching = ref(false)
 const query = ref('')
-const results = computed(() => state.entries.filter((e) => matches(e, query.value)))
+const inShowcase = computed(() => page.value === 'showcase' || page.value === 'my-showcase')
+const results = computed(() => [
+  ...state.entries.filter((e) => matches(e, query.value)),
+  ...state.listings
+    .filter((e) => e.status === 'active' && matches(e, query.value))
+    .map((e) => ({ ...e, kind: 'listing' as const })),
+])
 let barHeight = 0
 // #ifdef MP-WEIXIN
 const capsule = uni.getMenuButtonBoundingClientRect()
 barHeight = Math.max(0, capsule.top - 4)
 // #endif
 function publish() {
-  go('/pages/write?kind=' + (page.value === 'events' ? 'event' : 'topic'))
+  go('/pages/write?kind=' + (inShowcase.value ? 'listing' : page.value === 'events' ? 'event' : 'topic'))
 }
 function switchTab(key: string) {
   if (key === 'write') return publish()
@@ -235,6 +246,20 @@ onShow(() => {
   background: #edf4ee;
   border-radius: 9rpx;
   padding: 4rpx 12rpx;
+}
+.showcase-link {
+  color: #106c4f;
+  background: #eaf4ee;
+  border-radius: 32rpx;
+  padding: 11rpx 19rpx;
+  margin-right: 8rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.showcase-link.current {
+  color: white;
+  background: #147653;
 }
 .icon-button {
   width: 68rpx;
@@ -350,6 +375,11 @@ onShow(() => {
 }
 .icon-button {
   width: 31px;
+}
+@media (max-width: 395px) {
+  .opc {
+    display: none;
+  }
 }
 /* #endif */
 @media screen and (min-width: 860px) {

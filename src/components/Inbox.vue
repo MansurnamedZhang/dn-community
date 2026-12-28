@@ -21,6 +21,7 @@ const reading = ref(false)
 const unread = computed(() => state.notices.filter((item) => !item.read).length)
 const notices = computed(() => {
   const ids = new Set(state.entries.map((item) => item.id))
+  for (const listing of state.listings) ids.add(listing.id)
   let items = state.notices
   // #ifdef H5
   if (desktop.value && filter.value !== '全部')
@@ -115,7 +116,7 @@ async function markAllRead() {
           <view :class="{ fresh: !item.read }">{{ item.text }}</view>
           <view class="hint caption">
             {{ timeAgo(item.createdAt)
-            }}{{ item.removed || (item.entryId && !item.available) ? ' · 内容已移除' : '' }}
+            }}{{ item.removed ? ' · 内容已移除' : item.entryId && !item.available ? ' · 内容暂不可见' : '' }}
           </view>
         </view>
         <DnIcon v-if="item.available" name="chevron-right" color="muted" :size="32" />

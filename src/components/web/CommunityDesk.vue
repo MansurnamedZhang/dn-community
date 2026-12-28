@@ -9,6 +9,7 @@
             <view class="row kicker">
               <view class="dot" />
               {{ current ? '近期活动' : '杭州创营 · OPC 社区' }}
+              <text v-if="current && current.feeFen">· {{ priceLabel(current.feeFen) }}/人</text>
             </view>
             <view class="hero-title">{{ current ? current.title : '从一场活动认识彼此' }}</view>
             <view class="row when" v-if="current">
@@ -118,7 +119,10 @@
           >
             <image :src="thumb(event)" class="mini" mode="aspectFill" />
             <view class="info">
-              <view class="timing">{{ eventTime(event.startsAt!) }}</view>
+              <view class="timing">
+                {{ eventTime(event.startsAt!) }}
+                <text v-if="event.feeFen">· {{ priceLabel(event.feeFen) }}/人</text>
+              </view>
               <view class="plan-title cut">{{ event.title }}</view>
               <view class="row location">
                 <WebIcon name="map-pin" :size="13" />
@@ -163,6 +167,7 @@
 import { keyboardButton } from '@/lib/webLayout'
 import { computed, ref, watch } from 'vue'
 import { state, go, person, detail, eventTime } from '@/lib/store'
+import { priceLabel } from '@/lib/money'
 import { cover, upcoming } from '@/lib/events'
 import type { Entry } from '@/lib/model'
 import { repliesByEntry } from '@/lib/webReplies'

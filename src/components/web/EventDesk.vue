@@ -109,6 +109,7 @@
                 <span class="cut" :title="item.location">{{ item.location }}</span>
               </div>
               <div class="participants">
+                <span v-if="item.feeFen" class="event-price">{{ priceLabel(item.feeFen) }}/人</span>
                 <span class="cut">{{ member(item.authorId).name }} 发起</span>
                 <span class="sep" />
                 <WebIcon name="users" :size="15" />
@@ -161,6 +162,7 @@ import { calendarTitle, monthStart } from '@/lib/calendar'
 import { active, cover, events, status, upcoming } from '@/lib/events'
 import { categories, type Entry } from '@/lib/model'
 import { dayKey, detail, eventTime, go, member, now, state } from '@/lib/store'
+import { priceLabel } from '@/lib/money'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
 import EventMonth from './EventMonth.vue'
 import WebIcon from './WebIcon.vue'
@@ -572,6 +574,11 @@ function exportSchedule() {
 .participants {
   margin-top: 5px;
   white-space: nowrap;
+}
+.event-price {
+  font-weight: 600;
+  color: #9b4d16;
+  margin-right: 4px;
 }
 .sep {
   width: 1px;

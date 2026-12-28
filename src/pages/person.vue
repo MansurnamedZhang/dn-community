@@ -3,6 +3,8 @@ import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { back, detail, img, phase, state, timeAgo } from '@/lib/store'
 import ProfileCard from '@/components/ProfileCard.vue'
+import ListingCard from '@/components/ListingCard.vue'
+import { priceLabel } from '@/lib/money'
 import DnIcon from '@/components/Icon.vue'
 // #ifdef H5
 import { useDesktop } from '@/lib/webLayout'
@@ -19,6 +21,9 @@ onLoad((query) => {
   id.value = query?.id || ''
 })
 const user = computed(() => state.members.find((item) => item.id === id.value))
+const listings = computed(() =>
+  state.listings.filter((e) => e.authorId === id.value && e.status === 'active'),
+)
 const entries = computed(() => state.entries.filter((item) => item.authorId === id.value))
 const kinds = { event: '活动', topic: '话题', note: '动态' }
 const publications = computed(() => {
@@ -38,6 +43,15 @@ const publications = computed(() => {
     <template v-if="user">
       <ProfileCard :user="user" :editable="user.id === state.me.id" />
       <view class="activity">
+        <template v-if="listings.length">
+          <view class="section-title heading">
+            小橱窗
+            <text class="hint">{{ listings.length }}</text>
+          </view>
+          <view class="member-listings">
+            <ListingCard v-for="listing in listings" :key="listing.id" :item="listing" :mine="false" />
+          </view>
+        </template>
         <view class="between">
           <view class="section-title heading">
             发布记录
@@ -79,6 +93,7 @@ const publications = computed(() => {
               <view class="subject">{{ item.title || item.body || '图片分享' }}</view>
               <view class="hint">
                 {{ kinds[item.kind] }} · {{ item.category }} · {{ timeAgo(item.createdAt) }}
+                <text v-if="item.feeFen">· {{ priceLabel(item.feeFen) }}/人</text>
               </view>
             </view>
             <DnIcon name="chevron-right" color="muted" :size="32" />
@@ -91,6 +106,20 @@ const publications = computed(() => {
 </template>
 
 <style scoped>
+.member-listings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20rpx;
+  margin-bottom: 38rpx;
+}
+/* #ifdef H5 */
+@media (min-width: 1024px) {
+  .member-listings {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+/* #endif */
 .person {
   padding-top: 24rpx;
   padding-bottom: 64rpx;

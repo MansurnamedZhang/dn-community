@@ -49,8 +49,8 @@
             v-for="tab in tabs"
             :key="tab.key"
             class="nav-item"
-            :class="{ selected: page === tab.key && !channel }"
-            :aria-current="page === tab.key && !channel ? 'page' : undefined"
+            :class="{ selected: selectedTab === tab.key && !channel }"
+            :aria-current="selectedTab === tab.key && !channel ? 'page' : undefined"
             @tap="navigate(tab.key)"
           >
             <WebIcon :name="tab.icon" :size="20" />
@@ -79,10 +79,11 @@
           实时连接暂时中断，正在重连。请在提交前确认网络。
         </view>
         <EventDesk v-if="page === 'events'" :initial-day="initialDay" />
+        <Showcase v-else-if="selectedTab === 'showcase'" :key="page" :initial-mine="page === 'my-showcase'" />
         <MemberDesk v-else-if="page === 'members'" />
         <SavedDesk v-else-if="page === 'saved'" @navigate="navigate" @filter="pickChannel" />
         <Inbox v-else-if="page === 'inbox'" />
-        <Account v-else-if="page === 'account'" @events="events()" />
+        <Account v-else-if="page === 'account'" @events="events()" @navigate="navigate" />
         <CommunityDesk
           v-else
           :channel="channel"
@@ -100,6 +101,7 @@ import { computed, ref } from 'vue'
 import { state, go, isShared, syncStatus } from '@/lib/store'
 import { categories } from '@/lib/model'
 import Account from '../Account.vue'
+import Showcase from '../Showcase.vue'
 import Inbox from '../Inbox.vue'
 import Avatar from '../Avatar.vue'
 import WebIcon from './WebIcon.vue'
@@ -110,10 +112,12 @@ import MemberDesk from './MemberDesk.vue'
 import SavedDesk from './SavedDesk.vue'
 
 const props = defineProps<{ page: string; initialDay?: number }>()
+const selectedTab = computed(() => (props.page === 'my-showcase' ? 'showcase' : props.page))
 const emit = defineEmits<{ navigate: [tab: string]; events: [day?: number] }>()
 const tabs = [
   { key: 'community', name: '社区首页', icon: 'house' },
   { key: 'events', name: '活动日历', icon: 'calendar-days' },
+  { key: 'showcase', name: '小橱窗', icon: 'tag' },
   { key: 'members', name: '成员广场', icon: 'users' },
   { key: 'saved', name: '收藏夹', icon: 'bookmark' },
   { key: 'inbox', name: '消息中心', icon: 'bell' },
@@ -143,7 +147,8 @@ function pickChannel(name: string) {
 }
 function write() {
   const selected = channel.value ? '&category=' + encodeURIComponent(channel.value) : ''
-  go('/pages/write?kind=' + (props.page === 'events' ? 'event' : 'topic') + selected)
+  const kind = selectedTab.value === 'showcase' ? 'listing' : props.page === 'events' ? 'event' : 'topic'
+  go('/pages/write?kind=' + kind + selected)
 }
 </script>
 <style scoped>

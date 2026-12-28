@@ -9,8 +9,8 @@
         class="query"
         v-model="query"
         :focus="open"
-        aria-label="搜索活动、话题或成员"
-        placeholder="搜索活动、话题或成员"
+        aria-label="搜索活动、话题、橱窗或成员"
+        placeholder="搜索活动、话题、橱窗或成员"
         confirm-type="search"
         @focus="open = true"
         @confirm="pick()"
@@ -62,11 +62,12 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onHide } from '@dcloudio/uni-app'
 import { state, detail, person, member, eventTime } from '@/lib/store'
 import { matches } from '@/lib/events'
+import { priceLabel } from '@/lib/money'
 import { memberMatches } from '@/lib/webPeople'
 import WebIcon from './WebIcon.vue'
 const open = ref(false)
 const query = ref('')
-const scopes = ['全部', '活动', '话题', '动态', '成员']
+const scopes = ['全部', '活动', '话题', '动态', '橱窗', '成员']
 const labels = { event: '活动', topic: '话题', note: '动态' }
 const scope = ref('全部')
 const position = ref(0)
@@ -82,7 +83,16 @@ const rows = computed(() => {
       subtitle:
         member(e.authorId).name +
         ' · ' +
-        (e.kind === 'event' ? eventTime(e.startsAt!) + ' ' + e.location : e.category),
+        (e.kind === 'event' ? eventTime(e.startsAt!) + ' ' + e.location : e.category) +
+        (e.feeFen ? ' · ' + priceLabel(e.feeFen) + '/人' : ''),
+    }))
+  const listings = state.listings
+    .filter((e) => e.status === 'active' && matches(e, term))
+    .map((e) => ({
+      id: e.id,
+      type: '橱窗',
+      text: e.title,
+      subtitle: [member(e.authorId).name, e.category, priceLabel(e.priceFen)].join(' · '),
     }))
   const people = state.members
     .filter((m) => m.active && memberMatches(m, term))
@@ -92,7 +102,7 @@ const rows = computed(() => {
       text: m.name,
       subtitle: m.tags.join(' · ') || m.bio || '社区成员',
     }))
-  return [...items, ...people].filter((r) => scope.value === '全部' || r.type === scope.value)
+  return [...items, ...listings, ...people].filter((r) => scope.value === '全部' || r.type === scope.value)
 })
 watch(rows, (items, previous) => {
   // Keep the highlighted hit stable when a live update changes the order.

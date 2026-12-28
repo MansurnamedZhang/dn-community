@@ -91,8 +91,16 @@
       <view v-if="entry.attendees.length > 5" class="toggle" @tap="expanded = !expanded">
         {{ expanded ? '收起名单' : '查看全部 ' + entry.attendees.length + ' 位成员' }}
       </view>
+      <PaidEvent
+        v-if="isPaid"
+        :entry="entry"
+        :can-join="!joined && !closedLabel && !full"
+        :started="started"
+        :busy="busy"
+        @payment="submit"
+      />
       <button
-        v-if="joined && !started && !entry.cancelled"
+        v-else-if="joined && !started && !entry.cancelled"
         class="secondary join"
         :disabled="busy"
         @tap="leave"
@@ -240,6 +248,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
+import PaidEvent from '@/components/PaidEvent.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
 // #ifdef H5
 import PageBar from '@/components/web/PageBar.vue'
@@ -327,6 +336,7 @@ const admin = computed(() => state.me.role === 'admin')
 const canManage = computed(() => mine.value || admin.value)
 const liked = computed(() => entry.value?.likes.includes(state.me.id))
 const isEvent = computed(() => entry.value?.kind === 'event')
+const isPaid = computed(() => isEvent.value && (entry.value?.feeFen || 0) > 0)
 const joined = computed(() => entry.value?.attendees.includes(state.me.id))
 const expanded = ref(false)
 const attendees = computed(() => {
@@ -347,11 +357,13 @@ const closedLabel = computed(() => {
 })
 
 const busy = ref(false)
-async function submit(type: string, params: Record<string, unknown>) {
+async function submit(type: string, params: Record<string, unknown>, success?: string) {
   if (busy.value) return false
   busy.value = true
   try {
-    return !!(await act(type, params))
+    const ok = !!(await act(type, params))
+    if (ok && success) toast(success)
+    return ok
   } finally {
     busy.value = false
   }
@@ -368,14 +380,19 @@ async function leave() {
   if (await submit('leave', { entryId: id.value })) toast('已退出报名')
 }
 async function cancelEvent() {
-  if (!(await confirm('取消活动？', '取消后将通知已报名成员，活动无法恢复。'))) return
+  const message = isPaid.value
+    ? '取消后无法恢复。未付款记录将清除，已收款项需由发起人线下退款。已转账待核实的款项仍需逐笔核对。'
+    : '取消后将通知已报名成员，活动无法恢复。'
+  if (!(await confirm('取消活动？', message))) return
   if (await submit('cancel', { entryId: id.value })) toast('活动已取消')
 }
 async function removeEntry() {
   if (!entry.value) return
-  const message = isEvent.value
-    ? '活动、报名记录和讨论都将删除，无法恢复。'
-    : '内容和所有评论都将删除，无法恢复。'
+  const message = isPaid.value
+    ? '请先核实转账并处理退款。删除后活动、报名、收退款记录和讨论都无法恢复。'
+    : isEvent.value
+      ? '活动、报名记录和讨论都将删除，无法恢复。'
+      : '内容和所有评论都将删除，无法恢复。'
   if (!(await confirm('删除' + labels[entry.value.kind] + '？', message))) return
   const stack = getCurrentPages()
   const original = stack[stack.length - 1]

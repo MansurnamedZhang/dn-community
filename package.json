@@ -15,6 +15,7 @@
     "test:cross": "node tests/cross-platform.mjs",
     "test:agent": "node tests/agent-ui.mjs && node tests/agent-integration.mjs",
     "test:photos": "node tests/photo-ui.mjs && node tests/photo-weixin.mjs",
+    "test:commerce": "node tests/commerce-ui.mjs && node tests/commerce-cross.mjs",
     "build:mp": "uni build -p mp-weixin",
     "build": "npm run build:web && npm run build:mp",
     "assets": "node scripts/art.mjs",

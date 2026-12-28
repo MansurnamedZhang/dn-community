@@ -34,6 +34,7 @@
           <text class="cut">{{ item.location }}</text>
         </view>
         <view class="row participants">
+          <text v-if="item.feeFen" class="event-price">{{ priceLabel(item.feeFen) }}/人</text>
           <text class="cut">{{ member(item.authorId).name }} 发起</text>
           <text>·</text>
           <text>{{ item.attendees.length }}/{{ item.capacity }} 人</text>
@@ -63,6 +64,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { eventTime, member, state, dayKey, detail, go, now } from '@/lib/store'
+import { priceLabel } from '@/lib/money'
 import { active, events, upcoming, cover, status } from '@/lib/events'
 import { monthStart } from '@/lib/calendar'
 import type { Entry } from '@/lib/model'
@@ -172,6 +174,11 @@ const visible = computed(() => {
 .participants {
   gap: 12rpx;
   margin-top: 6rpx;
+  white-space: nowrap;
+}
+.event-price {
+  font-weight: 600;
+  color: #9b4d16;
 }
 .link {
   margin: 20rpx auto 0;

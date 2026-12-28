@@ -23,6 +23,18 @@ for (const file of files.filter((f) => f.endsWith('.js'))) {
   )
 }
 assert.ok(templates.length > 0 && styles.length > 0)
+// wcsc accepts selectors that the simulator subsequently drops in custom components.
+for (const file of styles.filter((name) => name.startsWith('./components/'))) {
+  const css = readFileSync(join(cwd, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const [, selector] of css.matchAll(/([^{}]+)\{/g)) {
+    if (selector.trimStart().startsWith('@')) continue
+    assert.doesNotMatch(
+      selector,
+      /(?:^|[\s,>+~])(?:[a-z]|#)|\[/i,
+      'Use class selectors in ' + file + ' instead of ' + selector,
+    )
+  }
+}
 assert.equal(
   JSON.parse(readFileSync(join(root, 'src/manifest.json'), 'utf8'))['mp-weixin'].appid,
   'touristappid',
