@@ -96,6 +96,7 @@
           <view class="row location">
             <DnIcon name="map-pin" color="muted" :size="26" />
             <text class="cut">{{ activity.location }}</text>
+            <text v-if="activity.feeFen" class="plan-fee">{{ priceLabel(activity.feeFen) }}/人</text>
           </view>
         </view>
         <button class="secondary start" @tap="go('/pages/write?kind=event')">
@@ -388,6 +389,13 @@ const ranked = computed(() => {
   color: #808983;
   font-size: 23rpx;
   font-weight: 400;
+}
+.plan-fee {
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: #9b4d16;
+  font-weight: 600;
 }
 .plan-title {
   font-weight: 650;

@@ -14,7 +14,7 @@
 ## 线下收款
 
 - 发布活动可附加 `feeFen`（人民币分，0 或省略为免费，最高 99999999）。收费必填 `payNote`，最多 200 字。仅发起人与尚有报名及有效账单的成员可读。发起人可见全部 `payments`，其他成员仅可见本人最近一笔。
-- 付费报名传 `join {entryId,agreeFeeFen}`，金额必须与活动一致。报名产生一笔 `pending` 记录并占位。未付款可用 `leave {entryId,paymentId,expectedUpdatedAt}` 解除。下列账务操作都传 `entryId, paymentId, expectedStatus, expectedUpdatedAt`，从最新记录取值。状态或版本冲突返回 409，重新核实后再提交。
+- 付费报名传 `join {entryId,agreeFeeFen}`，金额必须与活动一致。报名产生一笔 `pending` 记录并占位。活动开始前，未付款成员可用 `leave {entryId,paymentId,expectedUpdatedAt}` 解除。下列账务操作都传 `entryId, paymentId, expectedStatus, expectedUpdatedAt`，从最新记录取值。状态或版本冲突返回 409，重新核实后再提交。
 - 成员 `reportPayment` 标记已转账（`reported`），发起人 `confirmPayment` 确认收款（`paid`）或 `resetPayment` 标记未到账。线下收款可直接从待付款确认。
 - 发起人已确认收款后，成员可在活动开始前用 `requestRefund` 申请退出（`refund_requested`），待发起人实际退款并 `confirmRefund` 后释放名额（`refunded`）。活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。资金由双方线下处理，社区只记录状态。
 

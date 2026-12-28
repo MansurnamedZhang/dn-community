@@ -1,9 +1,67 @@
 // Compiled WeChat client with local platform adapters, talking only to a temporary Worker.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import { computed, effectScope, ref, unref, watch } from 'vue'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { runtimeSite } from './runtime.mjs'
 import { weixinFixture } from './weixin-fixture.mjs'
+
+// Resolve the generated WXML event key so the test exercises the compiled button,
+// including its emitted payload, without depending on the compiler's short names.
+function componentTap(name, button, props, store, emit) {
+  const read = (file) => readFileSync(resolve(import.meta.dirname, '../.qa/mp-shared', file), 'utf8')
+  const markup = read('components/' + name + '.wxml')
+  const element = markup.match(/<button\b[^>]*>/g)?.find((tag) =>
+    tag
+      .match(/\bclass="([^"]+)"/)?.[1]
+      .split(' ')
+      .includes(button),
+  )
+  const key = element?.match(/\bbindtap="{{(\w+)}}"/)?.[1]
+  assert.ok(key, name + ' missing tap binding for ' + button)
+  const identity = (x) => x
+  const vendor = {
+    computed,
+    ref,
+    unref,
+    watch,
+    onUnmounted() {},
+    defineComponent: identity,
+    _export_sfc: identity,
+    e: (...items) => Object.assign({}, ...items),
+    f: (items, fn) => items.map(fn),
+    o: identity,
+    p: identity,
+    t: String,
+  }
+  const money = {}
+  runInNewContext(read('lib/money.js'), { exports: money })
+  const modules = new Map([
+    ['../common/vendor.js', vendor],
+    ['../lib/store.js', store],
+    ['../lib/money.js', money],
+    ['../lib/weixinImage.js', {}],
+  ])
+  let component
+  runInNewContext(read('components/' + name + '.js'), {
+    wx: { createComponent: (value) => (component = value) },
+    require(id) {
+      assert.ok(modules.has(id), id)
+      return modules.get(id)
+    },
+  })
+  const scope = effectScope()
+  try {
+    const render = scope.run(() => component.setup(props, { emit }))
+    const tree = render(props, {})
+    assert.equal(typeof tree[key], 'function', button + ' is not available')
+    return tree[key]()
+  } finally {
+    scope.stop()
+  }
+}
 
 const site = await runtimeSite()
 let mp
@@ -60,7 +118,33 @@ try {
   const event = () => findEvent(store.state)
   await until(() => event()?.feeFen === feeFen, 'MP sees priced event')
   assert.ok(!('payNote' in event()) && !('payments' in event()))
-  assert.ok(await store.act('join', { entryId, agreeFeeFen: feeFen }))
+  async function tapPayment(button, expected) {
+    const actions = []
+    let asked = false
+    const ui = {
+      ...store,
+      confirm: async (title, message) => {
+        assert.ok((title + message).includes('¥39.80'))
+        asked = true
+        return true
+      },
+    }
+    await componentTap(
+      'PaidEvent',
+      button,
+      { entry: event(), canJoin: button === 'join' },
+      ui,
+      (name, type, data) => {
+        assert.equal(name, 'payment')
+        actions.push({ type, data })
+      },
+    )
+    assert.ok(asked)
+    assert.equal(actions.length, 1)
+    assert.equal(actions[0].type, expected)
+    assert.ok(await store.act(expected, actions[0].data))
+  }
+  await tapPayment('join', 'join')
   assert.equal(event().payNote, payNote)
   const paymentId = event().payments[0].id
   const payment = (expectedStatus) => ({
@@ -69,11 +153,11 @@ try {
     expectedStatus,
     expectedUpdatedAt: event().payments[0].updatedAt,
   })
-  assert.ok(await store.act('reportPayment', payment('pending')))
+  await tapPayment('report-payment', 'reportPayment')
   assert.equal(findEvent(await webState()).payments[0].status, 'reported')
   await web('confirmPayment', payment('reported'))
   await until(() => event().payments[0].status === 'paid', 'MP sees confirmed payment')
-  assert.ok(await store.act('requestRefund', payment('paid')))
+  await tapPayment('request-refund', 'requestRefund')
   const requested = findEvent(await webState())
   assert.equal(requested.payments[0].status, 'refund_requested')
   assert.deepEqual(requested.attendees, [me])
@@ -81,7 +165,9 @@ try {
   await until(() => event().payments[0].status === 'refunded', 'MP sees confirmed refund')
   assert.equal(event().attendees.length, 0)
   assert.ok(!('payNote' in event()))
-  console.log('PASS Worker and compiled MP registration, payment, refund, seat and pay-note visibility')
+  console.log(
+    'PASS Worker and compiled MP buttons for registration, payment, refund, seat and pay-note visibility',
+  )
 
   const contact = '测试用的联系信息'
   const art = readFileSync('src/static/art/mark.png')
@@ -97,6 +183,14 @@ try {
   const listing = () => store.state.listings.find((e) => e.id === listingId)
   await until(() => !!listing(), 'MP sees new listing')
   assert.ok(!('contact' in listing()))
+  const navigation = []
+  await componentTap(
+    'ListingCard',
+    'listing-card',
+    { item: listing(), mine: false },
+    { ...store, go: (url) => navigation.push(url) },
+  )
+  assert.deepEqual(navigation, ['/pages/listing?id=' + encodeURIComponent(listingId)])
   assert.ok(!store.state.entries.some((e) => e.id === listingId))
   assert.ok(!JSON.stringify(store.state).includes(contact))
   const signed = listing().images[0]
@@ -121,7 +215,9 @@ try {
   assert.ok(!('contact' in webListing))
   assert.equal((await web('listingContact', { entryId: offer.entryId })).contact, contact)
   assert.deepEqual(mp.errors, [])
-  console.log('PASS Worker and compiled MP listings in both directions, opt-in contact and signed images')
+  console.log(
+    'PASS Worker and compiled MP listing navigation, listings in both directions, opt-in contact and signed images',
+  )
 } finally {
   mp?.close()
   await site.close()

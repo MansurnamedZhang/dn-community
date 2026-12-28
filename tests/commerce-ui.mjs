@@ -163,6 +163,19 @@ async function eventFlow(host, guest, mobile) {
   assert.equal(event.feeFen, 3650)
   assert.equal('payNote' in event, false)
   await visible(a, '.paid-event .pay-note', note)
+  if (!mobile) {
+    const original = b.viewportSize()
+    for (const width of [860, 959]) {
+      stage = 'check agenda price at ' + width + ' px'
+      await b.setViewportSize({ width, height: original.height })
+      const plan = b.locator('.side .plan').filter({ hasText: title })
+      await plan.waitFor()
+      assert.ok((await plan.innerText()).includes('¥36.50/人'), 'Missing agenda price at ' + width)
+      assert.ok(!(await plan.innerText()).includes(note))
+      assert.ok(await plan.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    }
+    await b.setViewportSize(original)
+  }
   await b
     .locator(mobile ? '.poster' : '.hero-body')
     .filter({ hasText: title })
