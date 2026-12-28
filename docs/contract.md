@@ -18,7 +18,7 @@
 `state.chats` 仅列出本人可访问的会话摘要，包括最近一条可见消息的前 72 个字符、未读数 `unread`、人数 `memberCount` 和最近一次微信交换状态变动的序号 `exchangeVersion`。消息序号是会话内递增的整数。
 
 - `list` 返回 `{messages,hasMore,memberIds,since,joinVersion,lastId,exchange?}`。默认取最近 30 条，按序号升序排列。用 `before` 向前翻页或用 `after` 补读新消息，两者互斥且不含边界。发起人的群权限和历史不受本人报名或退报影响。其他报名者只能读取本次入群时的 `since` 之后的消息。重新报名会更新 `joinVersion`，客户端据此清除旧消息和草稿。
-- `send` 传 `body` 和 `clientId`，正文最多 1000 字，标识限 8 至 80 位英文字母、数字、短横线或下划线。同一发送者在同一会话重试时复用标识和正文，返回原消息的 `id`。改用不同正文或复用入群前的标识会返回 409。
+- `send` 传 `body` 和 `clientId`。群聊发送时带上当前会话的 `joinVersion`，服务器拒绝延迟到重新入群后才送达的旧版本消息（409）。为兼容早期客户端，未携带版本的请求仍按当前成员资格校验。正文最多 1000 字，标识限 8 至 80 位英文字母、数字、短横线或下划线。同一发送者在同一会话重试时复用标识和正文，返回原消息的 `id`。改用不同正文或复用入群前的标识会返回 409。
 - `read` 传已看到的消息序号 `through`，只推进本人在该会话的已读位置，返回 `{read:true}`。
 - 仅私聊可用 `request` 提交自己的 `wechat`。从 `list` 的 `exchange` 读取 `requestId` 和 `status`（`outgoing`、`incoming` 或 `accepted`）。后续操作都要带当前 `requestId`。接收方可用 `accept` 提交自己的 `wechat` 或用 `decline` 拒绝，发起方可用 `withdraw` 撤回请求。
 - 双方同意后，各自用 `reveal` 单独获取对方的 `{wechat}`。任一方可用 `withdraw` 停止共享，旧请求随即失效。交换时提交的微信号不写入会话摘要或系统消息。

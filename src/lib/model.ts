@@ -126,6 +126,7 @@ export interface ChatCommand {
   before?: number
   after?: number
   through?: number
+  joinVersion?: number
   clientId?: string
   body?: string
   requestId?: string

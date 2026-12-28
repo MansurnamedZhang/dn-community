@@ -193,7 +193,15 @@ try {
   await nav(web)
   await room(web, title).click()
   await see(web, '.chat-room .chat-send')
+  const outgoing = web.waitForRequest(
+    (req) => req.url().endsWith('/api/action') && req.postDataJSON()?.op === 'send',
+  )
   await send(web, '明天下午两点南门见，记得带水。')
+  assert.equal(
+    (await outgoing).postDataJSON().joinVersion,
+    0,
+    'organizer sends include the membership version',
+  )
   await until(() => thread(group)?.unread === 1, 'group unread on MP')
   const history = await store.chatRequest({ ...group, op: 'list' })
   assert.equal(history.messages[0].body, '明天下午两点南门见，记得带水。')
@@ -260,13 +268,19 @@ try {
     })
   const initial = await (await watcher('initial')).json()
   const controller = new AbortController()
-  let outsiderChanged = false
-  const watched = watcher(initial.revision, controller.signal).then(
-    () => {
-      outsiderChanged = true
-    },
-    () => {},
-  )
+  const watched = (async () => {
+    try {
+      while (!controller.signal.aborted) {
+        const response = await watcher(initial.revision, controller.signal)
+        assert.equal(response.status, 200)
+        const update = await response.json()
+        assert.equal(update.changed, false, 'administrator got notified of private changes')
+        assert.equal(update.revision, initial.revision)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted || error.name !== 'AbortError') return error
+    }
+  })()
   const exchange = async (p, value) => {
     await p.locator('.exchange-open').click()
     await p.locator('.exchange-input input').fill(value)
@@ -303,9 +317,11 @@ try {
   await web.unroute('**/api/action', disruptList)
   assert.equal(await web.locator('.exchange-number').count(), 0)
   assert.ok(!JSON.stringify(store.state).includes('Example_'))
-  assert.ok(!outsiderChanged, 'administrator got notified of private changes')
   controller.abort()
-  await watched
+  const watcherError = await watched
+  if (watcherError) throw watcherError
+  const finalCheck = await (await watcher('initial')).json()
+  assert.equal(finalCheck.revision, initial.revision, 'private messages changed an unrelated revision')
   assert.deepEqual((await api('state', admin.token)).state.chats, [])
   console.log('PASS independent consent, simulated copy, revoke while visible and admin HTTPS isolation')
   stage = 'membership boundary'
@@ -366,7 +382,14 @@ try {
   await bubble(phone, '行程更新第0条')
   assert.equal(await phone.locator('.chat-bubble').count(), 32)
   assert.equal(await phone.locator('.earlier').count(), 0)
-  console.log('PASS paged history stops at current signup, with no duplicates')
+  const rejoinedVersion = thread(group).joinVersion
+  assert.ok(rejoinedVersion > firstMembership)
+  const rejoinedSend = phone.waitForRequest(
+    (req) => req.url().endsWith('/api/action') && req.postDataJSON()?.op === 'send',
+  )
+  await send(phone, '我也会到南门集合。')
+  assert.equal((await rejoinedSend).postDataJSON().joinVersion, rejoinedVersion)
+  console.log('PASS paged history stops at current signup and new sends carry the rejoin version')
   stage = 'change identity with a live page'
   let immediate
   const stop = watch(

@@ -119,6 +119,27 @@ test('新旧活动自动建群，未报名者可以公开评论，管理员也�
   }
 })
 
+test('群聊发送首次到达时已退群重报，拒绝旧版本且不生成消息或未读', async (t) => {
+  const { host, guest } = await start(t)
+  const { entryId } = await host.act('create', event())
+  const room = group(entryId)
+  await guest.act('join', { entryId })
+  const first = await guest.list(room)
+  const pending = { joinVersion: first.joinVersion, body: '原定安排', clientId: 'held-in-transit' }
+  await guest.act('leave', { entryId })
+  const joined = await guest.act('join', { entryId })
+  const next = summary(joined.state, room)
+  assert.equal(first.since, next.since)
+  assert.notEqual(first.joinVersion, next.joinVersion)
+  await guest.chat(room, 'send', pending, 409)
+  assert.deepEqual((await host.list(room)).messages, [])
+  assert.equal(summary(await host.state(), room).unread, 0)
+  const current = { ...pending, body: '最新安排', joinVersion: next.joinVersion }
+  const sent = await guest.chat(room, 'send', current)
+  assert.equal((await guest.chat(room, 'send', current)).id, sent.id)
+  assert.equal(summary(await host.state(), room).unread, 1)
+})
+
 test('同毫秒退群重入也不能取回旧消息，翻页、已读和重试均受本次入群边界限制', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { host, guest } = await start(t)

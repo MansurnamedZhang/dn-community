@@ -208,7 +208,12 @@ export function useChat() {
     sending.value = true
     if (lastSend?.body !== body) lastSend = { body, clientId: requestId() }
     try {
-      await chatRequest({ ...target(), op: 'send', ...lastSend })
+      await chatRequest({
+        ...target(),
+        op: 'send',
+        ...lastSend,
+        ...(kind.value === 'event' && { joinVersion: summary.value?.joinVersion }),
+      })
       if (!current(gen)) return false
       if (draft.value.trim() === body) draft.value = ''
       lastSend = undefined
@@ -219,7 +224,10 @@ export function useChat() {
         const reason = e as { status?: number; message?: string }
         if (reason.status === 403 || reason.status === 404) failed(e)
         else {
-          if (reason.status === 409) lastSend = undefined
+          if (reason.status === 409) {
+            lastSend = undefined
+            void refresh(true)
+          }
           toast(reason.message || '发送失败，请重试')
         }
       }

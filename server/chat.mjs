@@ -271,6 +271,10 @@ export function chatRequest(sql, authorization, input) {
   let clientId = null,
     body
   if (op === 'send') {
+    // For older clients the field is absent. Updated clients bind a delayed
+    // send to the membership that was active when the composer was opened.
+    if (kind === 'event' && input.joinVersion !== undefined)
+      check(input.joinVersion === (reader?.joinVersion ?? 0), '入群状态已更新，请重新发送', 409)
     body = text(input.body, '消息', 1000)
     clientId = text(input.clientId, '消息标识', 80)
     check(clientId === input.clientId && /^[\w-]{8,80}$/.test(clientId), '无效的消息标识')

@@ -172,8 +172,12 @@ export class CommunityHub extends DurableObject {
         return json(value)
       }
       const actor = path === '/api/action' ? currentSession(sql, auth).me : null
-      if (actor) check(actor.active, '成员资格已停用', 403)
-      else this.limit(request, 'login', 100)
+      if (actor) {
+        check(actor.active, '成员资格已停用', 403)
+        // Bound parsing work, including malformed requests. Normal actions and
+        // chat operations retain separate, tighter limits below.
+        this.limit(request, 'action-body', 1500, actor.id)
+      } else this.limit(request, 'login', 100)
       const data = await inputBody(request, path === '/api/login' ? 4096 : 7 * 1024 * 1024)
       if (actor && data.type === 'chat') {
         // The whole community can share one Wi-Fi network or WeChat gateway.
