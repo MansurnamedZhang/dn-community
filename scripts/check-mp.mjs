@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const cwd = resolve(root, process.env.UNI_OUTPUT_DIR || 'dist/build/mp-weixin')
+const shared = process.argv.includes('--shared')
+const cwd = resolve(root, shared ? '.qa/mp-shared' : process.env.UNI_OUTPUT_DIR || 'dist/build/mp-weixin')
 const platform = { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform]
 const ext = process.platform === 'win32' ? '.exe' : ''
 const json = (file) => JSON.parse(readFileSync(join(cwd, file), 'utf8'))
@@ -21,7 +22,28 @@ assert.equal(
 )
 // Importing a project in DevTools writes its local test AppID and a private IDE config.
 const appid = json('project.config.json').appid
-if (files.includes('./project.private.config.json')) assert.match(appid, /^(touristappid|wx[a-f0-9]{16})$/)
+if (shared) {
+  const { weixinAppId } = await import('../cloudflare.config.ts')
+  const { origin, httpsOnly } = await import('./mp-endpoint.mjs')
+  const { loadWeixinStore } = await import('../tests/weixin-fixture.mjs')
+  const client = loadWeixinStore(cwd)
+  assert.equal(client.httpsOnly, httpsOnly === '1', '微信同步通道配置不一致')
+  assert.ok(client.store.img('/api/state') === origin + '/api/state', '微信接口路径不一致')
+  const store = readFileSync(join(cwd, 'lib/store.js'), 'utf8')
+  assert.ok(store.includes(JSON.stringify(origin)) && !store.includes('127.0.0.1'), '小程序服务入口不匹配')
+  assert.ok(weixinAppId && appid === weixinAppId, '共享版 AppID 配置与 Worker 不一致')
+  const built = JSON.parse(
+    readFileSync(join(root, '.cloudflare/output/v1/workers/default/worker.config.json'), 'utf8'),
+  )
+  assert.ok(built.env.DN_MP_APPID?.value === appid, 'Worker 产物未绑定当前小程序，请重新 build:shared')
+  assert.equal(json('project.config.json').setting.urlCheck, true)
+  assert.ok(!files.includes('./project.private.config.json'))
+  const live = readFileSync(join(cwd, 'lib/live.js'), 'utf8')
+  assert.match(live, /connectSocket/)
+  assert.doesNotMatch(live, /\b(?:window|document)\b/)
+  assert.ok(files.includes('./components/DeviceCode.wxml'))
+} else if (files.includes('./project.private.config.json'))
+  assert.match(appid, /^(touristappid|wx[a-f0-9]{16})$/)
 else assert.equal(appid, 'touristappid')
 for (const page of json('app.json').pages) assert.ok(templates.includes('./' + page + '.wxml'), page)
 for (const template of templates) {

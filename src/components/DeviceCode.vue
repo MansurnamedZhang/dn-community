@@ -24,7 +24,7 @@ onUnmounted(() => {
   disposed = true
   clearCode()
 })
-// The app updates its clock on resume, even if the browser suspended the timer.
+// The app updates its clock on resume, even if the timer was suspended.
 watch(now, () => {
   if (code.value && Date.now() >= expires) clearCode()
 })
@@ -72,13 +72,8 @@ function copy() {
       {{ busy ? '正在生成登录码…' : code ? '重新生成登录码' : '在另一台设备登录' }}
       <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
     </button>
-    <!-- #ifdef H5 -->
-    <view v-if="desktop" class="device-info">
-      在另一台设备上打开社区，选择「成员登录」并输入这里生成的个人登录码。本机将保持登录。
-    </view>
-    <!-- #endif -->
-    <view class="device-info mobile-info">
-      从微信切换到 Safari、桌面应用或其他设备时，打开社区，选择「成员登录」并输入个人登录码。本机将保持登录。
+    <view class="device-info">
+      在网页或微信小程序中选择「成员登录」，输入这里生成的一次性登录码，即可使用同一账号。本机将保持登录。
     </view>
     <template v-if="code">
       <view class="between issued">
@@ -144,6 +139,36 @@ function copy() {
 .privacy {
   color: #365e4b;
 }
+/* #ifdef MP-WEIXIN */
+.device-generate,
+.device-copy {
+  min-height: 88rpx;
+}
+.device-generate {
+  width: 100%;
+  font-size: 32rpx;
+}
+.device-info,
+.privacy,
+.device-copy {
+  font-size: 27rpx;
+}
+.issued {
+  margin: 24rpx 0 16rpx;
+  padding: 0 22rpx;
+  border-radius: 20rpx;
+}
+.device-code {
+  min-width: 0;
+  font-size: 36rpx;
+  letter-spacing: 2rpx;
+  word-break: break-all;
+}
+.device-copy {
+  margin-left: 16rpx;
+  gap: 10rpx;
+}
+/* #endif */
 /* #ifdef H5 */
 @media screen and (min-width: 960px) {
   .device {
@@ -168,9 +193,6 @@ function copy() {
   .privacy {
     font-size: 13px;
     line-height: 1.7;
-  }
-  .mobile-info {
-    display: none;
   }
   .issued {
     margin: 16px 0 10px;

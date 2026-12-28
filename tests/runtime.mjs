@@ -8,12 +8,17 @@ const root = resolve(import.meta.dirname, '..', '.cloudflare/output/v1/workers/d
 export async function runtimeSite() {
   const built = JSON.parse(readFileSync(join(root, 'worker.config.json')))
   const code = randomBytes(12).toString('hex').toUpperCase()
+  const appid = 'wx' + randomBytes(8).toString('hex')
   const worker = {
     name: built.name,
     compatibilityDate: runtime.compatibilityDate,
     compatibilityFlags: built.compatibilityFlags,
     exports: built.exports,
-    env: { ASSETS: built.env.ASSETS, DN_BOOTSTRAP_CODE: { type: 'text', value: code } },
+    env: {
+      ASSETS: built.env.ASSETS,
+      DN_BOOTSTRAP_CODE: { type: 'text', value: code },
+      DN_MP_APPID: { type: 'text', value: appid },
+    },
     assets: { ...built.assets, directory: join(root, 'assets'), hasUserWorker: true },
     manifest: { ...built.manifest, modulesRoot: join(root, 'bundle') },
   }
@@ -31,7 +36,7 @@ export async function runtimeSite() {
   })
   try {
     const origin = (await mf.ready).origin
-    return { origin, code, close: () => mf.dispose() }
+    return { origin, code, appid, close: () => mf.dispose() }
   } catch (error) {
     await mf.dispose()
     throw error

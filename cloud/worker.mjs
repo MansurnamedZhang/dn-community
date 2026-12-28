@@ -1,10 +1,11 @@
 import { DurableObject } from 'cloudflare:workers'
 import { authenticated, login, logout } from '../server/community.mjs'
-import { currentSession } from '../server/access.mjs'
+import { currentSession, sessionHash } from '../server/access.mjs'
 import { ApiError, check } from '../server/input.mjs'
 import { readImage } from '../server/image-access.mjs'
 import { dueReminders } from '../server/reminders.mjs'
 import { database } from './sql.mjs'
+import { checkSource } from './source.mjs'
 
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -65,11 +66,7 @@ export default {
       return env.ASSETS.fetch(new Request(url, request))
     }
     try {
-      const origin = request.headers.get('Origin')
-      const site = request.headers.get('Sec-Fetch-Site')
-      check(!origin || origin === url.origin, '不允许跨站访问', 403)
-      check(!site || site === 'same-origin' || site === 'none', '不允许跨站访问', 403)
-      if (url.pathname === '/api/live') check(origin === url.origin, '仅允许本站连接', 403)
+      checkSource(request, url, env.DN_MP_APPID)
       const hub = ctx.exports.CommunityHub.getByName('community-v1')
       return await hub.fetch(request)
     } catch (error) {
@@ -84,6 +81,10 @@ export class CommunityHub extends DurableObject {
     this.sql = database(ctx.storage, env.DN_BOOTSTRAP_CODE)
     this.limits = new Map()
     this.pending = new Map()
+    // A new hub incarnation always forces clients to re-read their authenticated snapshot.
+    this.revision = crypto.randomUUID()
+    this.memberRevisions = new Map()
+    this.waiters = new Set()
   }
   // Keep per-client throttling ephemeral and bound its memory, never store addresses in the database.
   limit(request, mode, max) {
@@ -106,6 +107,20 @@ export class CommunityHub extends DurableObject {
       const path = url.pathname
       const auth = request.headers.get('Authorization')
       const sql = this.sql
+      if (path === '/api/changes') {
+        check(request.method === 'GET', '请求方式有误', 405)
+        check(request.headers.get('X-DN-Client') === 'weixin', '仅供小程序使用', 403)
+        const { me, hash } = currentSession(sql, auth)
+        check(me.active, '成员资格已停用', 403)
+        this.limit(request, 'wait:' + hash, 120)
+        const since = request.headers.get('X-DN-Since')
+        const revision = this.revisionFor(me)
+        if (since !== revision) return json({ revision, changed: true })
+        const changed = await this.waitForChange(me, hash, request.signal)
+        check(currentSession(sql, auth).me.active, '成员资格已停用', 403)
+        const current = this.revisionFor(me)
+        return json({ revision: current, changed: changed || since !== current })
+      }
       if (path === '/api/live') {
         check(
           request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket',
@@ -135,7 +150,7 @@ export class CommunityHub extends DurableObject {
       if (path === '/api/state') return json(authenticated(sql, auth, undefined, { shared: true }))
       if (path === '/api/logout') {
         const value = sql.transaction(() => logout(sql, auth))
-        this.invalidate(true)
+        this.invalidate({ logoutHash: sessionHash(auth) })
         return json(value)
       }
       if (path === '/api/login') this.limit(request, 'login', 100)
@@ -151,7 +166,7 @@ export class CommunityHub extends DurableObject {
       )
       if (path === '/api/login' || !['deviceCode', 'invite'].includes(data.type)) {
         const privateChange = path === '/api/action' && ['read', 'report'].includes(data.type)
-        this.invalidate(false, privateChange ? result.state.me.id : undefined)
+        this.invalidate({ privateUser: privateChange ? result.state.me.id : undefined })
       }
       if (
         path === '/api/action' &&
@@ -196,11 +211,34 @@ export class CommunityHub extends DurableObject {
     clearTimeout(this.pending.get(socket))
     this.pending.delete(socket)
   }
-  webSocketClose(socket) {
+  webSocketClose(socket, code) {
     this.clearPending(socket)
+    if (code !== 1006 && socket.readyState !== WebSocket.CLOSED) socket.close()
   }
   webSocketError(socket) {
     this.clearPending(socket)
+  }
+  revisionFor(me) {
+    return this.memberRevisions.get(me.role === 'admin' ? 'admins' : me.id) ?? this.revision
+  }
+  // Some WeChat networks allow HTTPS but not sockets. Hold one short request and
+  // return only an invalidation, never a member's data or a session in a URL.
+  waitForChange(me, hash, signal) {
+    check(this.waiters.size < 800, '实时连接繁忙，请稍后再试', 429)
+    return new Promise((resolve) => {
+      const finish = (changed = false) => {
+        clearTimeout(timer)
+        this.waiters.delete(waiter)
+        signal.removeEventListener('abort', abort)
+        resolve(changed)
+      }
+      const abort = () => finish()
+      const waiter = { id: me.id, role: me.role, hash, finish }
+      const timer = setTimeout(abort, 18000)
+      this.waiters.add(waiter)
+      signal.addEventListener('abort', abort, { once: true })
+      if (signal.aborted) abort()
+    })
   }
   reject(socket) {
     this.clearPending(socket)
@@ -228,7 +266,21 @@ export class CommunityHub extends DurableObject {
       this.reject(socket)
     }
   }
-  invalidate(checkOnly = false, privateUser) {
+  invalidate({ logoutHash, privateUser } = {}) {
+    // Private changes occurring between waits must reach only their intended audience.
+    if (privateUser) {
+      const version = crypto.randomUUID()
+      this.memberRevisions.set(privateUser, version)
+      this.memberRevisions.set('admins', version)
+    } else if (!logoutHash) {
+      this.revision = crypto.randomUUID()
+      this.memberRevisions.clear()
+    }
+    for (const waiter of this.waiters) {
+      if (logoutHash) {
+        if (waiter.hash === logoutHash) waiter.finish(true)
+      } else if (!privateUser || waiter.id === privateUser || waiter.role === 'admin') waiter.finish(true)
+    }
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const info = ws.deserializeAttachment()
@@ -237,7 +289,7 @@ export class CommunityHub extends DurableObject {
           this.reject(ws)
           continue
         }
-        if (!checkOnly && (!privateUser || info.id === privateUser || info.role === 'admin'))
+        if (!logoutHash && (!privateUser || info.id === privateUser || info.role === 'admin'))
           ws.send('changed')
       } catch {
         this.reject(ws)

@@ -57,8 +57,8 @@
           <view class="info">
             {{
               returning
-                ? '在已登录设备的「我的」生成登录码。没有可用设备时，请联系管理员。'
-                : '向社区管理员领取一次性邀请码，用昵称认识身边的伙伴。'
+                ? '在已登录的网页或小程序中，点「我的」→「在另一台设备登录」生成一次性登录码。请在 10 分钟内输入，原设备保持登录。若已全部退出，请联系管理员。'
+                : '首次加入请向管理员领取一次性邀请码。已有账号请选「成员登录」，无需重新注册。'
             }}
           </view>
         </template>
@@ -228,6 +228,51 @@ async function enter(demo?: string) {
   min-height: 76rpx;
   font-size: 26rpx;
 }
+/* #ifdef MP-WEIXIN */
+.shared .brand {
+  margin-bottom: 28rpx;
+}
+.shared .gate-image {
+  height: 188rpx;
+}
+.shared .access {
+  padding: 32rpx;
+}
+.modes {
+  padding: 8rpx;
+  border-radius: 24rpx;
+  background: #eef2ee;
+}
+.join-mode,
+.login-mode {
+  flex: 1;
+  border-radius: 18rpx;
+  color: #50635b;
+  line-height: 84rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+}
+.selected {
+  background: #fff;
+  box-shadow: 0 2rpx 8rpx rgba(30, 58, 46, 0.09);
+  color: #167450;
+}
+.shared .info {
+  color: #586961;
+  font-size: 27rpx;
+  line-height: 1.6;
+  padding: 24rpx 0 4rpx;
+}
+.shared .field {
+  font-size: 30rpx;
+  padding: 0 24rpx;
+}
+.gate-error {
+  color: #b23c31;
+  font-size: 27rpx;
+  margin-top: 16rpx;
+}
+/* #endif */
 /* #ifdef H5 */
 .welcome {
   display: none;

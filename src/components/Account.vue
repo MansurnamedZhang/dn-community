@@ -4,8 +4,8 @@ import { confirm, detail, eventTime, go, isShared, logout, now, state, timeAgo }
 import type { Entry } from '@/lib/model'
 import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
-// #ifdef H5
 import DeviceCode from '@/components/DeviceCode.vue'
+// #ifdef H5
 import InstallGuide from '@/components/InstallGuide.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { useDesktop } from '@/lib/webLayout'
@@ -150,11 +150,9 @@ async function signOut() {
           <DnIcon name="chevron-right" color="muted" :size="32" />
         </view>
       </view>
+      <DeviceCode v-if="isShared" :key="state.me.id" />
       <!-- #ifdef H5 -->
-      <template v-if="isShared">
-        <DeviceCode :key="state.me.id" />
-        <InstallGuide class="account-install" />
-      </template>
+      <InstallGuide v-if="isShared" class="account-install" />
       <!-- #endif -->
     </view>
     <button class="row sign-out" @tap="signOut">
@@ -168,6 +166,13 @@ async function signOut() {
 .heading {
   margin-bottom: 28rpx;
 }
+/* #ifdef MP-WEIXIN */
+/* Keep the login code within reach even when the member has a long history. */
+.records {
+  display: flex;
+  flex-direction: column-reverse;
+}
+/* #endif */
 .management,
 .history {
   margin-top: 24rpx;

@@ -10,6 +10,9 @@
     "build:web": "uni build -p h5 && node scripts/pwa.mjs",
     "build:shared": "node scripts/build-shared.mjs",
     "test:shared": "node tests/shared-ui.mjs",
+    "build:mp:shared": "node scripts/build-mp-shared.mjs",
+    "test:mp:shared": "node scripts/check-mp.mjs --shared",
+    "test:cross": "node tests/cross-platform.mjs",
     "build:mp": "uni build -p mp-weixin",
     "build": "npm run build:web && npm run build:mp",
     "assets": "node scripts/art.mjs",
@@ -47,7 +50,8 @@
     "prettier": "3.8.2",
     "typescript": "5.6.3",
     "vite": "6.4.6",
-    "vue-tsc": "2.1.10"
+    "vue-tsc": "2.1.10",
+    "ws": "8.23.4"
   },
   "overrides": {
     "vite": "$vite",

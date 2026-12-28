@@ -11,7 +11,7 @@
 
 共享版使用 Cloudflare Workers 静态资源、同源 API 和一个 SQLite Durable Object。成员、帖子、报名、评论、图片与会话保存在 `CommunityHub` 的 `community-v1` 实例中。首次部署后应保持 Worker 名、类名和实例名稳定，变更这些标识会影响数据访问。
 
-页面使用 WebSocket 收取变动提示，随后带本人的登录凭据重新读取数据。断线时重连并定期补读，重新回到前台会同步。桌面入口只缓存公开的断网提示页，阅读和写入都要联网。站内消息没有系统推送。当前按完整快照刷新，面向小范围试用，尚未做数百人并发和大图库压测。
+网页通过 WebSocket 接收变动提示。微信联网版可使用 WebSocket 并在连接失败时改用 HTTPS 长轮询，也可仅使用 HTTPS。两端在收到提示、重连或回到前台时用各自的登录凭据重新读取状态。桌面入口只缓存公开的断网提示页，阅读和写入都要联网。站内消息没有系统推送。当前按完整快照刷新，面向小范围试用，尚未做数百人并发和大图库压测。
 
 ## 本地验收
 
@@ -26,6 +26,29 @@ npm run test:shared
 ```
 
 `test:shared` 在本机用 Miniflare 运行打包好的 Worker，不接触线上库。它生成临时激活码和四组隔离的 Chrome 会话，检查桌面入口、离线提示、邀请、发帖、报名、评论、图片、移除、换机与停用。普通 `npm start` 和 `build:web` 使用本地演示流程，不能替代共享构建。
+
+### 不使用真实账号验收微信联网版
+
+以下 PowerShell 命令使用虚构 AppID 和保留的测试域名。请在单独的终端窗口中运行，测试后关闭该窗口。两次构建需要相同的 AppID。不要把测试产物部署到实际站点。
+
+```powershell
+$env:DN_MP_APPID = 'wx' + '0' * 16
+$env:DN_MP_API_ORIGIN = 'https://community.example.invalid/dn-community'
+$env:DN_MP_HTTPS_ONLY = '1'
+npm run build:shared
+npm run build:mp:shared
+npm run test:mp:shared
+npm run test:cross
+```
+
+`test:cross` 将编译后的小程序请求、签名图片和浏览器页面接到同一临时社区，检查发帖、评论、活动报名、身份切换及前后台恢复。将 `DN_MP_HTTPS_ONLY` 改为 `0` 后，重新执行最后三条命令，可测试 WebSocket 优先和 HTTPS 回退。测试不访问真实社区，无法验证微信真机域名配置。
+
+### 接入自己的小程序
+
+1. 在共享构建前设置 `DN_MP_APPID`，或在本机 `.private/weixin-appid.txt` 存放小程序的 AppID。网页单独部署时可以省略。小程序请求会校验项目来源，图片仍需完整签名，业务请求仍需有效成员会话。
+2. 在下文配置好 Worker 的域名后，只有一个自有域名时默认直连该域名。独立网关须使用固定前缀 `https://自己的域名/dn-community`，可通过 `DN_MP_API_ORIGIN` 配置。网关去掉前缀后将社区路径转发到同一个 Worker，保留图片签名查询串、微信 Referer、Authorization、X-DN-Client 和 X-DN-Since，避免记录敏感请求头及带签名的 URL。给长轮询留出超过 18 秒的读取超时。
+3. 也可在 `.private/weixin-endpoint.json` 保存本地设置，例如 `{"origin":"https://gateway.example.invalid/dn-community","httpsOnly":true}`。请替换示例域名。环境变量优先。网关默认只用 HTTPS，直连默认优先 WSS。按所选模式在微信后台设置 request 和所需的 socket 合法域名。
+4. 先构建和部署共享网页与 Worker，再构建微信联网版。用微信开发者工具导入 `.qa/mp-shared`，保留域名校验并做真机测试。普通 `build:mp` 仍输出到 `dist/build/mp-weixin`，仅供本机演示。切换后端地址后需要重新登录。
 
 ## 配置自己的部署目标
 

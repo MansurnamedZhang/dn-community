@@ -1,18 +1,26 @@
 import { reactive, ref } from 'vue'
 import type { Member, Result, Snapshot } from './model'
 import { dateBadge } from './presentation'
-// #ifdef H5
 import { createLiveSync } from './live'
-// #endif
 
 export const isShared = ref(import.meta.env.VITE_DN_MODE === 'shared')
 export const syncStatus = ref<'connecting' | 'live' | 'offline'>('connecting')
-const SESSION = isShared.value ? 'dn-hz-shared-session-v1' : 'dn-hz-session-v1'
-const LOCAL = 'http://127.0.0.1:37861'
-let base = LOCAL
-// #ifdef H5
-base = ''
+let base = ''
+let clientHeaders: Record<string, string> = {}
+let httpsOnly = false
+// #ifdef MP-WEIXIN
+base =
+  import.meta.env.VITE_DN_MODE === 'shared' ? import.meta.env.VITE_DN_API_ORIGIN : 'http://127.0.0.1:37861'
+if (isShared.value) {
+  if (!base || !/^https:\/\/[a-z0-9.-]+(?:\/dn-community)?$/.test(base))
+    throw new Error('请配置共享小程序 HTTPS 服务地址')
+  httpsOnly = import.meta.env.VITE_DN_HTTPS_ONLY === '1'
+  clientHeaders = { 'X-DN-Client': 'weixin' }
+}
 // #endif
+export const isHttpsOnly = httpsOnly
+// A build pointed at a different site must never reuse the previous site's bearer token.
+const SESSION = isShared.value ? 'dn-hz-shared-session-v1' + (base ? ':' + base : '') : 'dn-hz-session-v1'
 const emptyMember: Member = {
   id: '',
   name: '社区成员',
@@ -44,27 +52,30 @@ let refreshing: Promise<boolean> | undefined
 let writeTail = Promise.resolve()
 let queuedWrites = 0
 // The socket only carries invalidations. Always re-read state using the current user's session.
-// #ifdef H5
-const live = createLiveSync({
-  token: () => token,
-  onStatus: value => { syncStatus.value = value },
-  async refresh() {
-    const previous = epoch
-    if (refreshing) await refreshing
-    if (previous !== epoch || !token) return false
-    return refresh(true)
+const live = createLiveSync(
+  {
+    token: () => token,
+    onStatus: (value) => {
+      syncStatus.value = value
+    },
+    async refresh(isCurrent) {
+      const previous = epoch
+      if (refreshing) await refreshing
+      while (queuedWrites && previous === epoch && isCurrent()) await writeTail
+      if (previous !== epoch || !token || !visible || !isCurrent()) return false
+      return refresh(true)
+    },
   },
-})
-// #endif
+  base || undefined,
+  isHttpsOnly,
+)
 
 let visible = true
 export function setForeground(value: boolean) {
   visible = value
-  // #ifdef H5
   if (!isShared.value) return
   if (visible && token && state.me.active) live.start()
   else live.stop()
-  // #endif
 }
 export const img = (src: string) => (src?.startsWith('/api/') ? base + src : src)
 export const member = (id: string) => state.members.find((user) => user.id === id) || emptyMember
@@ -119,7 +130,7 @@ export function logout() {
       method: 'POST',
       data: {},
       timeout: 5000,
-      header: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      header: { ...clientHeaders, 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       fail: () => toast('本机已退出，暂时无法通知服务端'),
     })
   clearSession()
@@ -163,7 +174,11 @@ function request(path: string, data?: Record<string, unknown>) {
       url: base + '/api/' + path,
       method: data ? 'POST' : 'GET',
       timeout: 12000,
-      header: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      header: {
+        ...clientHeaders,
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
       data,
       success(res) {
         if (generation !== epoch) {
@@ -189,7 +204,19 @@ function request(path: string, data?: Record<string, unknown>) {
         }
         resolve(result)
       },
-      fail: () => reject(new Error(isShared.value ? '暂时无法连接社区，请检查网络' : '无法连接社区服务，请检查本地服务是否启动')),
+      fail: (reason) => {
+        if (generation !== epoch) return reject(new Error('当前身份已切换'))
+        const message = isShared.value
+          ? '暂时无法连接社区，请检查网络'
+          : '无法连接社区服务，请检查本地服务是否启动'
+        reject(
+          new Error(
+            isShared.value && /domain list|合法域名/i.test(reason.errMsg)
+              ? '社区域名未配置，请联系管理员'
+              : message,
+          ),
+        )
+      },
     })
   })
 }
@@ -230,16 +257,21 @@ export function act(type: string, params: Record<string, unknown> = {}): Promise
   })
   writeTail = result.then((value) => {
     queuedWrites--
-    if (!value && !queuedWrites && token && generation === epoch) void refresh(true)
+    if (!value && visible && !queuedWrites && token && generation === epoch) void refresh(true)
   })
   return result
 }
 export function refresh(quiet = false): Promise<boolean> {
   const generation = epoch
-  if (queuedWrites) return writeTail.then(() => (generation === epoch ? refresh(quiet) : false))
+  if (queuedWrites) return writeTail.then(() => (visible && generation === epoch ? refresh(quiet) : false))
   if (refreshing) return refreshing
   if (!token) {
-    if (isShared.value || phase.value === 'login' || uni.getStorageSync('dn-choose-identity') || uni.getStorageSync(SESSION)) {
+    if (
+      isShared.value ||
+      phase.value === 'login' ||
+      uni.getStorageSync('dn-choose-identity') ||
+      uni.getStorageSync(SESSION)
+    ) {
       phase.value = 'login'
       returnToGate()
       return Promise.resolve(false)
