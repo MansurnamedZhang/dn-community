@@ -3,10 +3,22 @@
   <PageBar title="橱窗详情" />
   <!-- #endif -->
   <view v-if="item" class="page listing-detail">
+    <button
+      v-if="fromShare"
+      class="row share-home"
+      role="button"
+      tabindex="0"
+      @tap="back()"
+      @keydown.enter.prevent="back()"
+    >
+      <DnIcon name="house" color="green" :size="30" />
+      返回社区
+    </button>
     <view class="panel summary">
       <view class="row meta">
         <text class="tag">{{ item.category }}</text>
         <text class="listing-status" :class="{ active: item.status === 'active' }">{{ status }}</text>
+        <view class="listing-share-action"><ShareTrigger :item="item" tone="green" /></view>
       </view>
       <view class="title listing-title">
         <text user-select>{{ item.title }}</text>
@@ -156,6 +168,7 @@
       <button class="secondary" role="button" tabindex="0" @tap="back()">返回</button>
     </view>
   </view>
+  <ShareSheet v-if="sharing" :target="sharing" @close="closeShare" />
 </template>
 
 <script setup lang="ts">
@@ -165,6 +178,9 @@ import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
 import type { Listing } from '@/lib/model'
+import ShareSheet from '@/components/ShareSheet.vue'
+import ShareTrigger from '@/components/ShareTrigger.vue'
+import { usePageShare } from '@/lib/share'
 import { priceLabel } from '@/lib/money'
 import { act, back, confirm, go, member, person, phase, refresh, state, timeAgo, toast } from '@/lib/store'
 // #ifdef H5
@@ -183,6 +199,12 @@ const item = computed(() => {
   )
 })
 const author = computed(() => member(item.value?.authorId || ''))
+const { sharing, closeShare, shareMessage } = usePageShare(() => item.value)
+// #ifdef MP-WEIXIN
+import { onShareAppMessage } from '@dcloudio/uni-app'
+onShareAppMessage(shareMessage)
+// #endif
+const fromShare = ref(false)
 const mine = computed(() => item.value?.authorId === viewer.value)
 const soldLabel = computed(() => (item.value?.category === '服务' ? '已结束' : '已售'))
 const status = computed(() => {
@@ -205,6 +227,7 @@ function leave() {
   closeReport()
 }
 onLoad((query) => {
+  fromShare.value = query?.from === 'share'
   id.value = query?.id || ''
 })
 onShow(() => {
@@ -283,6 +306,22 @@ async function report() {
 </script>
 
 <style scoped>
+.listing-share-action {
+  margin-left: auto;
+}
+.share-home {
+  gap: 10rpx;
+  color: #167450;
+  padding: 0 6rpx 20rpx;
+  font-size: 26rpx;
+}
+/* #ifdef H5 */
+@media (min-width: 960px) {
+  .share-home {
+    display: none;
+  }
+}
+/* #endif */
 .listing-detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

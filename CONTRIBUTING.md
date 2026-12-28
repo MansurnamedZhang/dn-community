@@ -47,6 +47,7 @@ npm start
 | 页面与导航 | `src/pages.json`、`src/pages/index.vue`、`src/components/web/` | 手机网页、桌面网页及微信编译条件 |
 | 成员与消息 | `src/components/Inbox.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
 | 会话与交换 | `src/pages/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
+| 分享和登录回跳 | `src/components/ShareSheet.vue`、`src/components/ShareCard.vue`、`src/lib/shareTarget.ts`、`src/pages/share.vue` | 外部预览只用通用信息，站内卡片按接收者权限显示 |
 | 状态和同步 | `src/lib/model.ts`、`store.ts`、`live.ts` | 凭据切换、并发响应和前台恢复 |
 | 业务规则 | `server/community.mjs`、`chat.mjs`、`event-fees.mjs`、`listings.mjs` | 服务端鉴权、成员资格与名额分开处理 |
 | 数据与服务 | `server/repository.mjs`、`server/app.mjs`、`cloud/worker.mjs` | 本地 Node.js + SQLite，共享版 Workers + SQLite Durable Object |
@@ -59,6 +60,7 @@ npm start
 | --- | --- |
 | 基础检查 | `npm run check`、`npm test` |
 | 聊天接口 | `node --test tests/chat.test.mjs` |
+| 内容分享 | `node --test tests/share.test.mjs` 检查分享路径和外部卡片。完成下方双端构建后运行 `npm run test:share` |
 | 本地网页 | `npm run build:web` 后按需运行 `npm run test:ui`、`npm run test:calendar`、`npm run test:desktop` |
 | 本地微信包 | `npm run build:mp` 后运行 `npm run test:mp` |
 | 共享服务 | `npm run build:shared` 后运行 `npm run test:shared` |
@@ -71,10 +73,12 @@ npm start
 ```powershell
 $env:DN_MP_APPID = 'wx' + '0' * 16
 $env:DN_MP_API_ORIGIN = 'https://community.example.invalid/dn-community'
+$env:DN_WEB_ORIGIN = 'https://web.example.invalid'
 $env:DN_MP_HTTPS_ONLY = '1'
 npm run build:shared
 npm run build:mp:shared
 npm run test:mp:shared
+npm run test:share
 npm run test:chat
 npm run test:cross
 ```

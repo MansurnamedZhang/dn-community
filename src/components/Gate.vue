@@ -7,6 +7,20 @@
     </view>
     <view class="panel entrance">
       <image src="/static/art/lake.png" mode="aspectFill" class="gate-image" />
+      <view v-if="shareLabel && phase === 'login'" class="share-intro">
+        <view class="share-head">
+          朋友分享了{{
+            shareLabel === '活动'
+              ? '一场活动'
+              : shareLabel === '小橱窗'
+                ? '一条橱窗信息'
+                : shareLabel === '话题'
+                  ? '一个话题'
+                  : '一条动态'
+          }}
+        </view>
+        <view class="share-gate-hint">仅社区成员可见。登录或凭邀请码加入后，将自动打开原内容。</view>
+      </view>
       <view v-if="phase === 'init'" class="empty">正在打开社区…</view>
       <view v-else-if="phase === 'offline'" class="access">
         <view class="title">暂时连不上社区</view>
@@ -24,7 +38,7 @@
       <view v-else class="access">
         <template v-if="isShared">
           <!-- #ifdef H5 -->
-          <view class="welcome">欢迎来到杭州创营</view>
+          <view v-if="!shareLabel" class="welcome">欢迎来到杭州创营</view>
           <!-- #endif -->
           <view class="row modes">
             <button
@@ -127,6 +141,7 @@ import { isShared, phase, login, logout, refresh, toast } from '@/lib/store'
 // #ifdef H5
 import InstallGuide from '@/components/InstallGuide.vue'
 // #endif
+defineProps<{ shareLabel?: string }>()
 const roles = [
   { key: 'member', name: '林沐' },
   { key: 'other', name: '阿川' },
@@ -173,6 +188,20 @@ async function enter(demo?: string) {
 }
 </script>
 <style scoped>
+.share-intro {
+  padding: 30rpx 32rpx 0;
+}
+.share-head {
+  font-size: 34rpx;
+  font-weight: 650;
+  color: #17392d;
+}
+.share-gate-hint {
+  font-size: 25rpx;
+  line-height: 1.65;
+  margin-top: 10rpx;
+  color: #587166;
+}
 .gate {
   max-width: 490px;
   padding: 110rpx 34rpx 60rpx;

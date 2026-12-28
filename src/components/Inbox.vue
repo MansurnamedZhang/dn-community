@@ -4,6 +4,7 @@ import { act, detail, eventTime, member, openChat, state, timeAgo, unreadCount }
 import DnIcon from '@/components/Icon.vue'
 import Avatar from '@/components/Avatar.vue'
 import ChatPicker from '@/components/ChatPicker.vue'
+import { compactPreview } from '@/lib/share'
 // #ifdef H5
 import { useDesktop } from '@/lib/webLayout'
 import WebIcon from '@/components/web/WebIcon.vue'
@@ -36,7 +37,7 @@ const conversations = computed(() => {
     const sender =
       chat.senderId === state.me.id ? '我' : event && chat.senderId ? member(chat.senderId).name : ''
     const preview = chat.preview
-      ? (sender ? sender + '：' : '') + chat.preview
+      ? (sender ? sender + '：' : '') + compactPreview(chat.preview)
       : event?.startsAt
         ? eventTime(event.startsAt) + ' · 还没有消息'
         : '还没有消息'

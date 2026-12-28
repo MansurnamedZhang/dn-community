@@ -4,6 +4,13 @@ import { onLoad } from '@dcloudio/uni-app'
 import { back, detail, phase, state, timeAgo } from '@/lib/store'
 import ProfileCard from '@/components/ProfileCard.vue'
 import ListingCard from '@/components/ListingCard.vue'
+import ShareSheet from '@/components/ShareSheet.vue'
+import { usePageShare } from '@/lib/share'
+const { sharing, closeShare, shareMessage } = usePageShare()
+// #ifdef MP-WEIXIN
+import { onShareAppMessage } from '@dcloudio/uni-app'
+onShareAppMessage(shareMessage)
+// #endif
 import SmartCover from '@/components/SmartCover.vue'
 import { priceLabel } from '@/lib/money'
 import DnIcon from '@/components/Icon.vue'
@@ -117,6 +124,7 @@ const publications = computed(() => {
     </template>
     <view v-else-if="phase !== 'init'" class="empty" @tap="back()">暂时无法查看该成员资料，点此返回</view>
   </view>
+  <ShareSheet v-if="sharing" :target="sharing" @close="closeShare" />
 </template>
 
 <style scoped>

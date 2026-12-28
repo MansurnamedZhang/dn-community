@@ -1,13 +1,25 @@
 import { spawnSync } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
-import { weixinAppId } from '../cloudflare.config.ts'
+import config, { weixinAppId } from '../cloudflare.config.ts'
 import { origin, httpsOnly } from './mp-endpoint.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 // Keep the open developer-tools project and its local settings intact.
 const output = join(root, '.qa', 'mp-shared')
 if (!weixinAppId) throw new Error('请先设置 DN_MP_APPID 或 .private/weixin-appid.txt')
+// The WeChat API gateway can be distinct from the community website.
+const domains = config.worker.domains ?? []
+const api = new URL(origin)
+const website =
+  process.env.DN_WEB_ORIGIN ??
+  (domains.length === 1 ? 'https://' + domains[0] : api.hostname.endsWith('.invalid') ? api.origin : '')
+if (
+  !/^https:\/\/(?:[a-z0-9-]+\.)+[a-z0-9-]+$/.test(website) ||
+  new URL(website).origin !== website ||
+  (domains.length && !domains.includes(new URL(website).hostname))
+)
+  throw new Error('请设置 DN_WEB_ORIGIN 为社区网站的 HTTPS 地址，不含路径或参数')
 const build = spawnSync(
   process.execPath,
   ['node_modules/@dcloudio/vite-plugin-uni/bin/uni.js', 'build', '-p', 'mp-weixin'],
@@ -19,6 +31,7 @@ const build = spawnSync(
       UNI_OUTPUT_DIR: output,
       VITE_DN_MODE: 'shared',
       VITE_DN_API_ORIGIN: origin,
+      VITE_DN_WEB_ORIGIN: website,
       VITE_DN_HTTPS_ONLY: httpsOnly,
     },
   },

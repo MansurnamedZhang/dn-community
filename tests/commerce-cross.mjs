@@ -186,7 +186,7 @@ try {
   const navigation = []
   await componentTap(
     'ListingCard',
-    'listing-card',
+    'listing-main',
     { item: listing(), mine: false },
     { ...store, go: (url) => navigation.push(url) },
   )

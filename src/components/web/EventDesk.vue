@@ -119,18 +119,21 @@
               </div>
             </div>
           </div>
-          <button
-            class="save"
-            role="button"
-            tabindex="0"
-            :aria-pressed="isSaved(item.id)"
-            :aria-label="isSaved(item.id) ? '取消收藏' : '收藏活动'"
-            :title="isSaved(item.id) ? '取消收藏' : '收藏活动'"
-            @click="toggleSaved(item.id)"
-            @keydown.enter.space.prevent="toggleSaved(item.id)"
-          >
-            <WebIcon :name="isSaved(item.id) ? 'bookmark-check' : 'bookmark'" :size="18" />
-          </button>
+          <div class="event-actions">
+            <button
+              class="save"
+              role="button"
+              tabindex="0"
+              :aria-pressed="isSaved(item.id)"
+              :aria-label="isSaved(item.id) ? '取消收藏' : '收藏活动'"
+              :title="isSaved(item.id) ? '取消收藏' : '收藏活动'"
+              @click="toggleSaved(item.id)"
+              @keydown.enter.space.prevent="toggleSaved(item.id)"
+            >
+              <WebIcon :name="isSaved(item.id) ? 'bookmark-check' : 'bookmark'" :size="18" />
+            </button>
+            <ShareTrigger :item="item" icon-only />
+          </div>
         </article>
         <div v-if="!visible.length" class="empty" role="status">
           <WebIcon name="calendar-x" :size="32" color="#83a397" />
@@ -166,6 +169,7 @@ import { categories, type Entry } from '@/lib/model'
 import { dayKey, detail, eventTime, go, member, now, state } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
+import ShareTrigger from '@/components/ShareTrigger.vue'
 import EventMonth from './EventMonth.vue'
 import WebIcon from './WebIcon.vue'
 import SmartCover from '../SmartCover.vue'
@@ -356,6 +360,8 @@ function exportSchedule() {
 .category,
 .range,
 .clear,
+.event,
+.event-actions,
 .event-main,
 .meta,
 .place,
@@ -503,13 +509,14 @@ function exportSchedule() {
   height: 28px;
 }
 .event {
-  position: relative;
   margin: 0 10px;
 }
 .event + .event {
   border-top: 1px solid #edf1ef;
 }
 .event-main {
+  flex: 1;
+  min-width: 0;
   gap: 18px;
   padding: 20px 12px;
   border-radius: 12px;
@@ -532,8 +539,8 @@ function exportSchedule() {
   flex: 1;
 }
 .meta {
-  gap: 10px;
-  padding-right: 34px;
+  gap: 4px 10px;
+  flex-wrap: wrap;
   color: #126b50;
   font-size: 13px;
   font-weight: 600;
@@ -586,10 +593,12 @@ function exportSchedule() {
   margin: 0 5px;
   background: #dee5e1;
 }
+.event-actions {
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 6px;
+}
 .save {
-  position: absolute;
-  top: 15px;
-  right: 6px;
   width: 34px;
   height: 34px;
   justify-content: center;
@@ -645,9 +654,8 @@ function exportSchedule() {
   .event .section-title {
     font-size: 16px;
   }
-  .save {
-    top: 11px;
-    right: 0;
+  .event-actions {
+    padding-right: 0;
   }
 }
 </style>

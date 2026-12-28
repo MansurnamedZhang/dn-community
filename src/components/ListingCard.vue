@@ -1,28 +1,33 @@
 <template>
-  <button class="panel listing-card" role="button" tabindex="0" @tap="open">
-    <view class="cover" :class="{ service: item.category === '服务', used: item.category === '闲置' }">
-      <view v-if="cover && failed !== cover" class="listing-image">
-        <SmartCover :src="cover" :eager="eager" @error="failed = $event" />
+  <view class="listing-card">
+    <button class="panel listing-main" role="button" tabindex="0" @tap="open">
+      <view class="cover" :class="{ service: item.category === '服务', used: item.category === '闲置' }">
+        <view v-if="cover && failed !== cover" class="listing-image">
+          <SmartCover :src="cover" :eager="eager" @error="failed = $event" />
+        </view>
+        <view v-else class="listing-placeholder" aria-hidden="true">
+          <view class="motif">
+            <DnIcon :name="symbol" color="green" :size="58" />
+          </view>
+        </view>
+        <text class="category">{{ item.category }}</text>
+        <text v-if="mine" class="listing-status" :class="{ closed: item.status !== 'active' }">
+          {{ status }}
+        </text>
       </view>
-      <view v-else class="listing-placeholder" aria-hidden="true">
-        <view class="motif">
-          <DnIcon :name="symbol" color="green" :size="58" />
+      <view class="info">
+        <view class="listing-title">{{ item.title }}</view>
+        <view class="listing-price">{{ priceLabel(item.priceFen) }}</view>
+        <view class="row author" :class="{ shareable: item.status === 'active' }">
+          <Avatar :user="author" :size="38" />
+          <text class="cut">{{ author.name }}</text>
         </view>
       </view>
-      <text class="category">{{ item.category }}</text>
-      <text v-if="mine" class="listing-status" :class="{ closed: item.status !== 'active' }">
-        {{ status }}
-      </text>
+    </button>
+    <view v-if="item.status === 'active'" class="listing-share">
+      <ShareTrigger :item="item" icon-only />
     </view>
-    <view class="info">
-      <view class="listing-title">{{ item.title }}</view>
-      <view class="listing-price">{{ priceLabel(item.priceFen) }}</view>
-      <view class="row author">
-        <Avatar :user="author" :size="38" />
-        <text class="cut">{{ author.name }}</text>
-      </view>
-    </view>
-  </button>
+  </view>
 </template>
 
 <script setup lang="ts">
@@ -30,6 +35,7 @@ import { computed, ref, watch } from 'vue'
 import type { Listing } from '@/lib/model'
 import { priceLabel } from '@/lib/money'
 import { go, member } from '@/lib/store'
+import ShareTrigger from '@/components/ShareTrigger.vue'
 import Avatar from './Avatar.vue'
 import DnIcon from './Icon.vue'
 import SmartCover from './SmartCover.vue'
@@ -55,10 +61,15 @@ function open() {
 </script>
 
 <style scoped>
-.panel.listing-card {
-  width: 100%;
-  display: block;
+.listing-card {
+  position: relative;
   min-width: 0;
+  height: 100%;
+}
+.panel.listing-main {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   padding: 0;
   border-radius: 14px;
@@ -127,6 +138,10 @@ function open() {
   background: #46544f;
 }
 .info {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   padding: 10px 12px 13px;
 }
 .listing-title {
@@ -150,13 +165,23 @@ function open() {
   margin: 7px 0 10px;
 }
 .author {
+  margin-top: auto;
+  min-height: 22px;
   gap: 6px;
   font-size: 12px;
   color: #61736a;
 }
+.author.shareable {
+  padding-right: 34px;
+}
+.listing-share {
+  position: absolute;
+  right: 6px;
+  bottom: 7px;
+}
 /* #ifdef H5 */
 @media screen and (min-width: 960px) {
-  .panel.listing-card:hover {
+  .panel.listing-main:hover {
     border-color: #a5c6b5;
     box-shadow: 0 4px 14px #163e2810;
   }
@@ -191,6 +216,10 @@ function open() {
   .author {
     font-size: 13px;
     gap: 8px;
+  }
+  .listing-share {
+    right: 10px;
+    bottom: 10px;
   }
 }
 /* #endif */

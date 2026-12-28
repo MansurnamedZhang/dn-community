@@ -32,6 +32,9 @@
               <WebIcon name="arrow-right" :size="16" />
             </view>
           </button>
+          <view v-if="current" class="feature-share">
+            <ShareTrigger :item="current" tone="white" />
+          </view>
           <view class="row carousel" v-if="featured.length > 1">
             <button
               v-bind="keyboardButton"
@@ -177,6 +180,7 @@
 import { keyboardButton } from '@/lib/webLayout'
 import { computed, ref, watch } from 'vue'
 import { state, go, person, detail, eventTime } from '@/lib/store'
+import ShareTrigger from '@/components/ShareTrigger.vue'
 import { priceLabel } from '@/lib/money'
 import { cover, upcoming } from '@/lib/events'
 import type { Entry } from '@/lib/model'
@@ -367,6 +371,14 @@ const posts = computed(() => {
 }
 .hero-body:hover .cta {
   background: #e4ffb9;
+}
+.feature-share {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  padding: 0 10px;
+  border-radius: 20px;
+  background: rgba(10, 38, 29, 0.62);
 }
 .carousel {
   position: absolute;

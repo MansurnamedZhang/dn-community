@@ -29,15 +29,18 @@
               <view class="hint cut">{{ item.location }}</view>
             </view>
           </button>
-          <button
-            v-bind="keyboardButton"
-            class="remove row"
-            aria-label="取消收藏"
-            @tap="toggleSaved(item.id)"
-          >
-            <WebIcon name="bookmark-check" :size="18" />
-            已收藏
-          </button>
+          <view class="row event-actions">
+            <button
+              v-bind="keyboardButton"
+              class="remove row"
+              aria-label="取消收藏"
+              @tap="toggleSaved(item.id)"
+            >
+              <WebIcon name="bookmark-check" :size="18" />
+              已收藏
+            </button>
+            <ShareTrigger :item="item" />
+          </view>
         </view>
         <StoryItem
           v-else
@@ -63,6 +66,7 @@ import { state, detail, eventTime } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
 import { cover, status } from '@/lib/events'
 import { saved, toggleSaved } from '@/lib/webSaved'
+import ShareTrigger from '@/components/ShareTrigger.vue'
 import { repliesByEntry } from '@/lib/webReplies'
 import WebIcon from './WebIcon.vue'
 import StoryItem from './StoryItem.vue'
@@ -139,8 +143,11 @@ const items = computed(() => {
   margin: 6px 0;
   font-size: 18px;
 }
+.event-actions {
+  flex: none;
+  gap: 24px;
+}
 .remove {
-  margin-left: auto;
   gap: 6px;
   font-size: 13px;
 }
@@ -188,8 +195,7 @@ const items = computed(() => {
   .section-title {
     font-size: 15px;
   }
-  .remove {
-    flex: none;
+  .event-actions {
     flex-direction: column;
     gap: 2px;
   }

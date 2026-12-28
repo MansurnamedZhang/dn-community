@@ -111,6 +111,7 @@
     </view>
     <view class="bottom-space" />
   </view>
+  <ShareSheet v-if="sharing" :target="sharing" @close="closeShare" />
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
@@ -137,6 +138,13 @@ import HomeFeed from '@/components/HomeFeed.vue'
 import EventBoard from '@/components/EventBoard.vue'
 import Inbox from '@/components/Inbox.vue'
 import Account from '@/components/Account.vue'
+import ShareSheet from '@/components/ShareSheet.vue'
+import { usePageShare } from '@/lib/share'
+const { sharing, closeShare, shareMessage } = usePageShare()
+// #ifdef MP-WEIXIN
+import { onShareAppMessage } from '@dcloudio/uni-app'
+onShareAppMessage(shareMessage)
+// #endif
 // #ifdef H5
 import WebDesk from '@/components/web/WebDesk.vue'
 import MemberDesk from '@/components/web/MemberDesk.vue'

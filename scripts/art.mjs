@@ -34,11 +34,11 @@ const colors = { ink: '#172923', muted: '#78837d', green: '#167450', white: '#ff
 const sets = {
   ink: 'house messages-square calendar-days plus bell user-round search arrow-up-right arrow-right chevron-right x check calendar-range message-circle square-pen menu megaphone sliders-horizontal',
   muted:
-    'heart message-circle messages-square chevron-right log-out bell calendar-days house user-round map-pin users clock-3 search x chevron-down calendar-range ellipsis check',
+    'heart message-circle messages-square chevron-right log-out bell calendar-days house user-round map-pin users clock-3 search x chevron-down calendar-range ellipsis check share-2',
   green:
-    'house calendar-days map-pin users image-plus message-circle bell user-round search calendar-range chevron-right arrow-right plus arrow-up-right check-check copy pencil shield-check megaphone hash circle-check messages-square x clock-3',
+    'house calendar-days map-pin users image-plus message-circle bell user-round search calendar-range chevron-right arrow-right plus arrow-up-right check-check copy pencil shield-check megaphone hash circle-check messages-square x clock-3 share-2 link',
   white:
-    'check plus x users calendar-days clock-3 map-pin chevron-right arrow-up-right arrow-right search heart message-circle',
+    'check plus x users calendar-days clock-3 map-pin chevron-right arrow-up-right arrow-right search heart message-circle share-2',
   red: 'heart',
 }
 for (const [c, names] of Object.entries(sets)) {

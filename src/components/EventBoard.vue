@@ -24,6 +24,9 @@
     <view class="event panel tap" v-for="(item, i) in visible" :key="item.id" @tap="detail(item.id)">
       <view class="photo">
         <SmartCover :src="cover(item)" :eager="i < 3" />
+        <view v-if="!item.cancelled" class="event-share">
+          <ShareTrigger :item="item" icon-only tone="white" />
+        </view>
       </view>
       <view class="description">
         <view class="between meta">
@@ -70,6 +73,7 @@ import { priceLabel } from '@/lib/money'
 import { active, events, upcoming, cover, status } from '@/lib/events'
 import { monthStart } from '@/lib/calendar'
 import type { Entry } from '@/lib/model'
+import ShareTrigger from '@/components/ShareTrigger.vue'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 import SmartCover from './SmartCover.vue'
@@ -146,11 +150,19 @@ const visible = computed(() => {
   padding: 24rpx;
 }
 .photo {
+  position: relative;
   overflow: hidden;
   width: 180rpx;
   height: 180rpx;
   border-radius: 18rpx;
   flex-shrink: 0;
+}
+.event-share {
+  position: absolute;
+  top: 8rpx;
+  right: 8rpx;
+  background: rgba(10, 38, 29, 0.62);
+  border-radius: 50%;
 }
 .description {
   min-width: 0;

@@ -2,6 +2,7 @@ import { reactive, ref } from 'vue'
 import type { ChatCommand, ChatKind, ChatPage, Listing, Member, Result, Snapshot } from './model'
 import { dateBadge } from './presentation'
 import { createLiveSync } from './live'
+import { resumeShare } from './shareTarget'
 import { clearImageCache, syncImageCache } from './imageCache'
 
 export const isShared = ref(import.meta.env.VITE_DN_MODE === 'shared')
@@ -278,12 +279,16 @@ function returnToGate() {
       setTimeout(() => redirect(attempt + 1), 30)
       return
     }
-    if (pages[pages.length - 1]?.route === 'pages/index' || state.me.active) {
+    // The invitation gate is also embedded in the share landing page. Keep
+    // the target there during sign-in and on an expired session.
+    const page = pages[pages.length - 1] as { route?: string; options?: Record<string, unknown> } | undefined
+    const current = page?.route
+    if (current === 'pages/index' || current === 'pages/share' || state.me.active) {
       gatePending = false
       return
     }
     uni.reLaunch({
-      url: '/pages/index',
+      url: resumeShare(current, page?.options) || '/pages/index',
       complete: () => {
         gatePending = false
       },

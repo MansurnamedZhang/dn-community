@@ -3,6 +3,17 @@
   <PageBar :title="entry ? labels[entry.kind] + '详情' : '社区详情'" />
   <!-- #endif -->
   <view v-if="entry" class="page detail">
+    <button
+      v-if="fromShare"
+      class="row share-home"
+      role="button"
+      tabindex="0"
+      @tap="back()"
+      @keydown.enter.prevent="back()"
+    >
+      <DnIcon name="house" color="green" :size="30" />
+      返回社区
+    </button>
     <view class="panel story" :class="{ event: isEvent }">
       <view class="between header">
         <view class="row author" @tap="person(entry.authorId)">
@@ -12,7 +23,10 @@
             <view class="hint">{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</view>
           </view>
         </view>
-        <text class="tag">{{ entry.category }}</text>
+        <view class="row share-tools">
+          <text class="tag">{{ entry.category }}</text>
+          <ShareTrigger :item="entry" tone="green" />
+        </view>
       </view>
       <view v-if="entry.title" class="title headline">{{ entry.title }}</view>
       <view v-if="entry.body" class="copy">
@@ -105,7 +119,9 @@
             活动群聊
             <text class="group-count">{{ group.memberCount }} 人</text>
           </view>
-          <view class="cut group-hint">{{ group.preview || '集合、行程和临时安排可以在群里聊' }}</view>
+          <view class="cut group-hint">
+            {{ compactPreview(group.preview) || '集合、行程和临时安排可以在群里聊' }}
+          </view>
         </view>
         <text v-if="group.unread" class="group-ping">{{ group.unread > 99 ? '99+' : group.unread }}</text>
         <text class="group-link">进入群聊</text>
@@ -264,6 +280,7 @@
     </view>
     <button class="secondary" @tap="back()">返回</button>
   </view>
+  <ShareSheet v-if="sharing" :target="sharing" @close="closeShare" />
 </template>
 
 <script setup lang="ts">
@@ -273,6 +290,9 @@ import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
 import PaidEvent from '@/components/PaidEvent.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
+import ShareSheet from '@/components/ShareSheet.vue'
+import ShareTrigger from '@/components/ShareTrigger.vue'
+import { compactPreview, usePageShare } from '@/lib/share'
 // #ifdef H5
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
@@ -301,7 +321,9 @@ import {
 const labels = { note: '动态', topic: '话题', event: '活动' }
 const id = ref('')
 const highlight = ref('')
+const fromShare = ref(false)
 onLoad((query) => {
+  fromShare.value = query?.from === 'share'
   id.value = query?.id || ''
   highlight.value = query?.comment || ''
 })
@@ -313,6 +335,11 @@ onPullDownRefresh(() => {
 })
 
 const entry = computed(() => state.entries.find((item) => item.id === id.value))
+const { sharing, closeShare, shareMessage } = usePageShare(() => entry.value)
+// #ifdef MP-WEIXIN
+import { onShareAppMessage } from '@dcloudio/uni-app'
+onShareAppMessage(shareMessage)
+// #endif
 const group = computed(() => state.chats.find((c) => c.kind === 'event' && c.targetId === id.value))
 // #ifdef H5
 const saved = computed(() => isSaved(id.value))
@@ -509,6 +536,23 @@ async function submitReport() {
 </script>
 
 <style scoped>
+.share-tools {
+  gap: 20rpx;
+  flex-shrink: 0;
+}
+.share-home {
+  gap: 10rpx;
+  color: #167450;
+  padding: 0 6rpx 20rpx;
+  font-size: 26rpx;
+}
+/* #ifdef H5 */
+@media (min-width: 960px) {
+  .share-home {
+    display: none;
+  }
+}
+/* #endif */
 .highlighted {
   background: #f2f8df;
   border-radius: 16rpx;

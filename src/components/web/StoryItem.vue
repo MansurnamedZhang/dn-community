@@ -50,6 +50,7 @@
         <WebIcon :name="isSaved(item.id) ? 'bookmark-check' : 'bookmark'" :size="17" />
         {{ isSaved(item.id) ? '已收藏' : '收藏' }}
       </button>
+      <ShareTrigger :item="item" />
     </view>
     <view class="inline" v-if="expanded" @tap.stop>
       <view v-for="r in comments.slice(-3)" :key="r.id" class="reply">
@@ -81,6 +82,7 @@
 import { keyboardButton } from '@/lib/webLayout'
 import { computed, ref } from 'vue'
 import { state, detail, member, person, act, timeAgo } from '@/lib/store'
+import ShareTrigger from '@/components/ShareTrigger.vue'
 import PhotoGallery from '../PhotoGallery.vue'
 import type { Entry, Reply } from '@/lib/model'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
@@ -277,6 +279,15 @@ async function send() {
   }
   .headline {
     font-size: 17px;
+  }
+}
+@media (max-width: 480px) {
+  .actions {
+    gap: 4px 8px;
+    flex-wrap: wrap;
+  }
+  .action {
+    gap: 4px;
   }
 }
 </style>

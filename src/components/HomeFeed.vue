@@ -37,6 +37,9 @@
             </view>
           </swiper-item>
         </swiper>
+        <view v-if="featured[slide]" class="feature-share">
+          <ShareTrigger :item="featured[slide]" tone="white" />
+        </view>
         <view v-if="featured.length > 1" class="row dots">
           <view v-for="(activity, index) in featured" :key="activity.id" class="touch" @tap="slide = index">
             <view class="indicator" :class="{ long: index === slide }" />
@@ -123,6 +126,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import ShareTrigger from '@/components/ShareTrigger.vue'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 import SmartCover from './SmartCover.vue'
@@ -279,6 +283,15 @@ const ranked = computed(() => {
   font-size: 24rpx;
   font-weight: 650;
   gap: 12rpx;
+}
+.feature-share {
+  position: absolute;
+  top: 20rpx;
+  right: 20rpx;
+  z-index: 2;
+  padding: 0 16rpx;
+  border-radius: 40rpx;
+  background: rgba(10, 38, 29, 0.62);
 }
 .dots {
   position: absolute;

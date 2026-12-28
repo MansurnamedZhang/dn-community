@@ -6,6 +6,8 @@ import { useChat } from '@/lib/useChat'
 import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
 import WechatExchange from '@/components/WechatExchange.vue'
+import ShareCard from '@/components/ShareCard.vue'
+import { readCard } from '@/lib/share'
 // #ifdef H5
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
 import PageBar from '@/components/web/PageBar.vue'
@@ -62,6 +64,7 @@ const rows = computed(() =>
     const previous = all[index - 1]?.createdAt
     return {
       ...message,
+      share: message.type === 'text' ? readCard(message.body) : undefined,
       user: member(message.senderId),
       mine: message.senderId === state.me.id,
       host: message.senderId === event.value?.authorId,
@@ -339,7 +342,8 @@ onUnmounted(() => {
                       <text class="cut">{{ row.user.name }}</text>
                       <text v-if="row.host" class="host">发起人</text>
                     </view>
-                    <text class="chat-bubble" selectable user-select>{{ row.body }}</text>
+                    <ShareCard v-if="row.share" :target="row.share" clickable />
+                    <text v-else class="chat-bubble" selectable user-select>{{ row.body }}</text>
                   </view>
                 </view>
               </view>

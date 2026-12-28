@@ -25,6 +25,7 @@
         <DnIcon name="heart" :color="liked ? 'red' : 'muted'" :size="32" />
         {{ item.likes.length || '点赞' }}
       </view>
+      <ShareTrigger :item="item" />
     </view>
   </view>
 </template>
@@ -32,6 +33,7 @@
 import { computed, ref } from 'vue'
 import type { Entry } from '@/lib/model'
 import { act, detail, state, timeAgo, member, person } from '@/lib/store'
+import ShareTrigger from '@/components/ShareTrigger.vue'
 import PhotoGallery from './PhotoGallery.vue'
 import Avatar from './Avatar.vue'
 import DnIcon from './Icon.vue'
