@@ -1,0 +1,780 @@
+<script setup lang="ts">
+import { computed, getCurrentInstance, nextTick, onUnmounted, ref, watch } from 'vue'
+import { onResize, onShow } from '@dcloudio/uni-app'
+import { back, clock, dayKey, detail, eventTime, member, now, person, state } from '@/lib/store'
+import { useChat } from '@/lib/useChat'
+import Avatar from '@/components/Avatar.vue'
+import DnIcon from '@/components/Icon.vue'
+import WechatExchange from '@/components/WechatExchange.vue'
+// #ifdef H5
+import { keyboardButton, useDesktop } from '@/lib/webLayout'
+import PageBar from '@/components/web/PageBar.vue'
+const desktop = useDesktop()
+// #endif
+
+const {
+  mayRead,
+  kind,
+  targetId,
+  event,
+  peer,
+  participants,
+  messages,
+  exchange,
+  loading,
+  loadingMore,
+  hasMore,
+  denied,
+  error,
+  sending,
+  draft,
+  send,
+  loadOlder,
+  reload,
+  markVisible,
+} = useChat()
+const group = computed(() => kind.value === 'event')
+const available = computed(() => mayRead.value && !denied.value)
+const canSend = computed(() => available.value && !!draft.value.trim() && !sending.value && !loading.value)
+const expanded = ref(false)
+const lines = ref(1)
+const keyboard = ref(0)
+const eventInfo = computed(() => {
+  const item = event.value
+  return [item?.cancelled ? '已取消' : eventTime(item?.startsAt || 0), item?.location]
+    .filter(Boolean)
+    .join(' · ')
+})
+
+function timestamp(ms: number) {
+  const day = dayKey(ms)
+  const today = dayKey(now.value)
+  if (day === today) return clock(ms)
+  if (day === today - 1) return '昨天 ' + clock(ms)
+  const date = new Date(day * 86400000)
+  const year = date.getUTCFullYear()
+  const prefix = year === new Date(today * 86400000).getUTCFullYear() ? '' : year + '年'
+  return prefix + (date.getUTCMonth() + 1) + '月' + date.getUTCDate() + '日 ' + clock(ms)
+}
+const rows = computed(() =>
+  messages.value.map((message, index, all) => {
+    const time = message.createdAt
+    const previous = all[index - 1]?.createdAt
+    return {
+      ...message,
+      user: member(message.senderId),
+      mine: message.senderId === state.me.id,
+      host: message.senderId === event.value?.authorId,
+      stamp:
+        !previous || time - previous >= 300000 || dayKey(time) !== dayKey(previous) ? timestamp(time) : '',
+    }
+  }),
+)
+
+const page = getCurrentInstance()!.proxy!
+const anchor = ref('')
+const scrollTop = ref(0)
+const unseen = ref(false)
+let following = true
+let height = 0
+let lastTop = 0
+
+function checkBottom(distance: number) {
+  following = distance < 32
+  if (following) {
+    unseen.value = false
+    markVisible()
+  }
+}
+function onScroll(e: { detail: { scrollHeight: number; scrollTop: number } }) {
+  lastTop = e.detail.scrollTop
+  if (height) checkBottom(e.detail.scrollHeight - lastTop - height)
+}
+async function resizeLog() {
+  if (!available.value || !messages.value.length) return
+  if (following) {
+    anchor.value = ''
+    await nextTick()
+    anchor.value = 'chat-end'
+  }
+  await nextTick()
+  // A short conversation fits without firing a scroll event.
+  const query = uni.createSelectorQuery().in(page)
+  query.select('.chat-log').boundingClientRect()
+  query.select('#chat-end').boundingClientRect()
+  query.exec(([log, end]) => {
+    if (!log?.height || !end) return
+    height = log.height
+    checkBottom(end.bottom - log.bottom)
+  })
+}
+function latest() {
+  following = true
+  return resizeLog()
+}
+onShow(resizeLog)
+onResize(resizeLog)
+watch([available, keyboard, expanded, lines, error], resizeLog)
+watch(
+  () => messages.value[messages.value.length - 1]?.id,
+  (id, previous) => {
+    if (!id) {
+      anchor.value = ''
+      unseen.value = false
+      following = true
+      height = lastTop = scrollTop.value = 0
+      return
+    }
+    if (!previous || following) void latest()
+    else unseen.value = true
+  },
+)
+
+function rowOffset(id: number) {
+  return new Promise<number | undefined>((resolve) => {
+    const query = uni.createSelectorQuery().in(page)
+    query.select('.chat-log').boundingClientRect()
+    query.select('#chat-row-' + id).boundingClientRect()
+    query.exec(([log, row]) => resolve(log && row ? row.top - log.top + lastTop : undefined))
+  })
+}
+async function older() {
+  const first = messages.value[0]?.id
+  if (!first || loadingMore.value) return
+  anchor.value = ''
+  scrollTop.value = lastTop
+  const before = await rowOffset(first)
+  await loadOlder()
+  if (messages.value[0]?.id === first) return
+  await nextTick()
+  const after = await rowOffset(first)
+  if (before !== undefined && after !== undefined) scrollTop.value = lastTop + after - before
+}
+async function submit() {
+  if (canSend.value && (await send())) await latest()
+}
+function press(e: KeyboardEvent) {
+  // #ifdef H5
+  keyboardButton.onKeydown(e)
+  // #endif
+}
+// #ifdef H5
+// Read the native composition state so selecting a Chinese IME candidate never sends a message.
+function shortcut(e: KeyboardEvent) {
+  if (!desktop.value || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  if (!e.repeat) void submit()
+}
+const vChatShortcut = {
+  mounted(el: HTMLElement) {
+    el.addEventListener('keydown', shortcut)
+  },
+  unmounted(el: HTMLElement) {
+    el.removeEventListener('keydown', shortcut)
+  },
+}
+const viewport = window.visualViewport
+function fitViewport() {
+  keyboard.value =
+    viewport && viewport.scale === 1
+      ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+      : 0
+}
+function onVisibility() {
+  if (!document.hidden) void resizeLog()
+}
+document.addEventListener('visibilitychange', onVisibility)
+viewport?.addEventListener('resize', fitViewport)
+viewport?.addEventListener('scroll', fitViewport)
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
+  viewport?.removeEventListener('resize', fitViewport)
+  viewport?.removeEventListener('scroll', fitViewport)
+})
+// #endif
+</script>
+
+<template>
+  <!-- #ifdef H5 -->
+  <PageBar :title="group ? '活动群聊' : '私聊'" />
+  <!-- #endif -->
+  <view
+    class="chat-room"
+    :class="{ 'has-roster': group && available, typing: keyboard > 0 }"
+    :style="{ bottom: keyboard ? keyboard + 'px' : '' }"
+  >
+    <view v-if="!available" class="room-state" @keydown="press">
+      <view class="room-symbol">
+        <DnIcon :name="denied ? 'shield-check' : 'messages-square'" color="green" :size="48" />
+      </view>
+      <view class="section-title">
+        {{ denied ? '暂时无法进入聊天' : error ? '聊天加载失败' : '正在加载会话…' }}
+      </view>
+      <text v-if="denied || error" class="state-note">{{ denied || error }}</text>
+      <view v-if="denied || error" class="row state-actions">
+        <button class="secondary" role="button" tabindex="0" @tap="back()">返回</button>
+        <button class="primary" role="button" tabindex="0" :disabled="loading" @tap="reload()">重试</button>
+      </view>
+    </view>
+    <template v-else>
+      <view class="row room-heading" @keydown="press">
+        <button
+          v-if="group && event"
+          class="row room-target"
+          role="button"
+          tabindex="0"
+          aria-label="查看活动详情"
+          @tap="detail(targetId)"
+        >
+          <view class="room-symbol"><DnIcon name="calendar-days" color="green" :size="40" /></view>
+          <view class="room-text">
+            <view class="cut room-title">{{ event.title }}</view>
+            <view v-if="eventInfo" class="cut hint">{{ eventInfo }}</view>
+          </view>
+          <text class="desktop-label">活动详情</text>
+          <DnIcon name="chevron-right" color="muted" :size="28" />
+        </button>
+        <button
+          v-else-if="peer"
+          class="row room-target"
+          role="button"
+          tabindex="0"
+          aria-label="查看个人主页"
+          @tap="person(targetId)"
+        >
+          <Avatar :user="peer" :size="80" />
+          <view class="room-text">
+            <view class="cut room-title">{{ peer.name }}</view>
+            <view v-if="peer.bio" class="cut hint">{{ peer.bio }}</view>
+          </view>
+          <text class="profile-link">个人主页</text>
+          <DnIcon name="chevron-right" color="muted" :size="28" />
+        </button>
+        <button
+          v-if="group"
+          class="row members-toggle"
+          role="button"
+          tabindex="0"
+          :aria-expanded="expanded"
+          @tap="expanded = !expanded"
+        >
+          <DnIcon :name="expanded ? 'x' : 'users'" color="green" :size="32" />
+          {{ expanded ? '收起' : '群成员 ' + participants.length }}
+        </button>
+      </view>
+      <view v-if="group" class="roster" :class="{ expanded }" @keydown="press">
+        <view class="row roster-heading">
+          <DnIcon name="users" color="green" :size="36" />
+          群成员
+          <text class="hint">{{ participants.length }}</text>
+        </view>
+        <scroll-view class="roster-list" scroll-y>
+          <button
+            v-for="user in participants"
+            :key="user.id"
+            class="row roster-user"
+            role="button"
+            tabindex="0"
+            @tap="person(user.id)"
+          >
+            <Avatar :user="user" :size="66" />
+            <text class="cut">{{ user.name }}</text>
+            <text v-if="user.id === state.me.id" class="hint">我</text>
+            <text v-if="user.id === event?.authorId" class="host">发起人</text>
+            <view class="roster-arrow"><DnIcon name="chevron-right" color="muted" :size="28" /></view>
+          </button>
+        </scroll-view>
+      </view>
+      <view class="room-main">
+        <WechatExchange
+          v-if="!group && !error && !loading"
+          :exchange="exchange"
+          :target-id="targetId"
+          @changed="reload"
+        />
+        <view v-if="error" class="row room-error" @keydown="press">
+          <text>{{ error }}</text>
+          <button class="retry" role="button" tabindex="0" :disabled="loading" @tap="reload()">重试</button>
+        </view>
+        <view class="chat-stream" @keydown="press">
+          <scroll-view
+            v-if="messages.length"
+            class="chat-log"
+            scroll-y
+            :scroll-top="scrollTop"
+            :scroll-into-view="anchor"
+            @scroll="onScroll"
+          >
+            <view class="history">
+              <button
+                v-if="hasMore || loadingMore"
+                class="earlier"
+                role="button"
+                tabindex="0"
+                :disabled="loadingMore"
+                @tap="older"
+              >
+                {{ loadingMore ? '正在加载…' : '加载更早的消息' }}
+              </button>
+            </view>
+            <view class="chat-items">
+              <view v-for="row in rows" :key="row.id" class="chat-item">
+                <view v-if="row.stamp" class="chat-time">{{ row.stamp }}</view>
+                <view v-if="row.type === 'system'" :id="'chat-row-' + row.id" class="chat-system">
+                  <text selectable user-select>{{ row.body }}</text>
+                </view>
+                <view v-else :id="'chat-row-' + row.id" class="message" :class="{ mine: row.mine }">
+                  <button
+                    class="chat-avatar"
+                    role="button"
+                    tabindex="0"
+                    :aria-label="'查看' + row.user.name + '的主页'"
+                    :disabled="!row.user.id"
+                    @tap="person(row.senderId)"
+                  >
+                    <Avatar :user="row.user" :size="72" />
+                  </button>
+                  <view class="message-body">
+                    <view v-if="group" class="row sender">
+                      <text class="cut">{{ row.user.name }}</text>
+                      <text v-if="row.host" class="host">发起人</text>
+                    </view>
+                    <text class="chat-bubble" selectable user-select>{{ row.body }}</text>
+                  </view>
+                </view>
+              </view>
+            </view>
+            <view id="chat-end" class="chat-end" />
+          </scroll-view>
+          <view v-else class="room-state">
+            <template v-if="!loading && !error">
+              <view class="room-symbol"><DnIcon name="messages-square" color="green" :size="48" /></view>
+              <view class="room-title">{{ group ? '和大家打个招呼吧' : '还没有消息' }}</view>
+              <text class="state-note">
+                {{ group ? '可以在这里商量集合时间和地点' : '发条消息，开始你们的对话' }}
+              </text>
+            </template>
+            <text v-else-if="loading" class="state-note">正在加载消息…</text>
+          </view>
+          <button v-if="unseen" class="chat-jump" role="button" tabindex="0" @tap="latest">
+            查看新消息 ↓
+          </button>
+        </view>
+        <view class="chat-compose" @keydown="press">
+          <view class="compose-row">
+            <view class="compose-box">
+              <!-- #ifdef H5 -->
+              <view v-chat-shortcut>
+                <!-- #endif -->
+                <textarea
+                  v-model="draft"
+                  class="compose-input"
+                  :style="{ height: lines * 24 + 'px' }"
+                  :maxlength="1000"
+                  placeholder="输入消息…"
+                  aria-label="输入消息"
+                  fixed
+                  :adjust-position="false"
+                  :show-confirm-bar="false"
+                  :hold-keyboard="true"
+                  @focus="expanded = false"
+                  @keyboardheightchange="keyboard = $event.detail.height"
+                  @linechange="lines = Math.max(1, Math.min(4, $event.detail.lineCount))"
+                />
+                <!-- #ifdef H5 -->
+              </view>
+              <!-- #endif -->
+            </view>
+            <button class="chat-send" role="button" tabindex="0" :disabled="!canSend" @tap="submit">
+              {{ sending ? '发送中' : '发送' }}
+            </button>
+          </view>
+          <view class="compose-help" :class="{ counting: draft.length >= 900 }">
+            <text class="desktop-label">Enter 发送，Shift + Enter 换行</text>
+            <text>{{ draft.length }} / 1000</text>
+          </view>
+        </view>
+      </view>
+    </template>
+  </view>
+</template>
+
+<style scoped>
+.chat-room {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f3f6f3;
+}
+.room-main,
+.roster {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.room-main,
+.room-target,
+.room-text,
+.chat-stream {
+  flex: 1;
+  min-width: 0;
+}
+.room-heading,
+.chat-compose,
+.roster {
+  flex-shrink: 0;
+  background: #fff;
+}
+.room-heading {
+  padding: 18rpx 28rpx;
+  border-bottom: 1px solid #e6ece7;
+}
+.room-target,
+.roster-user {
+  text-align: left;
+  border-radius: 12rpx;
+}
+.room-symbol {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 80rpx;
+  height: 80rpx;
+  background: #e8f4ed;
+  border-radius: 22rpx;
+}
+.room-text {
+  margin: 0 16rpx 0 20rpx;
+}
+.room-title {
+  font-size: 30rpx;
+  font-weight: 650;
+}
+.profile-link,
+.members-toggle,
+.history,
+.chat-jump,
+.desktop-label {
+  color: #126b50;
+  font-size: 25rpx;
+}
+.members-toggle {
+  flex-shrink: 0;
+  gap: 8rpx;
+  margin-left: 18rpx;
+  padding: 16rpx;
+  border-radius: 18rpx;
+  background: #eff7f2;
+}
+.desktop-label,
+.roster,
+.roster-heading,
+.compose-help {
+  display: none;
+}
+.roster.expanded {
+  display: flex;
+  height: 28vh;
+  border-bottom: 1px solid #e6ece7;
+}
+.roster-list {
+  flex: 1;
+  height: 0;
+}
+.roster-user {
+  width: 100%;
+  gap: 16rpx;
+  padding: 14rpx 28rpx;
+}
+.roster-arrow {
+  margin-left: auto;
+}
+.room-state {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10rpx;
+  padding: 20rpx 38rpx;
+}
+.room-state .room-symbol {
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 50%;
+  margin-bottom: 12rpx;
+  background: #e1efe6;
+}
+.state-note {
+  color: #65776e;
+  font-size: 26rpx;
+}
+.state-actions {
+  margin-top: 26rpx;
+  gap: 20rpx;
+}
+.room-error {
+  padding: 14rpx 28rpx;
+  gap: 18rpx;
+  justify-content: space-between;
+  background: #fff5e4;
+  color: #8e551f;
+  font-size: 26rpx;
+  word-break: break-all;
+}
+.retry {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+.chat-stream {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+.chat-log {
+  height: 100%;
+}
+.history {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 14rpx;
+}
+.earlier {
+  line-height: 72rpx;
+}
+.chat-items {
+  padding: 0 26rpx;
+  overflow-anchor: none;
+}
+.chat-item {
+  padding: 12rpx 0 18rpx;
+}
+.chat-time,
+.chat-system {
+  text-align: center;
+  color: #6b7c72;
+  font-size: 23rpx;
+}
+.chat-time {
+  margin: 4rpx 0 26rpx;
+}
+.chat-system {
+  padding: 0 32rpx;
+  word-break: break-all;
+}
+.message {
+  display: flex;
+  gap: 18rpx;
+  align-items: flex-start;
+}
+.chat-avatar {
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.message-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 76%;
+}
+.sender {
+  max-width: 100%;
+  gap: 10rpx;
+  color: #62756b;
+  font-size: 24rpx;
+  margin-bottom: 7rpx;
+}
+.host {
+  flex-shrink: 0;
+  background: #e0f0e7;
+  color: #136649;
+  padding: 1rpx 10rpx;
+  font-size: 21rpx;
+  border-radius: 7rpx;
+}
+.chat-bubble {
+  display: block;
+  max-width: 100%;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+  font-size: 30rpx;
+  line-height: 1.55;
+  background: #fff;
+  padding: 15rpx 23rpx;
+  border-radius: 6rpx 26rpx 26rpx;
+  box-shadow: 0 1px 3px rgba(28, 65, 46, 0.045);
+}
+.mine {
+  flex-direction: row-reverse;
+}
+.mine .message-body {
+  align-items: flex-end;
+}
+.mine .chat-bubble {
+  background: #167450;
+  color: #fff;
+  border-radius: 26rpx 6rpx 26rpx 26rpx;
+}
+.chat-end {
+  height: 18rpx;
+}
+.chat-jump {
+  position: absolute;
+  right: 24rpx;
+  bottom: 16rpx;
+  padding: 14rpx 26rpx;
+  border-radius: 40rpx;
+  background: #fff;
+  box-shadow: 0 3px 16px rgba(19, 73, 50, 0.12);
+}
+.chat-compose {
+  border-top: 1px solid #e6ece7;
+  padding: 18rpx 24rpx calc(18rpx + env(safe-area-inset-bottom));
+}
+.typing .chat-compose {
+  padding-bottom: 18rpx;
+}
+.compose-row {
+  display: flex;
+  gap: 16rpx;
+  align-items: flex-end;
+}
+.compose-box {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px #dbe5df;
+}
+.compose-input {
+  width: 100%;
+  line-height: 24px;
+  font-size: 16px;
+}
+.chat-send {
+  line-height: 44px;
+  min-width: 144rpx;
+  border-radius: 14px;
+  color: #fff;
+  background: #167450;
+  font-weight: 600;
+}
+.chat-send[disabled] {
+  background: #e5eee9;
+  color: #597167;
+  opacity: 1;
+}
+.compose-help {
+  color: #728077;
+  font-size: 12px;
+  justify-content: flex-end;
+  margin-top: 7px;
+}
+.compose-help.counting {
+  display: flex;
+  color: #a75a20;
+}
+/* #ifdef H5 */
+.chat-room {
+  top: var(--window-top, 0px);
+}
+.compose-box:focus-within {
+  box-shadow: inset 0 0 0 1px #69a689;
+}
+.chat-room uni-button:focus-visible {
+  outline: 2px solid #6ea78b;
+  outline-offset: -2px;
+}
+@media (min-width: 960px) {
+  .chat-room {
+    width: min(1120px, 100% - 64px);
+    top: 96px;
+    bottom: 24px;
+    margin: 0 auto;
+    border-radius: 18px;
+    border: 1px solid #e1e8e3;
+    box-shadow: 0 4px 16px rgba(23, 50, 39, 0.035);
+    overflow: hidden;
+    font-size: 15px;
+  }
+  .has-roster {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .members-toggle {
+    display: none;
+  }
+  .roster,
+  .roster.expanded {
+    display: flex;
+    grid-column: 2;
+    grid-row: 1 / 3;
+    height: auto;
+    border-left: 1px solid #e6ece7;
+  }
+  .room-heading {
+    height: 84px;
+    padding: 0 24px;
+  }
+  .room-title {
+    font-size: 17px;
+  }
+  .desktop-label {
+    display: block;
+  }
+  .roster-heading {
+    display: flex;
+    gap: 10px;
+    padding: 28px 22px 14px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .roster-user {
+    gap: 12px;
+    padding: 12px 22px;
+  }
+  .roster-user:hover {
+    background: #f5faf7;
+  }
+  .chat-items {
+    padding: 0 28px;
+  }
+  .message-body {
+    max-width: min(72%, 620px);
+  }
+  .chat-compose {
+    padding: 16px 24px 12px;
+  }
+  .compose-row {
+    gap: 14px;
+  }
+  .chat-send {
+    min-width: 88px;
+  }
+  .chat-send:not([disabled]):hover {
+    background: #0c6145;
+  }
+  .compose-help {
+    display: flex;
+    justify-content: space-between;
+  }
+  .compose-help .desktop-label {
+    color: #728077;
+    font-size: inherit;
+  }
+}
+/* #endif */
+</style>

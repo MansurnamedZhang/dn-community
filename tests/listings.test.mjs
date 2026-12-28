@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
+import { listenLoopback } from './loopback.mjs'
 import test from 'node:test'
 import { createServer } from '../server/app.mjs'
 import { authenticated, login as loginMember } from '../server/community.mjs'
@@ -21,10 +21,8 @@ const version = ({ id, updatedAt }) => ({ entryId: id, updatedAt })
 
 async function start(t) {
   const server = createServer({ dbPath: ':memory:' })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  const base = await listenLoopback(server)
   t.after(() => new Promise((resolve) => server.close(resolve)))
-  const base = 'http://127.0.0.1:' + server.address().port
   async function request(path, token, input, expected = 200) {
     const response = await fetch(base + '/api/' + path, {
       method: input ? 'POST' : 'GET',

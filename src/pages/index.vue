@@ -115,7 +115,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
-import { detail, eventTime, go, member, phase, refresh, state, isShared, syncStatus } from '@/lib/store'
+import {
+  detail,
+  eventTime,
+  go,
+  member,
+  phase,
+  refresh,
+  state,
+  isShared,
+  syncStatus,
+  unreadCount,
+} from '@/lib/store'
 import { matches } from '@/lib/events'
 import { priceLabel } from '@/lib/money'
 import Showcase from '@/components/Showcase.vue'
@@ -155,7 +166,7 @@ watch(
   },
 )
 const focusDay = ref<number | undefined>(undefined)
-const unread = computed(() => state.notices.some((n) => !n.read))
+const unread = computed(() => unreadCount() > 0)
 const searching = ref(false)
 const query = ref('')
 const inShowcase = computed(() => page.value === 'showcase' || page.value === 'my-showcase')

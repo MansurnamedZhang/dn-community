@@ -10,6 +10,7 @@ import { dueReminders } from '../server/reminders.mjs'
 import { database } from './sql.mjs'
 import { checkSource } from './source.mjs'
 import { handleAgent } from './agent.mjs'
+import { chatRequest } from '../server/chat.mjs'
 
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -94,8 +95,8 @@ export class CommunityHub extends DurableObject {
     this.waiters = new Set()
   }
   // Keep per-client throttling ephemeral and bound its memory, never store addresses in the database.
-  limit(request, mode, max) {
-    const key = mode + ':' + (request.headers.get('CF-Connecting-IP') || 'loopback')
+  limit(request, mode, max, identity) {
+    const key = mode + ':' + (identity || request.headers.get('CF-Connecting-IP') || 'loopback')
     const now = Date.now()
     if (this.limits.size >= 2048) {
       for (const [k, v] of this.limits) if (v.until <= now) this.limits.delete(k)
@@ -170,20 +171,34 @@ export class CommunityHub extends DurableObject {
         this.invalidate({ logoutHash: sessionHash(auth) })
         return json(value)
       }
-      if (path === '/api/login') this.limit(request, 'login', 100)
-      else {
-        check(currentSession(sql, auth).me.active, '成员资格已停用', 403)
-        this.limit(request, 'write', 600)
-      }
+      const actor = path === '/api/action' ? currentSession(sql, auth).me : null
+      if (actor) check(actor.active, '成员资格已停用', 403)
+      else this.limit(request, 'login', 100)
       const data = await inputBody(request, path === '/api/login' ? 4096 : 7 * 1024 * 1024)
+      if (actor && data.type === 'chat') {
+        // The whole community can share one Wi-Fi network or WeChat gateway.
+        if (data.op === 'list') this.limit(request, 'chat-list', 360, actor.id)
+        else if (data.op === 'read') this.limit(request, 'chat-read', 360, actor.id)
+        else this.limit(request, 'chat-write', 90, actor.id)
+        const { chat, recipients } = sql.transaction(() => chatRequest(sql, auth, data))
+        if (recipients?.length) this.invalidate({ recipients })
+        return json({ chat })
+      }
+      if (actor) this.limit(request, 'write', 600)
       const result = sql.transaction(() =>
         path === '/api/login'
           ? login(sql, data, { shared: true })
           : authenticated(sql, auth, data, { shared: true }),
       )
       if (path === '/api/login' || !['deviceCode', 'invite', 'listingContact'].includes(data.type)) {
-        const privateChange = path === '/api/action' && ['read', 'report'].includes(data.type)
-        this.invalidate({ privateUser: privateChange ? result.state.me.id : undefined })
+        let recipients
+        if (actor && data.type === 'read') recipients = [actor.id]
+        if (actor && data.type === 'report')
+          recipients = [
+            actor.id,
+            ...result.state.members.filter((m) => m.active && m.role === 'admin').map((m) => m.id),
+          ]
+        this.invalidate({ recipients })
       }
       if (
         path === '/api/action' &&
@@ -273,7 +288,7 @@ export class CommunityHub extends DurableObject {
     this.clearPending(socket)
   }
   revisionFor(me) {
-    return this.memberRevisions.get(me.role === 'admin' ? 'admins' : me.id) ?? this.revision
+    return this.memberRevisions.get(me.id) ?? this.revision
   }
   // Some WeChat networks allow HTTPS but not sockets. Hold one short request and
   // return only an invalidation, never a member's data or a session in a URL.
@@ -320,12 +335,13 @@ export class CommunityHub extends DurableObject {
       this.reject(socket)
     }
   }
-  invalidate({ logoutHash, privateUser } = {}) {
+  invalidate({ logoutHash, recipients } = {}) {
     // Private changes occurring between waits must reach only their intended audience.
-    if (privateUser) {
-      const version = crypto.randomUUID()
-      this.memberRevisions.set(privateUser, version)
-      this.memberRevisions.set('admins', version)
+    const audience = recipients ? new Set(recipients) : undefined
+    const notify = (info) => !audience || audience.has(info.id)
+    if (audience) {
+      const revision = crypto.randomUUID()
+      for (const id of audience) this.memberRevisions.set(id, revision)
     } else if (!logoutHash) {
       this.revision = crypto.randomUUID()
       this.memberRevisions.clear()
@@ -333,7 +349,7 @@ export class CommunityHub extends DurableObject {
     for (const waiter of this.waiters) {
       if (logoutHash) {
         if (waiter.hash === logoutHash) waiter.finish(true)
-      } else if (!privateUser || waiter.id === privateUser || waiter.role === 'admin') waiter.finish(true)
+      } else if (notify(waiter)) waiter.finish(true)
     }
     for (const ws of this.ctx.getWebSockets()) {
       try {
@@ -343,8 +359,7 @@ export class CommunityHub extends DurableObject {
           this.reject(ws)
           continue
         }
-        if (!logoutHash && (!privateUser || info.id === privateUser || info.role === 'admin'))
-          ws.send('changed')
+        if (!logoutHash && notify(info)) ws.send('changed')
       } catch {
         this.reject(ws)
       }

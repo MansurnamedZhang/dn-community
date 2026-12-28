@@ -5,6 +5,7 @@
     { "path": "pages/write", "style": { "navigationBarTitleText": "发布" } },
     { "path": "pages/listing", "style": { "navigationBarTitleText": "橱窗详情", "enablePullDownRefresh": true } },
     { "path": "pages/person", "style": { "navigationBarTitleText": "成员主页" } },
+    { "path": "pages/chat", "style": { "navigationBarTitleText": "聊天", "disableScroll": true } },
     { "path": "pages/edit", "style": { "navigationBarTitleText": "编辑资料" } },
     { "path": "pages/admin", "style": { "navigationBarTitleText": "社区管理" } }
   ],

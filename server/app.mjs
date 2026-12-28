@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { login, logout, authenticated } from './community.mjs'
 import { readImage } from './image-access.mjs'
+import { chatRequest } from './chat.mjs'
 import { withImageMetadata } from './image-index.mjs'
 import { openDatabase } from './database.mjs'
 import { ApiError, check } from './input.mjs'
@@ -138,6 +139,10 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
         )
       }
       const input = write ? await body(req) : undefined
+      if (path === '/api/action' && input?.type === 'chat') {
+        const { chat } = sql.transaction(true, () => chatRequest(sql, authorization, input))
+        return json(res, 200, { chat })
+      }
       const result = sql.transaction(write, () =>
         path === '/api/login' ? login(sql, input) : authenticated(sql, authorization, input),
       )

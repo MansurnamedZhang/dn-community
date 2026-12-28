@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Member } from '@/lib/model'
-import { go } from '@/lib/store'
+import { go, openChat, state } from '@/lib/store'
 import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
 // #ifdef H5
@@ -29,6 +29,17 @@ defineProps<{ user: Member; editable?: boolean }>()
       <button v-if="editable" class="row edit" @tap="go('/pages/edit')">
         <DnIcon name="pencil" color="green" :size="26" />
         编辑资料
+      </button>
+      <button
+        v-else-if="user.active && user.id !== state.me.id"
+        class="row edit direct-chat"
+        role="button"
+        tabindex="0"
+        @tap="openChat('direct', user.id)"
+        @keydown.enter.prevent="openChat('direct', user.id)"
+      >
+        <DnIcon name="message-circle" color="green" :size="28" />
+        发私聊
       </button>
     </view>
     <view v-if="user.bio" class="bio">{{ user.bio }}</view>

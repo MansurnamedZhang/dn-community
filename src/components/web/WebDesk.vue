@@ -98,7 +98,7 @@
 <script setup lang="ts">
 import { keyboardButton } from '@/lib/webLayout'
 import { computed, ref } from 'vue'
-import { state, go, isShared, syncStatus } from '@/lib/store'
+import { state, go, isShared, syncStatus, unreadCount } from '@/lib/store'
 import { categories } from '@/lib/model'
 import Account from '../Account.vue'
 import Showcase from '../Showcase.vue'
@@ -131,7 +131,7 @@ const channelSymbols = [
   { icon: 'heart-handshake', color: '#c46559' },
   { icon: 'message-circle', color: '#378d93' },
 ]
-const unread = computed(() => state.notices.filter((n) => !n.read).length)
+const unread = computed(unreadCount)
 const channel = ref('')
 function navigate(tab: string) {
   channel.value = ''

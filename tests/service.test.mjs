@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
+import { listenLoopback } from './loopback.mjs'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -26,9 +26,7 @@ function event() {
 
 async function start(t, options = {}) {
   const server = createServer({ dbPath: ':memory:', ...options })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const base = 'http://127.0.0.1:' + server.address().port
+  const base = await listenLoopback(server)
   async function stop() {
     if (server.listening) await new Promise((resolve) => server.close(resolve))
   }

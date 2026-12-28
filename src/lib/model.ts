@@ -85,7 +85,54 @@ export interface PhotoMeta {
   preview?: string
   placeholder?: string
 }
+export type ChatKind = 'event' | 'direct'
+export interface ChatSummary {
+  kind: ChatKind
+  targetId: string
+  updatedAt: number
+  lastId: number
+  exchangeVersion: number
+  joinVersion: number
+  since: number
+  unread: number
+  preview: string
+  senderId?: string | null
+  memberCount: number
+}
+export interface ChatMessage {
+  id: number
+  senderId: string
+  body: string
+  type: 'text' | 'system'
+  createdAt: number
+}
+export interface ChatExchange {
+  requestId: string
+  status: 'incoming' | 'outgoing' | 'accepted'
+}
+export interface ChatPage {
+  messages: ChatMessage[]
+  joinVersion: number
+  exchange?: ChatExchange
+  lastId: number
+  memberIds: string[]
+  since: number
+  hasMore: boolean
+}
+export interface ChatCommand {
+  kind: ChatKind
+  targetId: string
+  op: 'list' | 'send' | 'read' | 'request' | 'accept' | 'decline' | 'withdraw' | 'reveal'
+  before?: number
+  after?: number
+  through?: number
+  clientId?: string
+  body?: string
+  requestId?: string
+  wechat?: string
+}
 export interface Snapshot {
+  chats: ChatSummary[]
   imageMeta?: Record<string, PhotoMeta>
   cdnImages?: Record<string, string>
   me: Member

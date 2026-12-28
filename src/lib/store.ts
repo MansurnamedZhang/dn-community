@@ -1,5 +1,5 @@
 import { reactive, ref } from 'vue'
-import type { Listing, Member, Result, Snapshot } from './model'
+import type { ChatCommand, ChatKind, ChatPage, Listing, Member, Result, Snapshot } from './model'
 import { dateBadge } from './presentation'
 import { createLiveSync } from './live'
 import { clearImageCache, syncImageCache } from './imageCache'
@@ -36,6 +36,7 @@ const emptyMember: Member = {
   seek: '',
 }
 const empty = (): Snapshot => ({
+  chats: [],
   imageMeta: {},
   cdnImages: {},
   me: { ...emptyMember },
@@ -220,6 +221,17 @@ export function detail(id: string, commentId?: string) {
 export function person(id: string) {
   go('/pages/person?id=' + encodeURIComponent(id))
 }
+export function openChat(kind: ChatKind, targetId: string) {
+  if (!state.me.active || !targetId) return
+  if (kind === 'direct' && (targetId === state.me.id || !member(targetId).active))
+    return toast('当前无法私聊')
+  if (kind === 'event' && !state.chats.some((c) => c.kind === 'event' && c.targetId === targetId))
+    return toast('报名后可进入活动群')
+  go('/pages/chat?kind=' + kind + '&id=' + encodeURIComponent(targetId))
+}
+export function unreadCount() {
+  return state.chats.reduce((total, c) => total + c.unread, 0) + state.notices.filter((n) => !n.read).length
+}
 export function back() {
   if (getCurrentPages().length > 1) uni.navigateBack()
   else uni.reLaunch({ url: '/pages/index' })
@@ -312,10 +324,21 @@ function request(path: string, data?: Record<string, unknown>) {
           reject(new Error(result?.error || '社区服务响应异常'))
           return
         }
-        if (seq >= applied) {
+        if (path === 'login') {
+          if (!result.token) return reject(new Error('登录失败'))
+          // Invalidate reads started during sign-in. Reactive consumers of the
+          // new member must already have that member's token, even in this tick.
+          epoch++
+          refreshing = undefined
+          token = result.token
+          uni.setStorageSync(SESSION, token)
+          uni.removeStorageSync('dn-choose-identity')
+        }
+        if (path === 'login' || seq >= applied) {
           applied = seq
           const next = {
             ...result.state,
+            chats: result.state.chats ?? [],
             listings: result.state.listings ?? [],
             imageMeta: result.state.imageMeta ?? {},
             cdnImages: result.state.cdnImages ?? {},
@@ -340,7 +363,7 @@ function request(path: string, data?: Record<string, unknown>) {
           Object.assign(state, next)
           phase.value = 'ready'
           now.value = Date.now()
-          if (path !== 'login') setForeground(visible)
+          setForeground(visible)
           if (!state.me.active) returnToGate()
         }
         resolve(result)
@@ -367,12 +390,7 @@ function fail(error: unknown) {
 export async function login(params: Record<string, unknown>) {
   try {
     epoch++
-    const result = await request('login', params)
-    if (!result.token) throw new Error('登录失败')
-    token = result.token
-    uni.setStorageSync(SESSION, token)
-    uni.removeStorageSync('dn-choose-identity')
-    setForeground(visible)
+    await request('login', params)
     return true
   } catch (error) {
     if (phase.value === 'init') phase.value = 'offline'
@@ -434,6 +452,52 @@ export function refresh(quiet = false): Promise<boolean> {
     })
   refreshing = read
   return refreshing
+}
+// Chat payloads never pass through snapshot merging or persistent storage.
+// Use the existing action endpoint so WeChat's registered gateway also works.
+export function chatRequest(input: ChatCommand & { op: 'list' }): Promise<ChatPage>
+export function chatRequest(input: ChatCommand): Promise<{ id?: number; read?: boolean; wechat?: string }>
+export async function chatRequest(
+  input: ChatCommand,
+): Promise<ChatPage | { id?: number; read?: boolean; wechat?: string }> {
+  if (!state.me.active || !token) throw new Error('请先登录社区')
+  const generation = epoch
+  const owner = state.me.id
+  const data = await new Promise<{
+    chat?: ChatPage | { id?: number; read?: boolean; wechat?: string }
+    error?: string
+    status: number
+  }>((resolve, reject) => {
+    uni.request({
+      url: base + '/api/action',
+      method: 'POST',
+      timeout: 12000,
+      header: { ...clientHeaders, 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      data: { ...input, type: 'chat' },
+      success(res) {
+        resolve({ ...(res.data as object), status: res.statusCode })
+      },
+      fail() {
+        reject(new Error('网络连接失败，请重试'))
+      },
+    })
+  })
+  if (generation !== epoch || owner !== state.me.id || !state.me.active) throw new Error('当前身份已变更')
+  if (data.status === 401) {
+    clearSession()
+    returnToGate()
+  }
+  if (data.status !== 200 || !data.chat)
+    throw Object.assign(new Error(data.error || '暂时无法加载聊天'), { status: data.status })
+  if (!['list', 'reveal'].includes(input.op)) {
+    // A state read started before the write may still carry the old unread count.
+    // The shared transport schedules its own refresh as well, coalesced by refresh().
+    const pending = refreshing
+    void Promise.resolve(pending).then(() => {
+      if (generation === epoch && visible && token) return refresh(true)
+    })
+  }
+  return data.chat
 }
 export function timeAgo(ms: number) {
   const minutes = Math.floor((now.value - ms) / 60000)

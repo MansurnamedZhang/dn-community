@@ -1,15 +1,27 @@
 # 本地版接口约定
 
-服务固定为 127.0.0.1:37861，小程序开发工具直连，网页使用同源。业务时间均为毫秒时间戳，标识符均为字符串。除图片二进制响应外，业务接口使用 JSON。结构以 src/lib/model.ts 为准。共享版独有的跨端同步和 Agent 授权见[共享版维护说明](shared.md)与[Agent 接入指南](agent.md)。
+服务固定为 127.0.0.1:37861，小程序开发工具直连，网页使用同源。业务时间均为毫秒时间戳，成员、活动等资源 ID 为字符串，聊天消息 ID 为会话内递增的整数。除图片二进制响应外，业务接口使用 JSON。结构以 src/lib/model.ts 为准。共享版独有的跨端同步和 Agent 授权见[共享版维护说明](shared.md)与[Agent 接入指南](agent.md)。
 
 - POST /api/login，参数为 {demo:'member'|'admin'|'other'} 或 {invite:string,name:string}。本地演示使用虚构账号。邀请码由管理员创建，注册后保留本机会话。登录已有身份时仅发送 {invite:string}，需提供专属的一次性登录码，成功后作废原会话。POST /api/logout 携带当前会话令牌注销。
 - 管理员可通过 invite {memberId} 为在册的受邀成员签发登录码。图片读取需要使用接口返回的完整签名链接，停用、登录码换取新身份或注销都会使旧地址失效。删除原评论后其回复保留 replyTo='deleted'，已移除原文对应的消息保留 removed=true。
-- GET /api/state 及 POST /api/action 均用 Authorization: Bearer <token>。登录成功返回 {token,state}，状态查询和操作成功返回 {state,entryId?,commentId?,invite?,contact?}。错误为非 2xx 且 {error:中文信息}，会话过期 401。停用成员只能读自己的 me 及空列表。隐藏管理字段和其他人的通知。
+- GET /api/state 及 POST /api/action 均用 Authorization: Bearer <token>。登录成功返回 {token,state}，状态查询和除聊天外的操作成功返回 {state,entryId?,commentId?,invite?,contact?}。错误为非 2xx 且 {error:中文信息}，会话过期 401。停用成员只能读自己的 me 及空列表。隐藏管理字段和其他人的通知。
 - POST /api/action 发送 {type,...参数}。create {kind,category,title,body,images,startsAt?,deadline?,location?,capacity?}，note 可空标题，event 可空正文，topic 标题及正文必填。最多 3 张图，每张 JPEG/PNG/WebP 的 data URL，小于 1.5MB，总 JSON 至多 7MB。活动名额按报名人数计，发起人不自动报名，截止不晚于开始。创建返回 entryId。
 - 免费活动参加 join、退出 leave、发起人取消活动 cancel、切换点赞 like、作者删除 remove 均传 {entryId}。comment {entryId,body,replyTo?}、removeComment {commentId}、report {entryId,commentId?,reason}。
-- 资料 profile {name,bio,avatar,tags,offer,seek}，头像为 1-10。read {} 标记本人的所有消息已读。
+- 资料 profile {name,bio,avatar,tags,offer,seek}，头像为 1-10。read {} 仅标记本人的站内通知已读，聊天按会话单独标记。
 - 管理员操作 announcement {text}、membership {memberId,active}、invite {} 返回一次性 invite、resolve {reportId,remove:boolean}，remove 为真时移除被举报帖子或评论。管理员也可 remove/removeComment/cancel。停用会取消其发起的未开始活动并下架其橱窗。未来报名中的免费和未付款名额立即释放，已报转账及已收款的名额待核实或退款后释放。
 - 本地 UI 通过 src/lib/store.ts 的 state (reactive Snapshot)、act(type, params?) => Promise<Result|null>、login(params) => Promise<boolean>、logout()、refresh()、member(id) => Member、detail(entryId)、person(memberId)、go('/pages/...')、back()、toast(message)、confirm(title, content?) => Promise<boolean>、timeAgo(ms)、eventTime(ms)、img(src) 使用。act 统一提示失败、更新 state；下游不要重复提示错误。账号切换应回到主页。页面采用原生导航栏，主页面自定义导航。
+
+## 聊天
+
+用成员会话向 `POST /api/action` 提交 `{type:'chat',kind:'event'|'direct',targetId,op,...}`。活动群的 `targetId` 是活动 ID，私聊则是对方的成员 ID。每次请求都校验成员资格和会话权限，成功只返回 `{chat}`。管理员也只能访问自己参与的会话。聊天操作不向 Agent 开放。
+
+`state.chats` 仅列出本人可访问的会话摘要，包括最近一条可见消息的前 72 个字符、未读数 `unread`、人数 `memberCount` 和最近一次微信交换状态变动的序号 `exchangeVersion`。消息序号是会话内递增的整数。
+
+- `list` 返回 `{messages,hasMore,memberIds,since,joinVersion,lastId,exchange?}`。默认取最近 30 条，按序号升序排列。用 `before` 向前翻页或用 `after` 补读新消息，两者互斥且不含边界。发起人的群权限和历史不受本人报名或退报影响。其他报名者只能读取本次入群时的 `since` 之后的消息。重新报名会更新 `joinVersion`，客户端据此清除旧消息和草稿。
+- `send` 传 `body` 和 `clientId`，正文最多 1000 字，标识限 8 至 80 位英文字母、数字、短横线或下划线。同一发送者在同一会话重试时复用标识和正文，返回原消息的 `id`。改用不同正文或复用入群前的标识会返回 409。
+- `read` 传已看到的消息序号 `through`，只推进本人在该会话的已读位置，返回 `{read:true}`。
+- 仅私聊可用 `request` 提交自己的 `wechat`。从 `list` 的 `exchange` 读取 `requestId` 和 `status`（`outgoing`、`incoming` 或 `accepted`）。后续操作都要带当前 `requestId`。接收方可用 `accept` 提交自己的 `wechat` 或用 `decline` 拒绝，发起方可用 `withdraw` 撤回请求。
+- 双方同意后，各自用 `reveal` 单独获取对方的 `{wechat}`。任一方可用 `withdraw` 停止共享，旧请求随即失效。交换时提交的微信号不写入会话摘要或系统消息。
 
 ## 图片读取
 

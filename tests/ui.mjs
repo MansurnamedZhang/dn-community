@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createServer } from '../server/app.mjs'
+import { listenLoopback } from './loopback.mjs'
 
 mkdirSync('.qa', { recursive: true })
 const server = createServer({ dbPath: ':memory:' })
-await new Promise((done) => server.listen(0, '127.0.0.1', done))
-const origin = 'http://127.0.0.1:' + server.address().port
+const origin = await listenLoopback(server)
 const errors = []
 const contexts = []
 let browser

@@ -3,6 +3,7 @@ import { insertMember, insertComment, insertEntry, insertNotice, snapshot } from
 import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, sessionHash } from './access.mjs'
 import { check, text, profile, publication } from './input.mjs'
 import { hideMemberListings, listingAction } from './listings.mjs'
+import { beginAttendance, membershipChanged } from './chat.mjs'
 import { saveFee, reserveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
 
 export { authorizeSession } from './access.mjs'
@@ -168,6 +169,7 @@ function registration(sql, me, input, event, now) {
     check(count < event.capacity, '活动名额已满', 409)
     reserveFee(sql, event, me, input, now)
     sql.run('INSERT INTO attendees VALUES(?,?)', event.id, me.id)
+    beginAttendance(sql, event.id, me.id)
   } else {
     releaseUnpaid(sql, event, me, input)
     const result = sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, me.id)
@@ -187,6 +189,7 @@ function setMembership(sql, me, input, now, shared) {
   check(typeof input.active === 'boolean', '请选择成员状态')
   if (Boolean(target.active) === input.active) return
   sql.run('UPDATE members SET active=? WHERE id=?', Number(input.active), id)
+  membershipChanged(sql, id, input.active)
   if (input.active) {
     notify(sql, id, '你的成员资格已恢复')
     return

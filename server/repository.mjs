@@ -3,6 +3,7 @@ import { imageIndexSchema } from './image-index.mjs'
 import { imageMirrorSchema } from './image-mirror.mjs'
 import { listingSchema, listingsFor } from './listings.mjs'
 import { feeSchema, attachFees } from './event-fees.mjs'
+import { chatSchema, chatSummaries } from './chat.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS settings (
@@ -62,6 +63,7 @@ export const schema = `
     entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     userId TEXT NOT NULL REFERENCES members, PRIMARY KEY(entryId, userId)
   );
+  ${chatSchema}
   CREATE TABLE IF NOT EXISTS comments (
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     authorId TEXT NOT NULL REFERENCES members, body TEXT NOT NULL, createdAt INTEGER NOT NULL,
@@ -131,6 +133,7 @@ export function insertEntry(sql, entry) {
   )
   for (const userId of entry.likes) sql.run('INSERT INTO likes VALUES(?,?)', entry.id, userId)
   for (const userId of entry.attendees) sql.run('INSERT INTO attendees VALUES(?,?)', entry.id, userId)
+  if (entry.kind === 'event') sql.run('INSERT INTO chat_rooms(entryId) VALUES(?)', entry.id)
 }
 
 export function insertComment(sql, reply) {
@@ -175,6 +178,7 @@ export function snapshot(sql, current, sessionHash) {
       listings: [],
       comments: [],
       notices: [],
+      chats: [],
       announcement: '',
       reports: [],
     }
@@ -224,5 +228,15 @@ export function snapshot(sql, current, sessionHash) {
           .map(omitNulls)
       : []
   const { announcement } = sql.get('SELECT announcement FROM settings')
-  return { me, members, entries, listings, comments, notices, announcement, reports }
+  return {
+    me,
+    members,
+    entries,
+    listings,
+    comments,
+    notices,
+    chats: chatSummaries(sql, me.id),
+    announcement,
+    reports,
+  }
 }

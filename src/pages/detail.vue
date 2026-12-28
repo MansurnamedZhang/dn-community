@@ -91,6 +91,29 @@
       <view v-if="entry.attendees.length > 5" class="toggle" @tap="expanded = !expanded">
         {{ expanded ? '收起名单' : '查看全部 ' + entry.attendees.length + ' 位成员' }}
       </view>
+      <button
+        v-if="group"
+        class="group-chat row"
+        role="button"
+        tabindex="0"
+        @tap="openChat('event', entry.id)"
+        @keydown.enter.prevent="openChat('event', entry.id)"
+      >
+        <DnIcon name="messages-square" color="green" :size="40" />
+        <view class="group-copy">
+          <view class="group-title">
+            活动群聊
+            <text class="group-count">{{ group.memberCount }} 人</text>
+          </view>
+          <view class="cut group-hint">{{ group.preview || '集合、行程和临时安排可以在群里聊' }}</view>
+        </view>
+        <text v-if="group.unread" class="group-ping">{{ group.unread > 99 ? '99+' : group.unread }}</text>
+        <text class="group-link">进入群聊</text>
+        <DnIcon name="chevron-right" color="green" :size="26" />
+      </button>
+      <view v-else-if="!joined && !closedLabel && !full" class="hint group-join-hint">
+        报名成功后自动加入活动群
+      </view>
       <PaidEvent
         v-if="isPaid"
         :entry="entry"
@@ -265,6 +288,7 @@ import {
   confirm,
   eventTime,
   member,
+  openChat,
   now,
   person,
   phase,
@@ -289,6 +313,7 @@ onPullDownRefresh(() => {
 })
 
 const entry = computed(() => state.entries.find((item) => item.id === id.value))
+const group = computed(() => state.chats.find((c) => c.kind === 'event' && c.targetId === id.value))
 // #ifdef H5
 const saved = computed(() => isSaved(id.value))
 const author = computed(() => member(entry.value?.authorId || ''))
@@ -579,6 +604,55 @@ async function submitReport() {
 }
 .location {
   flex: 1;
+}
+.group-chat {
+  margin-top: 26rpx;
+  width: 100%;
+  padding: 20rpx;
+  background: #edf6f0;
+  border-radius: 20rpx;
+  color: #146a50;
+  text-align: left;
+  line-height: 1.5;
+}
+.group-copy {
+  margin: 0 16rpx;
+  min-width: 0;
+  flex: 1;
+}
+.group-title {
+  font-size: 28rpx;
+  font-weight: 650;
+}
+.group-count,
+.group-hint {
+  font-weight: 400;
+  color: #597266;
+  font-size: 23rpx;
+}
+.group-count {
+  margin-left: 8rpx;
+}
+.group-hint {
+  margin-top: 4rpx;
+}
+.group-link {
+  font-size: 24rpx;
+  font-weight: 600;
+}
+.group-ping {
+  background: #c84a3e;
+  color: #fff;
+  border-radius: 32rpx;
+  min-width: 34rpx;
+  padding: 0 8rpx;
+  margin-right: 12rpx;
+  text-align: center;
+  font-size: 21rpx;
+}
+.group-join-hint {
+  margin: 20rpx 0 0;
+  text-align: center;
 }
 .attendees {
   display: flex;
