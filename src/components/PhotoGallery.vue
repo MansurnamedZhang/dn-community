@@ -64,12 +64,18 @@ function bounds(ratio: number) {
   return '--desktop-width:' + ratio * max + 'px;max-width:' + ratio * 420 + 'px'
 }
 
+// #ifdef MP-WEIXIN
+function canFetch(photo: Photo) {
+  return !photo.release && apiBase.startsWith('https://') && photo.source.startsWith(apiBase + '/api/images/')
+}
+// #endif
+
 function loading(photo: Photo) {
   photo.attempt = ++serial
   photo.status = 'loading'
   photo.timeout = setTimeout(() => {
     // #ifdef MP-WEIXIN
-    if (photo.source.startsWith(apiBase + '/api/images/')) return void failed(photo)
+    if (canFetch(photo)) return void failed(photo)
     // #endif
     // Slow native requests may still complete. Only restart if the user taps retry.
     photo.status = 'slow'
@@ -101,7 +107,7 @@ async function failed(photo: Photo, event?: Event) {
   // #ifdef MP-WEIXIN
   // WeChat's native image loader can fail independently of the working request domain.
   // Keep the signed query intact and preview the same local bytes that were displayed.
-  if (!photo.release && apiBase.startsWith('https://') && photo.source.startsWith(apiBase + '/api/images/')) {
+  if (canFetch(photo)) {
     photo.status = 'fetching'
     try {
       const file = await fetchWeixinImage(photo.source, apiBase)
@@ -122,6 +128,8 @@ async function failed(photo: Photo, event?: Event) {
 
 function open(photo: Photo) {
   if (retryable(photo)) {
+    photo.release?.()
+    photo.release = undefined
     photo.src = photo.source
     loading(photo)
     return

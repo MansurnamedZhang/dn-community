@@ -65,6 +65,7 @@ export interface Snapshot {
 export interface Result {
   state: Snapshot
   entryId?: string
+  commentId?: string
   invite?: string
   token?: string
 }

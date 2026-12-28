@@ -325,6 +325,36 @@ test('微信仅登记 request 时直接长轮询，成功后显示实时，断�
   assert.equal(tasks.length, 0)
 })
 
+test('微信仅 HTTPS 模式下连续 403 先检查成员状态再退避，恢复后重置等待时间', async (t) => {
+  const { api, client, reads, tick } = fixture(t, undefined, undefined, true)
+  const requests = mockRequests(t, api)
+  client.start()
+  await tick(0)
+  async function deny(delay) {
+    const before = reads()
+    const count = requests.length
+    requests.at(-1).success({ statusCode: 403 })
+    await tick(0)
+    assert.equal(reads(), before + 1)
+    await tick(delay - 1)
+    assert.equal(requests.length, count)
+    await tick(1)
+    assert.equal(requests.length, count + 1)
+  }
+  await deny(1000)
+  await deny(2000)
+  await deny(4000)
+  requests.at(-1).success({ statusCode: 200, data: { revision: 'restored', changed: true } })
+  await tick(150)
+  await deny(1000)
+  const count = requests.length
+  requests.at(-1).success({ statusCode: 403 })
+  await tick(0)
+  client.stop()
+  await tick(30000)
+  assert.equal(requests.length, count)
+})
+
 test('微信仅 HTTPS 模式下撤销复核成功后继续长轮询，切换身份重置版本', async (t) => {
   const { api, client, tasks, options, reads, status, tick } = fixture(t, undefined, undefined, true)
   const requests = mockRequests(t, api)
@@ -333,7 +363,7 @@ test('微信仅 HTTPS 模式下撤销复核成功后继续长轮询，切换身�
   requests[0].success({ statusCode: 403 })
   await tick(0)
   assert.equal(reads(), 1)
-  await tick(0)
+  await tick(1000)
   requests[1].success({ statusCode: 200, data: { revision: 'old' } })
   await tick(150)
   assert.equal(status(), 'live')

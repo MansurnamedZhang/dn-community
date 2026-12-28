@@ -7,7 +7,7 @@ import { computed, reactive, shallowRef, watch, nextTick } from 'vue'
 import { runtimeSite } from './runtime.mjs'
 import { loadWeixinStore } from './weixin-fixture.mjs'
 
-const root = resolve(process.env.UNI_OUTPUT_DIR || '.qa/mp-shared')
+const root = resolve(import.meta.dirname, '..', '.qa/mp-shared')
 const site = await runtimeSite()
 assert.match(site.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const disk = new Map()
@@ -67,6 +67,7 @@ const vendor = {
   t: String,
   o: (fn) => fn,
 }
+let expireImage
 function moduleFromBuild(name, deps) {
   let component
   const exports = {}
@@ -75,8 +76,13 @@ function moduleFromBuild(name, deps) {
     {
       exports,
       wx: { createComponent: (x) => (component = x) },
-      setTimeout,
-      clearTimeout,
+      setTimeout(fn) {
+        expireImage = fn
+        return fn
+      },
+      clearTimeout(fn) {
+        if (fn === expireImage) expireImage = undefined
+      },
       require: (id) => {
         assert.ok(Object.hasOwn(deps, id))
         return deps[id]
@@ -134,6 +140,15 @@ try {
   await call('bindload', { ...oldNode, detail: { width: 2, height: 1 } })
   assert.equal(disk.size, 1)
   assert.ok(Object.values(first()).includes('加载中…'))
+  // Retrying a slow local decode must free the old file and allow a fresh fallback.
+  expireImage()
+  assert.ok(Object.values(first()).includes('点击重试'))
+  await call('catchtap')
+  assert.equal(disk.size, 0)
+  assert.ok(src() === store.apiBase + currentPath)
+  await call('binderror')
+  assert.equal(fetches, 2)
+  assert.ok(disk.get(src()).equals(data))
   await call('bindload', { detail: { width: 600, height: 800 } })
   assert.ok(Object.values(first()).some((v) => typeof v === 'string' && v.startsWith('padding-top:133.33')))
   await call('catchtap')

@@ -235,6 +235,7 @@ function listen(options: LiveOptions, token: string, transport: Transport) {
       if (live || !active()) return
       if (event === 'revoked') return revoke()
       watching = event === 'changed'
+      if (watching && transport.httpsOnly) backoff = 1000
       options.onStatus(watching ? 'live' : 'offline')
       if (watching) void pull()
     })
@@ -254,8 +255,9 @@ function listen(options: LiveOptions, token: string, transport: Transport) {
   function retry() {
     disconnect()
     if (!active() || revoked) return
-    startBackup()
-    if (transport.httpsOnly) return
+    // A healthy /state does not mean that the gateway has recovered /changes.
+    // HTTPS-only sessions reconnect through the same bounded backoff as sockets.
+    if (!transport.httpsOnly) startBackup()
     reconnect = setTimeout(connect, backoff * (0.75 + Math.random() * 0.5))
     backoff = Math.min(backoff * 2, 30000)
   }

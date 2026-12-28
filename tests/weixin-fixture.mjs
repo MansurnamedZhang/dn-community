@@ -10,7 +10,7 @@ import WebSocket from 'ws'
 export function weixinFixture(site) {
   assert.match(site.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
   assert.ok(site.appid, 'Missing test AppID')
-  const root = resolve(process.env.UNI_OUTPUT_DIR || '.qa/mp-shared')
+  const root = resolve(import.meta.dirname, '..', '.qa/mp-shared')
   const storage = new Map()
   const sockets = new Set()
   const waits = new Set()
