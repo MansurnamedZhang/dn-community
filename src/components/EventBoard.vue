@@ -24,14 +24,17 @@
     <view class="event panel tap" v-for="(item, i) in visible" :key="item.id" @tap="detail(item.id)">
       <view class="photo">
         <SmartCover :src="cover(item)" :eager="i < 3" />
+        <text v-if="item.program && item.program.template !== '自由活动'" class="template-label cut">
+          {{ item.program.template }}
+        </text>
         <view v-if="!item.cancelled && !item.hidden" class="event-share">
           <ShareTrigger :item="item" icon-only tone="white" />
         </view>
       </view>
       <view class="description">
         <view class="between meta">
-          <text>{{ eventTime(item.startsAt!) }}</text>
-          <text :class="{ muted: !active(item) }">{{ status(item) }}</text>
+          <text>{{ eventRange(item) }}</text>
+          <text class="state" :class="{ muted: !active(item) }">{{ status(item) }}</text>
         </view>
         <view class="section-title cut">{{ item.title }}</view>
         <view class="row place">
@@ -44,7 +47,7 @@
             <view class="cut"><MemberName :user="member(item.authorId)" /></view>
             <text>发起</text>
           </view>
-          <text>· {{ item.attendees.length }}/{{ item.capacity }} 人</text>
+          <text>· {{ attendeeCount(item) }}/{{ item.capacity }} 人</text>
         </view>
       </view>
     </view>
@@ -70,9 +73,19 @@
 </template>
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { eventTime, member, dayKey, detail, go, now } from '@/lib/store'
+import { member, dayKey, detail, go, now } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
-import { active, events, myEvents, upcoming, cover, status } from '@/lib/events'
+import {
+  active,
+  attendeeCount,
+  events,
+  eventRange,
+  lastEventDay,
+  myEvents,
+  upcoming,
+  cover,
+  status,
+} from '@/lib/events'
 import { monthStart } from '@/lib/calendar'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import MemberName from '@/components/MemberName.vue'
@@ -100,9 +113,10 @@ function selectDay(key?: number) {
 }
 const visible = computed(() => {
   const scope = mode.value === 1 ? myEvents.value : events.value
-  if (day.value !== undefined)
+  const selected = day.value
+  if (selected !== undefined)
     return scope
-      .filter((e) => dayKey(e.startsAt!) === day.value && !e.cancelled)
+      .filter((e) => !e.cancelled && dayKey(e.startsAt!) <= selected && lastEventDay(e) >= selected)
       .sort((a, b) => a.startsAt! - b.startsAt!)
   const list =
     mode.value === 0
@@ -111,10 +125,7 @@ const visible = computed(() => {
   const start = month.value
   if (start === undefined) return list
   const end = monthStart(start, 1)
-  return list.filter((e) => {
-    const key = dayKey(e.startsAt!)
-    return key >= start && key < end
-  })
+  return list.filter((e) => lastEventDay(e) >= start && dayKey(e.startsAt!) < end)
 })
 </script>
 <style scoped>
@@ -164,14 +175,30 @@ const visible = computed(() => {
   background: rgba(10, 38, 29, 0.62);
   border-radius: 50%;
 }
+.template-label {
+  position: absolute;
+  left: 8rpx;
+  bottom: 8rpx;
+  max-width: calc(100% - 16rpx);
+  color: #fff;
+  background: rgba(13, 49, 37, 0.8);
+  font-size: 21rpx;
+  padding: 3rpx 10rpx;
+  border-radius: 8rpx;
+}
 .description {
   min-width: 0;
   flex: 1;
 }
 .meta {
+  flex-wrap: wrap;
+  gap: 4rpx 10rpx;
   color: #19764f;
   font-size: 23rpx;
   font-weight: 600;
+}
+.state {
+  flex: none;
 }
 .section-title {
   margin: 10rpx 0;

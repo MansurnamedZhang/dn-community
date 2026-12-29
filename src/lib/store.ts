@@ -171,6 +171,14 @@ function hidePhoto(snapshot: Snapshot, original: string) {
   for (const item of [...snapshot.entries, ...snapshot.listings]) {
     if (item.images.some((path) => img(path) === original)) {
       found = true
+      if ('program' in item && item.program) {
+        const index = item.images.findIndex((path) => img(path) === original)
+        for (const block of item.program.blocks) {
+          if (block.type !== 'image' || block.image === undefined) continue
+          if (block.image === index) delete block.image
+          else if (block.image > index) block.image--
+        }
+      }
       item.images = item.images.filter((path) => img(path) !== original)
     }
   }

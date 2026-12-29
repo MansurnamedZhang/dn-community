@@ -7,6 +7,7 @@ import { withImageMetadata } from '../server/image-index.mjs'
 import { mirrorBatch, resumePausedMirrors } from '../server/image-mirror.mjs'
 import { addDelivery, deliveryConfig, deliveryTicket } from './image-delivery.mjs'
 import { dueReminders } from '../server/reminders.mjs'
+import { sweepAdmissions } from '../server/event-program.mjs'
 import { database } from './sql.mjs'
 import { checkSource } from './source.mjs'
 import { handleAgent } from './agent.mjs'
@@ -217,13 +218,29 @@ export class CommunityHub extends DurableObject {
       if (
         path === '/api/action' &&
         ((data.type === 'create' && data.kind === 'event') ||
-          ['join', 'editEvent', 'setEventHidden'].includes(data.type))
+          [
+            'join',
+            'leave',
+            'cancel',
+            'createEvent',
+            'editEvent',
+            'editEventProgram',
+            'setEventHidden',
+            'applyEvent',
+            'confirmSeat',
+            'reviewEvent',
+            'withdrawEvent',
+            'membership',
+            'confirmRefund',
+            'resetPayment',
+          ].includes(data.type))
       )
         this.queueReminder()
       const imageChange =
         path === '/api/action' &&
-        (['editEvent', 'editListing', 'remove', 'resolve'].includes(data.type) ||
-          (['create', 'createTopic', 'createListing'].includes(data.type) && data.images?.length > 0))
+        (['editEvent', 'editEventProgram', 'editListing', 'remove', 'resolve'].includes(data.type) ||
+          (['create', 'createEvent', 'createTopic', 'createListing'].includes(data.type) &&
+            data.images?.length > 0))
       return this.snapshot(result, request, imageChange)
     } catch (error) {
       return errorResponse(error)
@@ -266,24 +283,18 @@ export class CommunityHub extends DurableObject {
   }
   async scheduleReminder() {
     const now = Date.now()
+    const admissions = this.sql.transaction(() => sweepAdmissions(this.sql, now))
     // A slow COS batch can hold the alarm while someone joins an imminent event.
-    if (dueReminders(this.sql, now).changes) this.invalidate()
+    if (dueReminders(this.sql, now).changes || admissions.changes) this.invalidate()
     const event = this.sql.get(
       'SELECT MIN(startsAt) AS next FROM entries WHERE cancelled=0 AND startsAt>?',
       now + 3600000,
     )
-    if (!event?.next) return
-    const wake = Math.max(now + 500, event.next - 3600000)
-    await this.wakeAt(wake)
+    const next = Math.min(event?.next ? event.next - 3600000 : Infinity, admissions.nextAt ?? Infinity)
+    if (Number.isFinite(next)) await this.wakeAt(Math.max(now + 500, next))
   }
   async alarm() {
-    const now = Date.now()
-    if (dueReminders(this.sql, now).changes) this.invalidate()
-    const next = this.sql.get(
-      'SELECT MIN(startsAt) AS next FROM entries WHERE cancelled=0 AND startsAt>?',
-      now + 3600000,
-    )
-    if (next?.next) await this.wakeAt(next.next - 3600000)
+    await this.scheduleReminder()
     if (this.delivery) {
       if (this.delivery.resumeVersion)
         this.sql.transaction(() => resumePausedMirrors(this.sql, this.delivery.resumeVersion))

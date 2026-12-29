@@ -8,6 +8,8 @@ import { topicSchema, attachTopics, insertTopic } from './topics.mjs'
 import { badgeSchema, attachBadges } from './member-badges.mjs'
 import { eventControlSchema, attachEventControls, lockEventFee } from './event-management.mjs'
 import { blockedEvents, viewerParams } from './event-access.mjs'
+import { programSchema } from './event-content.mjs'
+import { attachPrograms } from './event-program.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS settings (
@@ -71,6 +73,7 @@ export const schema = `
   );
   ${chatSchema}
   ${eventControlSchema}
+  ${programSchema}
   CREATE TABLE IF NOT EXISTS comments (
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     authorId TEXT NOT NULL REFERENCES members, body TEXT NOT NULL, createdAt INTEGER NOT NULL,
@@ -218,6 +221,7 @@ export function snapshot(sql, current, sessionHash) {
   for (const { entryId, userId } of sql.all('SELECT * FROM attendees ORDER BY rowid')) {
     byId.get(entryId)?.attendees.push(userId)
   }
+  attachPrograms(sql, me, byId)
   const comments = sql
     .all(
       `SELECT id, entryId, authorId, body, createdAt,

@@ -2,6 +2,7 @@ import { categories } from '../src/lib/model.ts'
 import { check, eventFields, text } from './input.mjs'
 import { replacementImages } from './image-access.mjs'
 import { extendRefundDeadlines, saveFee } from './event-fees.mjs'
+import { hasApplicants, saveProgram } from './event-content.mjs'
 
 // Old events are public at version zero. All mutations run in the caller's write transaction.
 export const eventControlSchema = `
@@ -59,7 +60,10 @@ function updateFee(sql, event, input, occupied) {
   if (feeFen === (current?.feeFen ?? 0) && note === (current?.payNote ?? '')) return false
   // Never replace a fee row that owns a payment, including a historical refund.
   check(
-    !event.feeLocked && !occupied && !sql.get('SELECT 1 FROM event_payments WHERE entryId=?', event.id),
+    !event.feeLocked &&
+      !occupied &&
+      !hasApplicants(sql, event.id) &&
+      !sql.get('SELECT 1 FROM event_payments WHERE entryId=?', event.id),
     '已有报名记录，不能修改费用或收款说明',
     409,
   )
@@ -84,6 +88,16 @@ export function editEvent(sql, actor, event, input, now, notify) {
       ? { paths: event.images, uploads: [], removed: [] }
       : replacementImages(sql, actor.id, now, input.images, JSON.parse(event.images))
   const changes = []
+  if (
+    saveProgram(
+      sql,
+      { ...event, startsAt, deadline, capacity, images: JSON.parse(photos.paths) },
+      input,
+      now,
+      event.startsAt,
+    )
+  )
+    changes.push('活动安排或报名设置已更新')
   if (startsAt !== event.startsAt) changes.push('时间改为 ' + when(startsAt))
   if (location !== event.location) changes.push('地点改为' + location)
   if (deadline !== event.deadline) changes.push('报名截止改为 ' + when(deadline))
@@ -124,6 +138,12 @@ export function editEvent(sql, actor, event, input, now, notify) {
     sql.run("DELETE FROM notices WHERE entryId=? AND id LIKE 'reminder:%'", event.id)
   const summary = '活动「' + title + '」已修改，' + changes.join('，')
   for (const id of users) if (id !== actor.id) notify(sql, id, summary, event.id)
+  for (const { memberId } of sql.all(
+    "SELECT memberId FROM event_requests WHERE entryId=? AND status IN ('pending','waiting','offered')",
+    event.id,
+  )) {
+    if (memberId !== actor.id && !event.hidden) notify(sql, memberId, summary, event.id)
+  }
   if (event.hidden) {
     for (const { id } of sql.all(
       "SELECT id FROM members WHERE role='admin' AND active=1 AND id<>?",

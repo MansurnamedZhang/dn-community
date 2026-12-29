@@ -2,9 +2,28 @@
   <!-- #ifdef H5 -->
   <PageBar :title="pageTitle" />
   <!-- #endif -->
-  <view v-if="state.me.active && (!isEdit || editing)" class="page composer">
-    <view class="writing">
-      <view v-if="!isEdit" class="row kinds">
+  <view
+    v-if="state.me.active && owner === state.me.id && (!isEdit || editing) && (copyId === null || copySource)"
+    class="page composer"
+  >
+    <EventPreview
+      v-if="previewing"
+      :title="title"
+      :body="body"
+      :category="category"
+      :template-name="program.template"
+      :location="location"
+      :period="period"
+      :capacity="capacity"
+      :fee="pricing.paid ? '¥' + (pricing.fee || '待填写') + ' / 人' : '免费'"
+      :blocks="program.blocks"
+      :photos="safePhotos"
+      :summary="admissionSummary"
+      :questions="questionNames"
+      @close="showPreview(false)"
+    />
+    <view v-else class="writing">
+      <view v-if="!isEdit && copyId === null" class="row kinds">
         <view
           v-for="key in kinds"
           :key="key"
@@ -31,6 +50,91 @@
         <view v-if="occupied">保存修改后，其他已报名成员会收到活动变更提醒。</view>
       </view>
 
+      <view v-if="kind === 'event'" class="event-start" @keydown="editorKey">
+        <view class="row template-intro">
+          <image class="theme-art" :src="safePhotos[0] || themeArt" mode="aspectFill" webp />
+          <view class="template-name">
+            <view>{{ copyId ? '再办一期' : program.template }}</view>
+            <view class="hint cut">
+              {{
+                copyId
+                  ? '请核对时间，重新添加图片和私密信息'
+                  : program.blocks.length
+                    ? program.blocks.length + ' 个图文模块 · 可自由调整'
+                    : '快速发布，也可使用模板'
+              }}
+            </view>
+          </view>
+          <button
+            role="button"
+            tabindex="0"
+            class="template-toggle"
+            :aria-expanded="showTemplates"
+            @tap="showTemplates = !showTemplates"
+          >
+            {{ showTemplates ? '收起' : '选用模板' }}
+          </button>
+        </view>
+        <view v-if="showTemplates" class="template-browser">
+          <view class="hint">套用预设会更新分类与图文模块，保留正文和活动安排。</view>
+          <view class="template-options">
+            <button
+              v-for="(preset, index) in presets"
+              :key="preset.name"
+              class="template-option"
+              role="button"
+              tabindex="0"
+              :class="{ chosen: program.template === preset.name }"
+              @tap="applyPreset(index)"
+            >
+              <image class="preset-art" mode="aspectFill" :src="presetImages[index]" />
+              <view class="preset-info">
+                <view class="between">
+                  <text>{{ preset.name }}</text>
+                  <DnIcon
+                    v-if="program.template === preset.name"
+                    name="circle-check"
+                    color="green"
+                    :size="28"
+                  />
+                </view>
+                <view class="hint">{{ preset.hint }}</view>
+              </view>
+            </button>
+          </view>
+          <view class="section-title">我的模板</view>
+          <view class="hint">仅保存在本机，不含图片、收款说明和受邀名单。复用时请重新核对时间。</view>
+          <view v-for="(item, index) in templates" :key="item.name" class="between template-item">
+            <button
+              class="personal-template cut"
+              role="button"
+              tabindex="0"
+              :disabled="isEdit"
+              @tap="useTemplate(index)"
+            >
+              {{ item.name }}
+            </button>
+            <button role="button" tabindex="0" class="delete-template" @tap="deleteTemplate(index)">
+              删除
+            </button>
+          </view>
+          <view v-if="isEdit && templates.length" class="hint">新建活动时可以复用个人模板。</view>
+          <view class="row template-save-row">
+            <input
+              class="field template-input"
+              v-model="templateName"
+              placeholder="模板名称"
+              :maxlength="20"
+            />
+            <button role="button" tabindex="0" class="save-template" @tap="saveTemplate">存为模板</button>
+          </view>
+        </view>
+        <view v-if="draft" class="row saved-draft">
+          <text class="cut">本机草稿 · {{ draft.title || '未命名' }}</text>
+          <button role="button" tabindex="0" class="restore-draft" @tap="restoreDraft">恢复</button>
+          <button role="button" tabindex="0" class="clear-draft" @tap="clearDraft">清除</button>
+        </view>
+      </view>
       <view class="panel editor">
         <view v-if="kind === 'topic'" class="topic-picker" role="group" aria-label="话题用途">
           <view class="section-title">话题用途</view>
@@ -73,6 +177,7 @@
         <textarea
           v-model="body"
           class="body"
+          :class="{ 'event-brief': kind === 'event' }"
           :maxlength="2000"
           :placeholder="bodyHint"
           aria-label="正文"
@@ -82,7 +187,7 @@
         <!-- #ifdef H5 -->
         <view v-photo-drop class="uploads" :class="{ dragging }">
           <view class="desktop between photo-heading">
-            <text class="section-title">图片</text>
+            <text class="section-title">{{ kind === 'event' ? '封面与配图' : '图片' }}</text>
             <text class="hint">{{ paths.length }} / 3</text>
           </view>
           <!-- #endif -->
@@ -129,10 +234,31 @@
             {{ item }}
           </view>
         </view>
+        <EventComposer
+          v-if="kind === 'event'"
+          :blocks="program.blocks"
+          :photos="safePhotos"
+          @change="program.blocks = $event"
+        />
+      </view>
+      <view v-if="kind === 'event'" class="panel event-rules-panel">
+        <EventRulesEditor
+          :rules="program.rules"
+          :capacity="Number(capacity)"
+          :starts-at="startMs"
+          :deadline="deadlineMs"
+          :locked="rulesLocked"
+          @change="program.rules = $event"
+          @capacity="capacity = String($event)"
+        />
       </view>
     </view>
 
-    <view class="publish-sidebar" :class="{ 'long-form': kind === 'event' && pricing.paid }">
+    <view
+      v-if="!previewing"
+      class="publish-sidebar"
+      :class="{ 'long-form': kind === 'event' && pricing.paid }"
+    >
       <view v-if="kind === 'event'" class="panel settings">
         <view class="between">
           <text class="section-title">活动安排</text>
@@ -162,6 +288,37 @@
             </view>
           </picker>
         </view>
+        <view class="between finish-label">
+          <text>结束时间</text>
+          <text class="hint">{{ finishDay !== startDay ? '跨天 · ' : '' }}最长 31 天</text>
+        </view>
+        <view class="row dates">
+          <picker
+            class="finish-day"
+            mode="date"
+            :value="finishDay"
+            :start="startDay"
+            :end="lastDay"
+            @change="finish($event.detail.value, finishTime)"
+          >
+            <view class="field between">
+              {{ finishDay }}
+              <DnIcon name="chevron-down" color="muted" :size="28" />
+            </view>
+          </picker>
+          <picker
+            class="finish-time"
+            mode="time"
+            :value="finishTime"
+            @change="finish(finishDay, $event.detail.value)"
+          >
+            <view class="field between">
+              {{ finishTime }}
+              <DnIcon name="chevron-down" color="muted" :size="28" />
+            </view>
+          </picker>
+        </view>
+        <view v-if="durationError" class="hint event-edit-hidden">{{ durationError }}</view>
         <view class="between deadline">
           <text>报名截止</text>
           <view class="row">
@@ -200,17 +357,30 @@
           <DnIcon name="map-pin" color="green" :size="32" />
           活动地点
         </view>
-        <input v-model="location" class="field" :maxlength="80" placeholder="集合地点或线上会议方式" />
+        <input
+          v-model="location"
+          class="field event-location"
+          :maxlength="80"
+          placeholder="集合地点或线上会议方式"
+        />
         <view class="between capacity">
           <view class="row label">
             <DnIcon name="users" color="green" :size="32" />
             报名名额
           </view>
           <view class="row">
-            <input v-model="capacity" class="field quota" type="number" :maxlength="3" placeholder="1–500" />
+            <input
+              v-model="capacity"
+              class="field quota"
+              :disabled="!!program.rules.roles.length"
+              type="number"
+              :maxlength="3"
+              placeholder="1–500"
+            />
             <text>人</text>
           </view>
         </view>
+        <view v-if="program.rules.roles.length" class="hint">总名额由报名角色自动汇总。</view>
         <view v-if="editingEvent" class="hint event-occupied">
           已占用 {{ occupied }} 个名额，可设 {{ Math.max(1, occupied) }}–500 人。
         </view>
@@ -248,7 +418,7 @@
           </button>
         </view>
         <view v-if="feeLocked" class="hint fee-locked" aria-live="polite">
-          已有报名或收款记录，费用和收款说明已锁定，保存时将保留原设置。
+          已有申请、报名或收款记录，费用和收款说明已锁定，保存时将保留原设置。
         </view>
         <template v-if="kind === 'event' && pricing.paid">
           <view class="label">每人费用（元）</view>
@@ -334,6 +504,23 @@
       <view v-if="eventConflict && !busy" class="event-edit-conflict" role="alert">
         活动信息或上下架状态已变更。请先复制需要保留的草稿，再返回重新编辑。
       </view>
+      <view v-if="kind === 'event'" class="row event-actions" @keydown="editorKey">
+        <button role="button" tabindex="0" class="secondary save-draft" :disabled="busy" @tap="saveDraft">
+          存草稿
+        </button>
+        <button
+          role="button"
+          tabindex="0"
+          class="secondary show-preview"
+          :disabled="busy"
+          @tap="showPreview(true)"
+        >
+          预览活动
+        </button>
+      </view>
+      <view v-if="kind === 'event'" class="hint draft-note">
+        本机草稿不含图片、受邀名单和收款说明。{{ draft ? '恢复后请重新核对。' : '首次返回时会尝试暂存。' }}
+      </view>
       <button
         class="primary publish"
         role="button"
@@ -357,15 +544,31 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import DnIcon from '@/components/Icon.vue'
-import { categories, listingCategories, type Entry, type Kind, type TopicType } from '@/lib/model'
+import EventComposer from '@/components/EventComposer.vue'
+import EventRulesEditor from '@/components/EventRulesEditor.vue'
+import EventPreview from '@/components/EventPreview.vue'
+import {
+  categories,
+  listingCategories,
+  type Entry,
+  type EventProgram,
+  type Kind,
+  type TopicType,
+} from '@/lib/model'
+import { blankRules, presets, blockError, copyProgram, editorKey } from '@/lib/eventTemplates'
+import { readLocal, saveLocal, reusable, type EventDraft, type PersonalTemplate } from '@/lib/eventDrafts'
+import { eventRulesError } from '@/lib/eventRules'
 import { topicStatusLabels, topicStatuses, topicTypeLabels, topicTypes } from '@/lib/topics'
 import { formatYuan, parseFen } from '@/lib/money'
 import {
   act,
+  apiBase,
   back,
   clock,
+  confirm,
   eventPhotoDraft,
   img,
+  isShared,
   listingPhotoDraft,
   now,
   phase,
@@ -477,6 +680,7 @@ const editId = ref<string | null>(null)
 const isEdit = computed(() => editId.value !== null)
 const pageTitle = computed(() => (isEdit.value ? '编辑' + labels[kind.value] : '发布'))
 const unavailableMessage = computed(() => {
+  if (copyId.value !== null) return '只能复用本人发布的活动'
   if (!isEdit.value) return '当前无法发布'
   if (kind.value === 'listing') return '该橱窗内容不存在或无权编辑'
   return '仅发起人可编辑尚未开始且未取消的活动'
@@ -504,18 +708,25 @@ const eventConflict = computed(() => {
   if (!event || !original.value) return false
   return (event.eventVersion ?? 0) !== original.value.version || !!event.hidden !== original.value.hidden
 })
-const occupied = computed(() => editingEvent.value?.attendees.length ?? 0)
+const occupied = computed(
+  () =>
+    (editingEvent.value?.attendeeCount ?? editingEvent.value?.attendees.length ?? 0) +
+    (editingEvent.value?.admission?.offered ?? 0),
+)
+const rulesLocked = computed(() => !!editingEvent.value?.admission?.locked || occupied.value > 0)
 const feeLocked = computed(
-  () => occupied.value > 0 || !!editingEvent.value?.feeLocked || !!editingEvent.value?.payments?.length,
+  () => rulesLocked.value || !!editingEvent.value?.feeLocked || !!editingEvent.value?.payments?.length,
 )
 // A registration can arrive while the author is typing. Show the locked terms
 // without replacing the local draft or sending its fee fields.
 const pricing = computed(() => (feeLocked.value ? eventPricing(editingEvent.value) : feeDraft))
 
 function selectKind(key: WriteKind) {
-  if (busy.value || isEdit.value) return
+  if (busy.value || isEdit.value || (copyId.value !== null && key !== 'event')) return
+  const firstEvent = key === 'event' && kind.value !== 'event' && recoveryBaseline === undefined
   kind.value = key
   if (!explicitCategory) category.value = key === 'event' ? '兴趣生活' : '日常闲聊'
+  if (firstEvent) recoveryBaseline = JSON.stringify(snapshot())
 }
 
 onLoad((query) => {
@@ -534,7 +745,10 @@ onLoad((query) => {
   if (query && 'id' in query) {
     editId.value = key === 'listing' || key === 'event' ? query.id || '' : ''
     uni.setNavigationBarTitle({ title: pageTitle.value })
-  }
+  } else if (key === 'event' && query && 'copy' in query) {
+    copyId.value = query.copy || ''
+    uni.setNavigationBarTitle({ title: '再办一期' })
+  } else if (kind.value === 'event') recoveryBaseline = JSON.stringify(snapshot())
 })
 
 const paths = ref<string[]>([])
@@ -542,6 +756,9 @@ const images: string[] = []
 const canShow = (path: string) =>
   !path.startsWith(img('/api/images/')) || editing.value?.images.some((src) => img(src) === path)
 const visiblePaths = computed(() => paths.value.filter(canShow))
+const safePhotos = computed(() =>
+  paths.value.map((path) => (canShow(path) && !path.startsWith('data:') ? path : '')),
+)
 // 首次拿到本人内容时初始化，后续同步保留草稿和提交时用于冲突检测的原始版本。
 watch(editing, (item) => {
   if (!item || original.value) return
@@ -551,18 +768,14 @@ watch(editing, (item) => {
     original.value = { version: item.eventVersion ?? 0, hidden: !!item.hidden }
     category.value = item.category
     const start = item.startsAt!
-    const end = item.deadline ?? start
-    startDay.value = beijingDay(start)
-    startTime.value = clock(start)
-    sameDeadline.value = end === start
-    if (!sameDeadline.value) {
-      endDay.value = beijingDay(end)
-      endTime.value = clock(end)
-    }
+    setDates(start, item.deadline ?? start)
+    if (item.program) program.value = copyProgram(item.program)
+    else program.value.endsAt = start + defaultDuration
     location.value = item.location || ''
     capacity.value = String(item.capacity ?? '')
     Object.assign(feeDraft, eventPricing(item))
     images.push(...eventPhotoDraft(item))
+    recoveryBaseline = JSON.stringify(snapshot())
   } else {
     original.value = { version: item.updatedAt }
     listingCategory.value = item.category
@@ -578,6 +791,20 @@ let unloaded = false
 onUnload(() => {
   unloaded = true
   paths.value.forEach(releasePhoto)
+  // One recovery slot per member and source. Never replace a draft from another
+  // page, recreate one the user cleared, or keep a duplicate after publishing.
+  const key = draftKey.value
+  if (
+    !key ||
+    !recoveryBaseline ||
+    busy.value ||
+    eventConflict.value ||
+    draft.value ||
+    readLocal(key, undefined)
+  )
+    return
+  const data = snapshot()
+  if (JSON.stringify(data) !== recoveryBaseline) saveLocal(key, data)
 })
 
 function choose() {
@@ -656,6 +883,11 @@ function discard(index: number) {
   releasePhoto(paths.value[index])
   paths.value.splice(index, 1)
   images.splice(index, 1)
+  for (const block of program.value.blocks) {
+    if (block.type !== 'image' || block.image === undefined) continue
+    if (block.image === index) delete block.image
+    else if (block.image > index) block.image--
+  }
 }
 
 function preview(index: number) {
@@ -675,6 +907,323 @@ const endTime = ref('')
 const location = ref('')
 const capacity = ref('8')
 
+const defaultDuration = 7200000
+const maxDuration = 31 * 86400000
+const startMs = computed(() => beijingTime(startDay.value, startTime.value, editingEvent.value?.startsAt))
+const deadlineMs = computed(() =>
+  sameDeadline.value ? startMs.value : beijingTime(endDay.value, endTime.value, editingEvent.value?.deadline),
+)
+const program = ref<EventProgram>({
+  template: '自由活动',
+  endsAt: startMs.value + defaultDuration,
+  blocks: [],
+  rules: blankRules(),
+})
+// Registrations can arrive while the editor is open. Bring newly locked fields
+// back in sync, keeping capacity edits where the role names still match.
+function lockedSettings(next: EventProgram, restoring = false) {
+  const source = editingEvent.value
+  if (!source || !rulesLocked.value) return
+  const rules = source.program ? copyProgram(source.program).rules : blankRules()
+  const previous = next.rules.roles
+  const sameRoles =
+    previous.length === rules.roles.length && previous.every((role, i) => role.name === rules.roles[i].name)
+  if (!sameRoles) capacity.value = String(source.capacity)
+  next.rules = {
+    ...next.rules,
+    mode: rules.mode,
+    roles: sameRoles ? previous : rules.roles,
+    questions: rules.questions,
+    // The invitation list is editable after registration, but excluded from local drafts.
+    invitees:
+      !restoring && rules.mode === 'invite' && next.rules.mode === 'invite'
+        ? next.rules.invitees
+        : rules.invitees,
+  }
+}
+watch(rulesLocked, (locked) => {
+  if (locked) lockedSettings(program.value)
+})
+const finishDay = computed(() => beijingDay(program.value.endsAt))
+const finishTime = computed(() => clock(program.value.endsAt))
+const lastDay = computed(() => beijingDay(startMs.value + maxDuration))
+const durationError = computed(() => {
+  const d = program.value.endsAt - startMs.value
+  return d <= 0 ? '结束时间须晚于开始' : d > maxDuration ? '活动时长不能超过 31 天' : ''
+})
+// Moving the start also moves the end. Explicit edits of the end set a new duration.
+watch(
+  startMs,
+  (start, old) => {
+    program.value.endsAt = start + (program.value.endsAt > old ? program.value.endsAt - old : defaultDuration)
+  },
+  { flush: 'sync' },
+)
+function setDates(start: number, deadline: number) {
+  startDay.value = beijingDay(start)
+  startTime.value = clock(start)
+  sameDeadline.value = start === deadline
+  endDay.value = beijingDay(deadline)
+  endTime.value = clock(deadline)
+}
+function finish(day: string, time: string) {
+  program.value.endsAt = beijingTime(day, time, editingEvent.value?.program?.endsAt)
+}
+// An untouched legacy event keeps its exact edit command and fee-lock semantics.
+const upgraded = computed(
+  () =>
+    !isEdit.value ||
+    !!editingEvent.value?.program ||
+    program.value.endsAt !== startMs.value + defaultDuration ||
+    program.value.template !== '自由活动' ||
+    program.value.blocks.length > 0 ||
+    JSON.stringify(program.value.rules) !== JSON.stringify(blankRules()),
+)
+const period = computed(
+  () =>
+    startDay.value +
+    ' ' +
+    startTime.value +
+    ' – ' +
+    (finishDay.value === startDay.value ? '' : finishDay.value + ' ') +
+    finishTime.value +
+    '（北京）',
+)
+const admissionSummary = computed(() => {
+  const rules = program.value.rules
+  const mode = { invite: '仅限受邀', review: '审核报名', direct: '直接报名' }[rules.mode]
+  return [
+    mode,
+    rules.minimum + ' 人成团',
+    rules.waitlist ? '可候补' : '',
+    ...rules.roles.map((role) => role.name + ' ' + role.capacity + ' 人'),
+    '报名截止 ' + beijingDay(deadlineMs.value) + ' ' + clock(deadlineMs.value),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
+const questionNames = computed(() =>
+  program.value.rules.questions.map((q) => q.label + (q.required ? '（必填）' : '')),
+)
+const previewing = ref(false)
+function showPreview(open: boolean) {
+  previewing.value = open
+  uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+}
+
+// A new login on the same device must never inherit a previous member's open form.
+const owner = ref('')
+watch(
+  () => state.me.active && state.me.id,
+  (id) => {
+    if (id && !owner.value) owner.value = id
+  },
+  { immediate: true },
+)
+const copyId = ref<string | null>(null)
+const copySource = computed(
+  () =>
+    copyId.value &&
+    state.entries.find((e) => e.id === copyId.value && e.kind === 'event' && e.authorId === state.me.id),
+)
+let copied = false
+watch(copySource, (item) => {
+  if (!item || copied) return
+  copied = true
+  title.value = item.title
+  body.value = item.body
+  category.value = item.category
+  location.value = item.location || ''
+  capacity.value = String(item.capacity ?? 8)
+  Object.assign(feeDraft, eventPricing(item), { payNote: '' })
+  if (item.program) {
+    const next = copyProgram(item.program)
+    next.endsAt = startMs.value + (next.endsAt - item.startsAt!)
+    next.rules.invitees = []
+    delete next.rules.opensAt
+    program.value = next
+  }
+  recoveryBaseline = JSON.stringify(snapshot())
+})
+
+const showTemplates = ref(false)
+const presetImages = [
+  '/static/posters/coffee.jpg',
+  '/static/posters/ride.jpg',
+  '/static/art/studio.png',
+  '/static/posters/studio.jpg',
+  '/static/art/coffee.png',
+  '/static/posters/tea.jpg',
+  '/static/posters/rain.jpg',
+  '/static/posters/lotus.jpg',
+  '/static/art/lake.png',
+]
+const themeArt = computed(() => {
+  const art = presets.find((p) => p.name === program.value.template)?.art || 'coffee'
+  return '/static/art/' + art + '-thumb.png'
+})
+async function applyPreset(index: number) {
+  const preset = presets[index]
+  if (
+    program.value.blocks.length &&
+    !(await confirm('换用「' + preset.name + '」？', '当前图文模块将被替换，正文、图片与报名设置会保留。'))
+  )
+    return
+  category.value = preset.category
+  program.value.template = preset.name
+  program.value.blocks = JSON.parse(JSON.stringify(preset.blocks))
+  showTemplates.value = false
+}
+const storageKey = computed(() =>
+  owner.value && owner.value === state.me.id && state.me.active && kind.value === 'event'
+    ? 'dn-event-v1:' + JSON.stringify([apiBase, isShared.value, owner.value])
+    : '',
+)
+const draftKey = computed(
+  () => storageKey.value && storageKey.value + ':draft:' + JSON.stringify([editId.value, copyId.value]),
+)
+const templateKey = computed(() => storageKey.value && storageKey.value + ':templates')
+const draft = ref<EventDraft>()
+let recoveryBaseline: string | null | undefined
+let activeDraft = ''
+const templates = ref<PersonalTemplate[]>([])
+const templateName = ref('')
+watch(
+  draftKey,
+  (key) => {
+    draft.value = readLocal<EventDraft | undefined>(key, undefined)
+  },
+  { immediate: true },
+)
+watch(
+  templateKey,
+  (key) => {
+    templates.value = readLocal<PersonalTemplate[]>(key, [])
+  },
+  { immediate: true },
+)
+
+function snapshot(template = false): EventDraft {
+  return reusable(
+    {
+      title: title.value,
+      body: body.value,
+      location: location.value,
+      category: category.value,
+      capacity: String(capacity.value),
+      startsAt: startMs.value,
+      deadline: deadlineMs.value,
+      paid: pricing.value.paid,
+      fee: String(pricing.value.fee),
+      program: copyProgram(program.value),
+      version: original.value?.version,
+    },
+    template,
+  )
+}
+function fillDraft(data: EventDraft, template = false) {
+  title.value = data.title
+  body.value = data.body
+  location.value = data.location
+  category.value = data.category
+  capacity.value = data.capacity
+  const next = copyProgram(data.program)
+  if (template) {
+    next.endsAt = startMs.value + (next.endsAt - data.startsAt)
+  } else {
+    setDates(data.startsAt, data.deadline)
+    if (rulesLocked.value) lockedSettings(next, true)
+    else if (next.rules.mode === 'invite')
+      next.rules.invitees = editingEvent.value?.program?.rules.invitees?.slice() || []
+  }
+  program.value = next
+  if (!feeLocked.value)
+    Object.assign(feeDraft, {
+      paid: data.paid,
+      fee: data.fee,
+      payNote: template ? '' : editingEvent.value?.payNote || '',
+    })
+  showTemplates.value = false
+}
+const localError = '本机存储不可用或空间不足'
+async function saveDraft() {
+  if (
+    draft.value &&
+    JSON.stringify(draft.value) !== activeDraft &&
+    !(await confirm('覆盖本机草稿？', draft.value.title || '未命名活动'))
+  )
+    return
+  const data = snapshot()
+  if (!saveLocal(draftKey.value, data)) return toast(localError)
+  draft.value = data
+  activeDraft = JSON.stringify(data)
+  toast('已存本机，不含图片、受邀名单和收款说明')
+}
+async function restoreDraft() {
+  const data = draft.value
+  if (!data) return
+  if (data.version !== original.value?.version || eventConflict.value)
+    return toast('活动版本已变化，请先核对原活动')
+  if (await confirm('恢复本机草稿？', '当前填写的内容将被替换。请核对图片、受邀名单和收款说明。')) {
+    fillDraft(data)
+    activeDraft = JSON.stringify(data)
+  }
+}
+async function clearDraft() {
+  if (!(await confirm('清除本机草稿？', '当前页面填写的内容仍会保留。'))) return
+  if (!saveLocal(draftKey.value)) return toast(localError)
+  draft.value = undefined
+  recoveryBaseline = null
+  activeDraft = ''
+}
+function updateTemplate(
+  key: string,
+  name: string,
+  expected: PersonalTemplate | undefined,
+  content?: EventDraft,
+) {
+  if (!key || key !== templateKey.value) return
+  // A confirmation dialog may be open while a second page changes local storage.
+  // Merge unrelated names and require a fresh decision for a changed target.
+  const latest = readLocal<PersonalTemplate[]>(key, [])
+  templates.value = latest
+  if (JSON.stringify(latest.find((item) => item.name === name)) !== JSON.stringify(expected))
+    return toast('模板已在其他页面变更，请核对后重试')
+  const items = latest.filter((item) => item.name !== name)
+  if (content) {
+    if (items.length >= 8) return toast('最多保存 8 份，请先删除旧模板')
+    items.unshift({ name, content })
+  }
+  if (!saveLocal(key, items)) return toast(localError)
+  templates.value = items
+  if (content) templateName.value = ''
+}
+async function saveTemplate() {
+  const name = templateName.value.trim() || title.value.trim().slice(0, 20)
+  if (!name) return toast('请填写模板名称')
+  const key = templateKey.value
+  const expected = templates.value.find((item) => item.name === name)
+  if (expected && !(await confirm('覆盖同名模板？', name))) return
+  updateTemplate(key, name, expected, snapshot(true))
+}
+async function useTemplate(index: number) {
+  if (isEdit.value) return
+  const item = templates.value[index]
+  if (
+    await confirm(
+      '使用「' + item.name + '」？',
+      '保留当前开始时间、报名截止与图片，替换其余内容。请重新核对受邀名单和收款说明。',
+    )
+  )
+    fillDraft(item.content, true)
+}
+async function deleteTemplate(index: number) {
+  const key = templateKey.value
+  const expected = templates.value[index]
+  if (expected && (await confirm('删除本机模板？', expected.name)))
+    updateTemplate(key, expected.name, expected)
+}
+
 function changeDeadline(event: Event) {
   sameDeadline.value = (event as CustomEvent<{ value: boolean }>).detail.value
   if (!sameDeadline.value && (!editingEvent.value || !endDay.value)) {
@@ -692,6 +1241,8 @@ function beijingTime(day: string, time: string, originalTime?: number) {
 
 async function publish() {
   if (busy.value || reading.value) return
+  if (owner.value !== state.me.id || (copyId.value !== null && !copySource.value))
+    return toast('当前无法发布')
   if (isEdit.value && (!editing.value || !original.value)) return toast('当前无法编辑')
   if (eventConflict.value) return toast('活动已变更，请返回重新编辑')
   const post = {
@@ -730,8 +1281,8 @@ async function publish() {
       action = 'editEvent'
       Object.assign(post, { entryId: event.id, version: original.value?.version })
     }
-    const startsAt = beijingTime(startDay.value, startTime.value, event?.startsAt)
-    const deadline = sameDeadline.value ? startsAt : beijingTime(endDay.value, endTime.value, event?.deadline)
+    const startsAt = startMs.value
+    const deadline = deadlineMs.value
     if (!(startsAt > currentTime)) return toast('请选择未来的开始时间')
     if (deadline !== event?.deadline && !(deadline > currentTime)) return toast('报名截止时间应晚于现在')
     if (deadline > startsAt) return toast('报名截止不能晚于活动开始')
@@ -739,6 +1290,19 @@ async function publish() {
     const count = Number(capacity.value)
     if (!Number.isInteger(count) || count < 1 || count > 500) return toast('名额须为 1–500 的整数')
     if (count < occupied.value) return toast('名额不能少于已占用的 ' + occupied.value + ' 人')
+    if (upgraded.value) {
+      const data = copyProgram(program.value)
+      const guests = state.members.filter((user) => user.active).map((user) => user.id)
+      for (const block of event?.program?.blocks || [])
+        if (block.type === 'guest' && block.memberId) guests.push(block.memberId)
+      const problem =
+        durationError.value ||
+        blockError(data.blocks, images.length, guests) ||
+        eventRulesError(data.rules, count, deadline)
+      if (problem) return toast(problem)
+      action = isEdit.value ? 'editEventProgram' : 'createEvent'
+      Object.assign(post, { program: data })
+    }
     Object.assign(post, { startsAt, deadline, location: location.value.trim(), capacity: count })
     if (!feeLocked.value && feeDraft.paid) {
       const feeFen = parseFen(String(feeDraft.fee))
@@ -752,7 +1316,16 @@ async function publish() {
   busy.value = true
   const pages = getCurrentPages()
   const origin = pages[pages.length - 1]
+  const savedKey = draftKey.value
+  const savedDraft = draft.value
   const result = await act(action, post)
+  if (
+    result &&
+    savedDraft &&
+    JSON.stringify(savedDraft) === activeDraft &&
+    JSON.stringify(readLocal<EventDraft | undefined>(savedKey, undefined)) === JSON.stringify(savedDraft)
+  )
+    saveLocal(savedKey)
   const stack = getCurrentPages()
   if (unloaded || stack[stack.length - 1] !== origin) {
     busy.value = false
@@ -779,6 +1352,129 @@ async function publish() {
 .composer {
   padding-top: 24rpx;
   padding-bottom: calc(60rpx + env(safe-area-inset-bottom));
+}
+.event-start {
+  background: #edf4ec;
+  border-radius: 16px;
+  margin-bottom: 16px;
+  padding: 12px;
+  font-size: 14px;
+  color: #194935;
+}
+.template-intro,
+.template-save-row,
+.event-actions,
+.saved-draft {
+  gap: 10px;
+}
+.template-name,
+.template-input,
+.saved-draft text {
+  flex: 1;
+  min-width: 0;
+}
+.template-name {
+  font-weight: 650;
+}
+.theme-art {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+}
+.event-start .hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: #526c5e;
+}
+.template-toggle,
+.save-template {
+  font-size: 13px;
+  color: #126b50;
+  background: white;
+  padding: 9px 12px;
+  border-radius: 10px;
+}
+.template-browser,
+.saved-draft {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #d7e5d8;
+}
+.template-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 12px 0 16px;
+}
+.template-option {
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-align: left;
+  border: 1px solid #dce9e0;
+  border-radius: 12px;
+  background: white;
+  color: #1c4233;
+}
+.preset-art {
+  display: block;
+  width: 100%;
+  height: 108rpx;
+}
+.preset-info {
+  padding: 10px 12px;
+}
+.preset-info .hint {
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.template-option.chosen,
+.template-option:hover {
+  border-color: #51a37d;
+}
+.template-save-row {
+  margin-top: 10px;
+}
+.template-save-row .template-input {
+  height: 40px;
+  font-size: 14px;
+  background: white;
+  padding: 8px 12px;
+}
+.saved-draft button,
+.template-item button {
+  font-size: 13px;
+  padding: 7px 3px;
+  color: #126b50;
+}
+.template-item .personal-template {
+  flex: 1;
+  text-align: left;
+}
+.saved-draft .clear-draft,
+.template-item .delete-template {
+  color: #9c4b35;
+}
+.event-rules-panel,
+.event-actions {
+  margin-top: 16px;
+}
+.draft-note {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.event-actions button {
+  font-size: 14px;
+  min-height: 42px;
+  padding: 0;
+  flex: 1;
+  border-radius: 12px;
+  background: #e6eee9;
+  color: #205f43;
+}
+.finish-label {
+  margin: 14px 0 8px;
 }
 .event-edit-info,
 .event-edit-conflict {
@@ -989,10 +1685,12 @@ async function publish() {
 .dates {
   gap: 16rpx;
 }
-.date {
+.date,
+.finish-day {
   flex: 1.5;
 }
-.time {
+.time,
+.finish-time {
   flex: 1;
 }
 .deadline {
@@ -1044,6 +1742,41 @@ async function publish() {
   }
   .composer .desktop {
     display: flex;
+  }
+  .event-preview {
+    grid-column: 1/-1;
+    width: 100%;
+  }
+  .event-start {
+    padding: 16px 20px;
+  }
+  .theme-art {
+    width: 100px;
+    height: 58px;
+  }
+  .template-options {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .preset-art {
+    height: 74px;
+  }
+  .preset-info {
+    padding: 10px 13px 12px;
+  }
+  .template-option {
+    font-size: 15px;
+    transition: box-shadow 0.15s;
+  }
+  .template-option:hover {
+    box-shadow: 0 4px 14px #17482912;
+  }
+  .template-option.chosen {
+    background: #f8fff9;
+    box-shadow: 0 0 0 1px #51a37d;
+  }
+  .event-rules-panel {
+    padding: 24px 30px;
   }
   .writing,
   .publish-sidebar {
@@ -1150,6 +1883,9 @@ async function publish() {
     font-size: 16px;
     background: white;
     color: #192d26;
+  }
+  .body.event-brief {
+    height: 110px;
   }
   .count,
   .title-row .hint {
@@ -1344,7 +2080,7 @@ async function publish() {
     gap: 9px;
   }
 }
-@media screen and (min-width: 960px) and (min-height: 840px) {
+@media screen and (min-width: 960px) and (min-height: 1040px) {
   .publish-sidebar:not(.long-form) {
     position: sticky;
     top: 96px;

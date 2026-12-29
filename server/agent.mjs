@@ -88,7 +88,7 @@ export function executeAgent(sql, transaction, auth, name, input) {
       return {
         data,
         changed: true,
-        remind: name === 'create_event' || name === 'join_event',
+        remind: name === 'create_event' || name === 'join_event' || name === 'leave_event',
         imagesChanged: data.imageCount > 0,
       }
     })

@@ -56,6 +56,94 @@ export interface Member {
   offer: string
   seek: string
 }
+export interface EventBlock {
+  type:
+    | 'heading'
+    | 'text'
+    | 'quote'
+    | 'list'
+    | 'image'
+    | 'agenda'
+    | 'guest'
+    | 'tips'
+    | 'cost'
+    | 'place'
+    | 'link'
+    | 'faq'
+    | 'checklist'
+  title?: string
+  text?: string
+  url?: string
+  point?: string
+  memberId?: string
+  image?: number
+  items?: { label: string; text: string }[]
+}
+export interface EventRole {
+  name: string
+  capacity: number
+}
+export interface EventQuestion {
+  type: 'single' | 'multiple' | 'text'
+  label: string
+  required: boolean
+  options?: string[]
+}
+export interface EventRules {
+  mode: 'direct' | 'review' | 'invite'
+  opensAt?: number
+  minimum: number
+  waitlist: boolean
+  roster: 'members' | 'participants'
+  roles: EventRole[]
+  questions: EventQuestion[]
+  invitees?: string[]
+}
+export interface EventProgram {
+  template: string
+  endsAt: number
+  blocks: EventBlock[]
+  rules: EventRules
+}
+export function requiresApplication(rules: EventRules) {
+  return (
+    rules.mode !== 'direct' ||
+    rules.waitlist ||
+    rules.opensAt !== undefined ||
+    rules.roles.length > 0 ||
+    rules.questions.length > 0
+  )
+}
+// One optional GCJ-02 marker, in longitude,latitude order. No device location needed.
+export function meetingPoint(raw?: string) {
+  const parts = raw?.trim().split(/[,，]/)
+  if (!parts || parts.length !== 2 || parts.some((p) => !/^[-+]?\d{1,3}(?:\.\d{1,10})?$/.test(p.trim())))
+    return
+  const [longitude, latitude] = parts.map(Number)
+  if (Math.abs(longitude) > 180 || Math.abs(latitude) > 90) return
+  return { longitude, latitude }
+}
+export interface EventRequest {
+  waitIntent?: boolean
+  id: string
+  memberId: string
+  status: 'pending' | 'waiting' | 'offered' | 'joined' | 'rejected' | 'expired'
+  role?: string
+  answers: string[][]
+  createdAt: number
+  expiresAt?: number
+  position?: number
+}
+export interface EventAdmission {
+  invited: boolean
+  locked: boolean
+  formed: boolean
+  waiting: number
+  offered: number
+  roleCounts: { joined: number; offered: number; waiting: number }[]
+  mine?: EventRequest
+  requests?: EventRequest[]
+}
 export interface Entry {
   id: string
   authorId: string
@@ -72,6 +160,9 @@ export interface Entry {
   location?: string
   capacity?: number
   attendees: string[]
+  attendeeCount?: number
+  program?: EventProgram
+  admission?: EventAdmission
   cancelled?: boolean
   eventVersion?: number
   editedAt?: number

@@ -23,7 +23,7 @@
                 <view class="event-title cut">{{ activity.title }}</view>
                 <view class="row time">
                   <DnIcon name="calendar-days" color="white" :size="26" />
-                  {{ eventTime(activity.startsAt!) }}
+                  {{ eventRange(activity) }}
                 </view>
                 <view class="row time">
                   <DnIcon name="map-pin" color="white" :size="26" />
@@ -119,8 +119,8 @@
         <Schedule compact @select="openDay" />
         <view v-for="activity in featured" :key="activity.id" class="plan tap" @tap="detail(activity.id)">
           <view class="row info">
-            <text>{{ eventTime(activity.startsAt!) }}</text>
-            <text class="capacity">{{ activity.attendees.length }} / {{ activity.capacity }} 人</text>
+            <text>{{ eventRange(activity) }}</text>
+            <text class="capacity">{{ attendeeCount(activity) }} / {{ activity.capacity }} 人</text>
           </view>
           <view class="cut plan-title">{{ activity.title }}</view>
           <view class="row location">
@@ -156,7 +156,7 @@ import { useTopicFeed } from './useTopicFeed'
 import { categories } from '@/lib/model'
 import { eventTime, detail, go, state } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
-import { cover, status, upcoming } from '@/lib/events'
+import { attendeeCount, cover, eventRange, status, upcoming } from '@/lib/events'
 const emit = defineEmits<{ events: [day?: number] }>()
 const modes = ['社区话题', '新鲜动态', '我参与的']
 const mode = ref(0)

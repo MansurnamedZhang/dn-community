@@ -83,7 +83,7 @@ const visible = computed(() => {
         </view>
         <view class="row event-meta">
           <text>{{ eventTime(item.startsAt || 0) }}</text>
-          <text>已报名 {{ item.attendees.length }}/{{ item.capacity }} 人</text>
+          <text>已报名 {{ item.attendeeCount ?? item.attendees.length }}/{{ item.capacity }} 人</text>
         </view>
         <view class="row event-host">
           <text class="host-label">发起人</text>

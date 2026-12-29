@@ -14,7 +14,27 @@
       <DnIcon name="house" color="green" :size="30" />
       返回社区
     </button>
-    <view class="panel story" :class="{ event: isEvent }">
+    <view class="panel story" :class="{ event: isEvent, feature: !!entry.program }">
+      <view v-if="entry.program && coverPhoto.length" class="program-cover">
+        <PhotoGallery :urls="coverPhoto" detail event />
+      </view>
+      <view v-else-if="illustrated && entry.program" class="program-art" :class="artClass">
+        <image class="art" :src="cover(entry)" mode="aspectFill" />
+        <view class="art-info">
+          <view class="row art-label">
+            <text class="art-mark">DN</text>
+            <text>杭州创营</text>
+            <text>·</text>
+            <text>{{ entry.program.template }}</text>
+          </view>
+          <view class="title headline art-heading">{{ entry.title }}</view>
+          <view class="row art-foot">
+            <text>{{ entry.feeFen ? priceLabel(entry.feeFen) + ' / 人' : '免费' }}</text>
+            <text>·</text>
+            <text>{{ durationLabel }}</text>
+          </view>
+        </view>
+      </view>
       <view class="between header">
         <view class="row author" @tap="person(entry.authorId)">
           <Avatar :user="member(entry.authorId)" :size="78" />
@@ -64,11 +84,42 @@
         </view>
         <view v-if="canEdit">修改后仍需管理员恢复上架。</view>
       </view>
-      <view v-if="entry.title" class="title headline">{{ entry.title }}</view>
+      <view v-if="entry.program && !illustrated" class="row program-label">
+        <view class="accent" />
+        {{ entry.program.template }}
+      </view>
+      <view v-if="entry.title && !illustrated" class="title headline">{{ entry.title }}</view>
+      <button
+        v-if="entry.program && mobileSummary"
+        class="row jump-schedule"
+        role="button"
+        tabindex="0"
+        @tap="scrollDiscussion('#schedule', 220)"
+        @keydown="buttonKeydown"
+      >
+        <view class="mobile-facts">
+          <view class="row">
+            <DnIcon name="calendar-days" color="green" :size="30" />
+            <text>{{ eventRange(entry) }}</text>
+          </view>
+          <view class="row">
+            <DnIcon name="map-pin" color="green" :size="30" />
+            <text class="cut">{{ entry.location }}</text>
+          </view>
+        </view>
+        <text class="jump-label">{{ status(entry) }}</text>
+        <DnIcon name="chevron-right" color="green" :size="26" />
+      </button>
       <view v-if="entry.body" class="copy">
         <text user-select>{{ entry.body }}</text>
       </view>
-      <PhotoGallery v-if="photos.length" :urls="photos" detail :event="isEvent" />
+      <PhotoGallery v-if="gallery.length" :urls="gallery" detail :event="isEvent && !entry.program" />
+      <EventStory
+        v-if="entry.program?.blocks.length"
+        :key="entry.id + '-' + entry.eventVersion"
+        :program="entry.program"
+        :images="photos"
+      />
       <TopicProgress
         v-if="entry.kind === 'topic' && entry.topic?.status"
         :entry="entry"
@@ -166,18 +217,18 @@
       </view>
     </view>
 
-    <view v-if="isEvent" class="panel schedule">
+    <view v-if="isEvent" id="schedule" class="panel schedule" :class="{ detailed: !!entry.program }">
       <view class="between">
         <text class="section-title">活动安排</text>
         <text class="tag" :class="{ closed: closedLabel }">
-          {{ closedLabel || (full ? '已满员' : '报名中') }}
+          {{ closedLabel || (advanced ? status(entry) : full ? '已满员' : '报名中') }}
         </text>
       </view>
       <view class="row fact">
         <DnIcon name="calendar-days" color="green" :size="36" />
         <view>
           <view>
-            {{ eventTime(entry.startsAt || 0) }}
+            {{ eventRange(entry) }}
             <text class="hint">北京时间</text>
           </view>
           <view class="hint deadline">报名截止于 {{ eventTime(entry.deadline || entry.startsAt || 0) }}</view>
@@ -186,15 +237,27 @@
       <view class="row fact">
         <DnIcon name="map-pin" color="green" :size="36" />
         <text class="location" user-select>{{ entry.location }}</text>
+        <button
+          v-if="entry.location"
+          class="row copy-location"
+          role="button"
+          tabindex="0"
+          aria-label="复制活动地址"
+          @tap="copyLocation"
+          @keydown="buttonKeydown"
+        >
+          <DnIcon name="copy" color="green" :size="30" />
+          复制
+        </button>
       </view>
       <view class="row fact">
         <DnIcon name="users" color="green" :size="36" />
-        <text>已报名 {{ entry.attendees.length }} / {{ entry.capacity }} 人</text>
+        <text>已报名 {{ attendeeCount(entry) }} / {{ entry.capacity }} 人</text>
         <text v-if="joined && !entry.cancelled" class="tag">我已报名</text>
       </view>
       <!-- #ifdef H5 -->
       <view v-if="entry.capacity" class="desktop occupancy">
-        <view :style="{ width: Math.min(100, (entry.attendees.length / entry.capacity) * 100) + '%' }" />
+        <view :style="{ width: Math.min(100, (attendeeCount(entry) / entry.capacity) * 100) + '%' }" />
       </view>
       <!-- #endif -->
       <view v-if="attendees.length" class="attendees">
@@ -205,6 +268,12 @@
       </view>
       <view v-if="entry.attendees.length > 5" class="toggle" @tap="expanded = !expanded">
         {{ expanded ? '收起名单' : '查看全部 ' + entry.attendees.length + ' 位成员' }}
+      </view>
+      <view
+        v-if="entry.program?.rules.roster === 'participants' && !joined && !mine && !attendees.length"
+        class="hint deadline"
+      >
+        仅发起人和已报名成员可见名单
       </view>
       <button
         v-if="group"
@@ -231,10 +300,11 @@
       <view v-else-if="!joined && !closedLabel && !full" class="hint group-join-hint">
         报名成功后自动加入活动群
       </view>
+      <EventEnrollment v-if="entry.program" :entry="entry" :busy="busy" @submit="submit" />
       <PaidEvent
         v-if="isPaid"
         :entry="entry"
-        :can-join="!joined && !closedLabel && !full"
+        :can-join="canJoin"
         :started="started"
         :busy="busy"
         @payment="submit"
@@ -247,8 +317,18 @@
       >
         退出报名
       </button>
-      <button v-else-if="!closedLabel && !full" class="primary join" :disabled="busy" @tap="join">
-        立即报名
+      <button v-else-if="canJoin" class="primary join" :disabled="busy" @tap="join">立即报名</button>
+      <button
+        v-if="mine && state.me.active && !hiddenEvent"
+        class="row repeat-event"
+        role="button"
+        tabindex="0"
+        :disabled="busy"
+        @tap="repeatEvent"
+        @keydown="buttonKeydown"
+      >
+        <DnIcon name="calendar-range" color="green" :size="30" />
+        再办一期
       </button>
       <view v-if="canManage && !entry.cancelled && !started" class="cancel" @tap="cancelEvent">取消活动</view>
     </view>
@@ -437,6 +517,10 @@ import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import Avatar from '@/components/Avatar.vue'
 import MemberName from '@/components/MemberName.vue'
 import DnIcon from '@/components/Icon.vue'
+import EventStory from '@/components/EventStory.vue'
+import EventEnrollment from '@/components/EventEnrollment.vue'
+import { advancedSignup, attendeeCount, cover, eventRange, status } from '@/lib/events'
+import { priceLabel } from '@/lib/money'
 import PaidEvent from '@/components/PaidEvent.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
 import ShareSheet from '@/components/ShareSheet.vue'
@@ -454,6 +538,14 @@ const desktop = useDesktop()
 import { isSaved, toggleSaved } from '@/lib/webSaved'
 import { detail } from '@/lib/store'
 // #endif
+const mobileSummary = computed(() => {
+  // #ifdef H5
+  return !desktop.value
+  // #endif
+  // #ifdef MP-WEIXIN
+  return true
+  // #endif
+})
 import {
   act,
   back,
@@ -546,6 +638,30 @@ const photos = computed(
       return src
     }) || [],
 )
+const coverPhoto = computed(() => photos.value.slice(0, 1))
+const illustrated = computed(
+  () => !!entry.value?.program && entry.value.program.template !== '极简约伴' && !photos.value.length,
+)
+const artClass = computed(() => {
+  const src = entry.value && cover(entry.value)
+  return src?.includes('studio') ? 'studio' : src?.includes('lake') ? 'lake' : 'coffee'
+})
+const durationLabel = computed(() => {
+  const e = entry.value
+  if (!e?.program) return ''
+  const minutes = Math.max(1, Math.round((e.program.endsAt - e.startsAt!) / 60000))
+  return (
+    (minutes >= 1440 ? Math.floor(minutes / 1440) + ' 天 ' : '') +
+    (minutes % 1440 >= 60 ? Math.floor((minutes % 1440) / 60) + ' 小时 ' : '') +
+    (minutes % 60 ? (minutes % 60) + ' 分钟' : '')
+  )
+})
+const gallery = computed(() => {
+  const program = entry.value?.program
+  if (!program) return photos.value
+  const placed = new Set(program.blocks.filter((b) => b.type === 'image').map((b) => b.image))
+  return photos.value.filter((_, i) => i > 0 && !placed.has(i))
+})
 const mine = computed(() => entry.value?.authorId === state.me.id)
 const admin = computed(() => state.me.role === 'admin')
 const canManage = computed(() => mine.value || admin.value)
@@ -561,7 +677,11 @@ const attendees = computed(() => {
   if (joined.value && !visible.includes(state.me.id)) visible[4] = state.me.id
   return visible.map(member)
 })
-const full = computed(() => !!entry.value && entry.value.attendees.length >= (entry.value.capacity || 0))
+const full = computed(() => !!entry.value && attendeeCount(entry.value) >= (entry.value.capacity || 0))
+const advanced = computed(() => !!entry.value && advancedSignup(entry.value))
+const canJoin = computed(
+  () => isEvent.value && !advanced.value && !joined.value && !closedLabel.value && !full.value,
+)
 const started = computed(() => now.value >= (entry.value?.startsAt || 0))
 const canEdit = computed(
   () => isEvent.value && state.me.active && mine.value && !started.value && !entry.value?.cancelled,
@@ -570,7 +690,7 @@ const canModerate = computed(() => isEvent.value && state.me.active && admin.val
 const closedLabel = computed(() => {
   if (entry.value?.cancelled) return '已取消'
   if (hiddenEvent.value) return '已下架'
-  if (started.value) return '已开始'
+  if (started.value && entry.value) return status(entry.value)
   if (entry.value?.deadline && now.value >= entry.value.deadline) return '报名已截止'
   return ''
 })
@@ -629,6 +749,14 @@ function editEvent() {
   if (busy.value || !canEdit.value) return
   go('/pages/write?kind=event&id=' + encodeURIComponent(id.value))
 }
+function repeatEvent() {
+  if (!busy.value && mine.value && !hiddenEvent.value)
+    go('/pages/write?kind=event&copy=' + encodeURIComponent(id.value))
+}
+function copyLocation() {
+  const data = entry.value?.location
+  if (data) uni.setClipboardData({ data, fail: () => toast('请长按地址手动复制') })
+}
 
 // Keep the version the admin reviewed even when a background refresh replaces the entry.
 const visibility = ref<{ entryId: string; version: number; hidden: boolean; reason: string } | null>(null)
@@ -663,7 +791,7 @@ async function confirmVisibility() {
   }
 }
 async function join() {
-  if (!isEvent.value || isPaid.value || joined.value || closedLabel.value || full.value) return
+  if (!canJoin.value || isPaid.value) return
   if (await submit('join', { entryId: id.value, version: entry.value?.eventVersion ?? 0 })) toast('报名成功')
 }
 async function leave() {
@@ -855,6 +983,167 @@ async function submitReport() {
   margin-top: 30rpx;
   line-height: 1.4;
   word-break: break-all;
+}
+.feature {
+  overflow: hidden;
+}
+.program-cover {
+  margin: -24rpx 0 24rpx;
+}
+.program-art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  margin: -32rpx -32rpx 24rpx;
+  min-height: 276rpx;
+  background: #62422f;
+}
+.program-art.studio {
+  background: #1b3e54;
+}
+.program-art.lake {
+  background: #15453b;
+}
+.art-info {
+  position: relative;
+  width: 100%;
+  min-height: inherit;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 34rpx 30rpx;
+  color: #fff;
+  background: linear-gradient(
+    90deg,
+    #62422f 0%,
+    #62422f 37%,
+    rgba(98, 66, 47, 0.83) 51%,
+    rgba(98, 66, 47, 0.06) 91%
+  );
+}
+.studio .art-info {
+  background: linear-gradient(
+    90deg,
+    #1b3e54 0%,
+    #1b3e54 37%,
+    rgba(27, 62, 84, 0.83) 51%,
+    rgba(27, 62, 84, 0.06) 91%
+  );
+}
+.lake .art-info {
+  background: linear-gradient(
+    90deg,
+    #15453b 0%,
+    #15453b 37%,
+    rgba(21, 69, 59, 0.83) 51%,
+    rgba(21, 69, 59, 0.06) 91%
+  );
+}
+.art-mark {
+  display: inline-block;
+  font-size: 23rpx;
+  line-height: 1.5;
+  letter-spacing: -1px;
+  font-weight: 900;
+  color: #174430;
+  background: #d9f697;
+  padding: 0 8rpx;
+  border-radius: 9rpx;
+}
+.art-label,
+.art-foot {
+  font-size: 22rpx;
+  gap: 10rpx;
+  font-weight: 550;
+  flex-wrap: wrap;
+  max-width: 79%;
+}
+.art-foot {
+  color: #edf9ec;
+  font-size: 24rpx;
+}
+.art-info .art-heading {
+  width: 75%;
+  font-size: 40rpx;
+  line-height: 1.3;
+  color: white;
+  font-weight: 750;
+  letter-spacing: 0;
+  order: 0;
+  margin: 18rpx 0 13rpx;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 5px #0f261e40;
+}
+.art {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: block;
+  width: 86%;
+  height: 100%;
+}
+.program-label {
+  margin-top: 26rpx;
+  gap: 0.6em;
+  font-size: 25rpx;
+  font-weight: 650;
+  color: #167450;
+  overflow-wrap: anywhere;
+}
+.accent {
+  height: 2px;
+  width: 1.6em;
+  background: #e9a34c;
+}
+.program-label + .headline {
+  margin-top: 0.25em;
+}
+.jump-schedule {
+  width: 100%;
+  margin-top: 20rpx;
+  padding: 17rpx 14rpx;
+  gap: 8rpx;
+  color: #126b50;
+  font-size: 25rpx;
+  font-weight: 550;
+  text-align: left;
+  background: #eef7f0;
+  border-radius: 14rpx;
+}
+.jump-label {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.mobile-facts {
+  flex: 1;
+  min-width: 0;
+}
+.mobile-facts .row {
+  gap: 10rpx;
+}
+.mobile-facts .row + .row {
+  margin-top: 9rpx;
+  font-weight: 400;
+  color: #4a6459;
+}
+.copy-location,
+.repeat-event {
+  gap: 0.35em;
+  color: #126b50;
+  font-weight: 550;
+  font-size: 25rpx;
+  padding: 0.5em 0;
+  flex: none;
+}
+.repeat-event {
+  justify-content: center;
+  width: 100%;
+  margin-top: 1em;
+  border: 1px solid #d4e8dc;
+  border-radius: 10px;
+  min-height: 40px;
 }
 .copy,
 .message,
@@ -1256,6 +1545,56 @@ async function submitReport() {
     padding: 30px 32px 16px;
     overflow: hidden;
   }
+  .program-cover,
+  .program-art {
+    order: -3;
+  }
+  .program-cover {
+    margin: 0;
+  }
+  .program-art {
+    margin: -30px -32px 26px;
+    min-height: clamp(180px, 16vw, 235px);
+  }
+  .program-art .art-info {
+    padding: 32px;
+  }
+  .program-art .art {
+    width: 74%;
+  }
+  .program-art .art-heading {
+    max-width: 66%;
+    font-size: clamp(26px, 2.3vw, 35px);
+    margin: 16px 0 12px;
+  }
+  .art-mark {
+    font-size: 15px;
+    padding: 0 5px;
+    border-radius: 6px;
+  }
+  .art-label,
+  .art-foot {
+    font-size: 14px;
+    gap: 9px;
+  }
+  .program-label {
+    order: -2;
+    font-size: 14px;
+    margin: 0;
+  }
+  .jump-schedule {
+    display: none;
+  }
+  .copy-location,
+  .repeat-event {
+    font-size: 13px;
+  }
+  .copy-location {
+    padding: 0;
+  }
+  .repeat-event:hover {
+    background: #edf6f1;
+  }
   .hint {
     font-size: 13px;
     font-weight: 400;
@@ -1411,6 +1750,7 @@ async function submitReport() {
     margin-top: 12px;
   }
   .occupancy > view {
+    height: 100%;
     background: #31966f;
     border-radius: inherit;
   }
@@ -1536,6 +1876,11 @@ async function submitReport() {
   .more {
     position: sticky;
     top: 96px;
+  }
+  .schedule.detailed {
+    max-height: calc(100vh - 120px);
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
 }
 /* #endif */

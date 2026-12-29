@@ -89,7 +89,7 @@ export function attachFees(sql, me, byId) {
   }
 }
 
-export function reserveFee(sql, event, me, input, now) {
+export function checkFeeConsent(sql, event, me, input) {
   const fee = sql.get('SELECT feeFen FROM event_fees WHERE entryId=?', event.id)
   if (!fee) {
     check(input.agreeFeeFen === undefined || input.agreeFeeFen === 0, '活动费用不匹配，请刷新', 409)
@@ -109,6 +109,11 @@ export function reserveFee(sql, event, me, input, now) {
     '上次报名款项尚未处理，请联系发起人',
     409,
   )
+  return fee
+}
+
+export function reserveFee(sql, event, me, input, now) {
+  if (!checkFeeConsent(sql, event, me, input)) return
   const paymentId = randomUUID()
   sql.run("INSERT INTO event_payments VALUES(?,?,?,'pending',?,?)", paymentId, event.id, me.id, now, now)
   sql.run('INSERT INTO event_payment_terms(paymentId,refundUntil) VALUES(?,?)', paymentId, event.startsAt)

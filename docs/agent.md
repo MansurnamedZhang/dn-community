@@ -102,7 +102,7 @@ HTTP 路径均相对于 `/api/agent/v1`。MCP 只列出当前令牌可用的工�
 | 评论或回复 | `comment` | `POST /comments` | `comments:create` |
 
 - 列表支持 `query` 和 `limit`，默认返回 10 条，最多 30 条。查询活动时加 `includePast=true` 可包含已开始的活动。
-- `list_events` 和 `get_event` 只返回未下架的活动。调用 `join_event` 时请把查询返回的 `version` 一并传入，省略时按初始版本 0 处理。版本冲突后应重新读取并核对活动安排，再确认报名。下架期间可退出已有的免费报名。
+- `list_events` 和 `get_event` 只返回未下架的活动。调用 `join_event` 时请把查询返回的 `version` 一并传入，省略时按初始版本 0 处理。版本冲突后应重新读取并核对活动安排，再确认报名。下架期间可退出已有的免费报名。活动设有审核、问卷或候补等报名条件时，请在新版活动详情中由成员本人完成报名。
 - 活动查询结果中的 `feeFen` 为每人报名费，单位为分，0 表示免费。Agent 可以查询付费活动，发起、报名和退出操作仅限免费活动。付费报名和收退款须由成员本人在活动详情完成。Agent 无法读取收款说明、账目或橱窗联系方式。
 - 发起活动需填 `title`、`location` 和未来的 `startsAt`。时间使用北京时间 `YYYY-MM-DD HH:mm` 或带时区的 ISO 8601 格式。人数上限 `capacity` 默认为 12，可设为 1 至 500。
 - 发帖默认发布话题，需填 `title` 和 `body`。发布动态时将 `kind` 设为 `note`，可省略标题。评论需填 `entryId` 和 `body`，回复时用 `replyTo` 指定父评论编号。

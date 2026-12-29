@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { confirm, detail, eventTime, go, isShared, logout, now, state, timeAgo } from '@/lib/store'
 import type { Entry } from '@/lib/model'
+import { attendeeCount, eventRange, status as eventStatus } from '@/lib/events'
 import { paymentLabels, priceLabel } from '@/lib/money'
 import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
@@ -40,7 +41,10 @@ const groups = computed(() => {
       label: '我的报名',
       empty: '还没有报名活动',
       items: events.filter(
-        (item) => item.attendees.includes(id) || item.payments?.some((p) => p.memberId === id),
+        (item) =>
+          item.attendees.includes(id) ||
+          !!item.admission?.mine ||
+          item.payments?.some((p) => p.memberId === id),
       ),
     },
     { label: '我发起的', empty: '还没有发起活动', items: events.filter((item) => item.authorId === id) },
@@ -63,13 +67,20 @@ function openSuggestion() {
 function summary(item: Entry) {
   if (item.kind !== 'event')
     return [item.category, timeAgo(item.createdAt), item.likes.length + ' 人点赞'].join(' · ')
-  const status = item.cancelled
-    ? '已取消'
-    : (item.startsAt || 0) <= now.value
-      ? '已开始'
-      : item.attendees.length + '/' + item.capacity + ' 人报名'
-  const parts = [eventTime(item.startsAt!), status]
-  if (item.hidden) parts.unshift('已下架')
+  const status = item.program
+    ? eventStatus(item)
+    : item.cancelled
+      ? '已取消'
+      : (item.startsAt || 0) <= now.value
+        ? '已开始'
+        : attendeeCount(item) + '/' + item.capacity + ' 人报名'
+  const parts = [eventRange(item), status]
+  if (item.hidden && status !== '已下架') parts.unshift('已下架')
+  if (item.program && item.authorId === state.me.id) {
+    const count = item.admission?.requests?.filter((r) => r.status === 'pending').length
+    parts.push(attendeeCount(item) + '/' + item.capacity + ' 人报名')
+    if (count) parts.push(count + ' 份待审核')
+  }
   if (item.feeFen) {
     parts.push(priceLabel(item.feeFen) + '/人')
     const payments = item.payments || []

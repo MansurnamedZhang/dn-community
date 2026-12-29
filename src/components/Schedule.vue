@@ -96,7 +96,7 @@ import { computed, ref, watch } from 'vue'
 import DnIcon from './Icon.vue'
 import { calendarDays, calendarTitle, monthStart, pageStep, weekdays, weekFor } from '@/lib/calendar'
 import { now, dayKey } from '@/lib/store'
-import { events, myEvents } from '@/lib/events'
+import { events, lastEventDay, myEvents } from '@/lib/events'
 
 const props = defineProps<{ compact?: boolean; selected?: number; personal?: boolean }>()
 const emit = defineEmits<{ select: [day?: number]; monthChange: [firstDay?: number] }>()
@@ -112,7 +112,9 @@ const current = ref(0)
 const eventDays = computed(() => {
   const keys = new Set<number>()
   for (const e of props.personal ? myEvents.value : events.value) {
-    if (!e.cancelled && e.startsAt !== undefined) keys.add(dayKey(e.startsAt))
+    if (e.cancelled || e.startsAt === undefined) continue
+    const last = lastEventDay(e)
+    for (let key = dayKey(e.startsAt); key <= last; key++) keys.add(key)
   }
   return keys
 })

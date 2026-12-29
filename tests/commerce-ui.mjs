@@ -158,7 +158,7 @@ async function eventFlow(host, guest, mobile) {
   await a.locator('.fee-input input').fill('36.50')
   await a.locator('.pay-note textarea').fill(note)
   await capture(a, 'fee', '.composer .pricing')
-  const published = await submit(host, '.composer .publish', 'create', guest)
+  const published = await submit(host, '.composer .publish', 'createEvent', guest)
   const event = published.entries.find((entry) => entry.title === title)
   assert.equal(event.feeFen, 3650)
   assert.equal('payNote' in event, false)

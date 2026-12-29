@@ -17,6 +17,16 @@
 
 成员快照的 `me` 和 `members` 按需包含 `badge`。管理员看到的成员记录还包含 `badgeVersion`，未设置过时按 0 处理。提交时传入打开编辑器时的版本，冲突返回 409。撤销和停用会清除马甲并保留更新后的版本。历史帖子与消息按成员编号展示当前身份。原昵称、对外分享和已存的聊天正文保持原样。
 
+## 活动专题与报名
+
+使用成员会话调用 `/api/action`。新建用 `createEvent`，修改用 `editEventProgram` 并携带原活动版本。沿用原有字段，增加 `program {template,endsAt,blocks,rules}`。时间均为毫秒。旧活动没有 `program`，旧版编辑已有专题时保留设置和时长，已被图文模块引用的图片按文件标识匹配。所有动作仍核对发起人、成员状态及活动可见范围。
+
+- 结构和限制见 `src/lib/model.ts` 与 `server/event-content.mjs`。图片索引从 0 开始，链接仅接受 HTTPS。交通指引的 `point` 可省略，使用 GCJ-02 经度、纬度。用户点击后，网页打开[高德单点标注](https://lbs.amap.com/api/uri-api/guide/mobile-web/point/)，小程序调用[查看位置](https://uniapp.dcloud.net.cn/api/location/open-location.html)。仅传集合点，不申请成员的当前定位。
+- `rules.mode` 为 `direct`、`review`、`invite`。可选 `opensAt` 早于报名截止。`roles` 中各身份名额总和等于容量。`roster` 为 `members` 或 `participants`，后者只对发起人和已报名者展示完整名单，其余成员读取 `attendeeCount`。受邀者 ID 列表只下发给发起人。有报名、申请或候补时锁定费用、报名方式、角色名和表单。已锁定的费用不会因成员退出而解锁。
+- `applyEvent {entryId,version,role?,answers,waitlist,agreeFeeFen?}`。每题一个字符串数组，空答案为 `[]`。无问卷时 `answers` 为 `[]`。仅在满额时提交 `waitlist:true`。有高级条件时旧版 `join` 和 Agent 直接报名都会被拒绝。发起人也要报名才占位，免本人邀请和审核。
+- `reviewEvent {entryId,version,requestId,approve}` 仅发起人操作。本人可用 `withdrawEvent` 撤回待审核或候补申请，或用 `confirmSeat` 确认收到的候补名额，两者都要求活动、版本和申请编号，付费确认另需 `agreeFeeFen`。同时校验总名额和分角色余量，已经留位的名额不能被其他报名抢占。退出、取消和收退款仍走原操作。
+- `admission` 包含本人资格、成团情况和角色计数。本人仅查看 `mine`，发起人另有 `requests`。状态为待审核 `pending`、排队 `waiting`、留位 `offered`、已报名 `joined`、未通过 `rejected` 或已过期 `expired`。留位到期时间取 15 分钟和截止时间的较早者。下架暂停补位，恢复后重算。仅正式报名写入成员表、加入群聊和建立付费记录。付款与退款未核实前仍按原规则占位。
+
 ## 活动管理
 
 - `editEvent {entryId,version,title,body,category,location,startsAt,deadline,capacity,images?,feeFen?,payNote?}` 仅发起人可用，修改原记录。开始或取消后不能再编辑。可沿用已经过去的原报名截止时间，新截止时间须在未来且不晚于开始。容量至少为当前占位数，含等待退款的席位。图片可保留该活动已有的本人签名原图或上传新图，省略时保留原列表。

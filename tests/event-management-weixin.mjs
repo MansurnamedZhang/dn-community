@@ -2,19 +2,21 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { computed, effectScope, nextTick, reactive, ref, unref, watch } from 'vue'
+import { computed, effectScope, nextTick, normalizeClass, reactive, ref, unref, watch } from 'vue'
 
 const read = (path) => readFileSync(new URL('../.qa/mp-shared/' + path, import.meta.url), 'utf8')
 const markup = read('pages/write.wxml')
 const script = read('pages/write.js')
 const tags = markup.match(/<[\w-]+\b[^>]*>/g)
 // Resolve generated keys from the template, including array classes and wx:for row bindings.
-function binding(css, attribute, index = 0) {
-  const tag = tags.filter((item) =>
-    item
-      .match(/class="([^"]+)"/)?.[1]
-      .split(/[^\w-]+/)
-      .includes(css),
+function binding(css, attribute, index = 0, source = tags) {
+  const tag = source.filter(
+    (item) =>
+      item.startsWith('<' + css + ' ') ||
+      item
+        .match(/class="([^"]+)"/)?.[1]
+        .split(/[^\w-]+/)
+        .includes(css),
   )[index]
   assert.ok(tag, 'Missing control .' + css)
   const expression = tag.split(attribute + '="{{')[1]?.split('}}"')[0]
@@ -23,10 +25,41 @@ function binding(css, attribute, index = 0) {
 }
 
 const identity = (value) => value
+const vendor = {
+  computed,
+  reactive,
+  ref,
+  unref,
+  watch,
+  defineComponent: identity,
+  _export_sfc: identity,
+  e: (...parts) => Object.assign({}, ...parts),
+  f: (items, render) => items.map(render),
+  n: normalizeClass,
+  p: identity,
+  o: identity,
+  t: String,
+}
 const libraries = {}
-for (const name of ['model', 'money', 'topics']) {
+const storage = new Map()
+const uni = {
+  setNavigationBarTitle() {},
+  redirectTo() {},
+  pageScrollTo() {},
+  setStorageSync: (key, value) => storage.set(key, value),
+  getStorageSync: (key) => storage.get(key),
+  removeStorageSync: (key) => storage.delete(key),
+}
+for (const name of ['model', 'money', 'topics', 'eventTemplates', 'eventDrafts', 'eventRules']) {
   const exports = {}
-  runInNewContext(read('lib/' + name + '.js'), { exports })
+  runInNewContext(read('lib/' + name + '.js'), {
+    exports,
+    require(id) {
+      if (id === './model.js') return libraries['../lib/model.js']
+      assert.equal(id, '../common/vendor.js')
+      return { index: uni }
+    },
+  })
   libraries['../lib/' + name + '.js'] = exports
 }
 const day = 86400000
@@ -49,13 +82,20 @@ const event = {
   payNote: '集合后线下付款',
 }
 
-async function withEditor(changes, test) {
-  const state = reactive({ me: { id: 'host', active: true }, entries: [{ ...event, ...changes }] })
+async function withEditor(changes, test, query = { kind: 'event', id: event.id }, memberId = 'host') {
+  const state = reactive({
+    me: { id: memberId, active: true },
+    members: [],
+    entries: [{ ...event, ...changes }],
+  })
   const calls = []
   let page, load, unload
   const scope = effectScope()
   const store = {
     state,
+    apiBase: 'https://example.invalid',
+    isShared: ref(true),
+    confirm: async () => true,
     now: ref(Date.now()),
     phase: ref('ready'),
     clock: (ms) => new Date(ms + 8 * 3600000).toISOString().slice(11, 16),
@@ -73,21 +113,10 @@ async function withEditor(changes, test) {
     '../lib/store.js': store,
     '../lib/photos.js': { releasePhoto() {} },
     '../common/vendor.js': {
-      computed,
-      reactive,
-      ref,
-      unref,
-      watch,
-      defineComponent: identity,
-      _export_sfc: identity,
-      index: { setNavigationBarTitle() {} },
+      ...vendor,
+      index: uni,
       onLoad: (fn) => (load = fn),
       onUnload: (fn) => (unload = fn),
-      e: (...parts) => Object.assign({}, ...parts),
-      f: (items, render) => items.map(render),
-      p: identity,
-      o: identity,
-      t: String,
     },
   }
   try {
@@ -100,7 +129,7 @@ async function withEditor(changes, test) {
       },
     })
     const render = scope.run(() => page.setup({}))
-    load({ kind: 'event', id: event.id })
+    load(query)
     await nextTick()
     const get = (css, attr = 'value', index) => render()[binding(css, attr, index)]
     const input = (css, value) => get(css, 'bindinput')({ detail: { value } })
@@ -209,6 +238,266 @@ for (const changes of [{ authorId: 'other' }, { cancelled: true }, { startsAt: m
     assert.equal(get('publish', 'bindtap'), undefined)
   })
 }
+
+const create = { kind: 'event' }
+await withEditor(
+  {},
+  async ({ get, input, save, calls }) => {
+    input('headline', '深夜观星')
+    input('event-location', '湖边')
+    get('time', 'bindchange')({ detail: { value: '23:00' } })
+    assert.equal(get('finish-time'), '01:00')
+    const start = get('date')
+    const next = get('finish-day')
+    assert.equal(Date.parse(next) - Date.parse(start), day)
+    get('finish-day', 'bindchange')({ detail: { value: start } })
+    await save()
+    assert.equal(calls.length, 0, 'end must follow start')
+    get('finish-day', 'bindchange')({ detail: { value: next } })
+    get('template-toggle', 'bindtap')()
+    const choices = get('template-option', 'wx:for')
+    assert.equal(choices.length, 9)
+    await choices[1][binding('template-option', 'bindtap')]()
+    await save()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].type, 'createEvent')
+    assert.equal(calls[0].program.template, '运动户外')
+    assert.equal(calls[0].program.endsAt - calls[0].startsAt, 7200000)
+    assert.equal(calls[0].program.blocks[0].type, 'agenda')
+  },
+  create,
+)
+
+const program = {
+  template: '小组讨论',
+  endsAt: event.startsAt + 5400000,
+  blocks: [{ type: 'quote', text: '欢迎参加' }],
+  rules: {
+    mode: 'invite',
+    minimum: 2,
+    roster: 'participants',
+    waitlist: true,
+    invitees: ['private-invitee'],
+    roles: [],
+    questions: [],
+  },
+}
+await withEditor({ program }, async ({ get, input, save, calls }) => {
+  input('headline', '活动草稿')
+  get('save-draft', 'bindtap')()
+  get('template-toggle', 'bindtap')()
+  await get('save-template', 'bindtap')()
+  assert.equal(storage.size, 2)
+  for (const value of storage.values()) assert.doesNotMatch(value, /private-invitee|access=|集合后线下付款/)
+  input('headline', '编辑中')
+  await get('restore-draft', 'bindtap')()
+  assert.equal(get('headline'), '活动草稿')
+  await save()
+  assert.equal(calls[0].type, 'editEventProgram')
+  assert.deepEqual(calls[0].program, program)
+  assert.equal(storage.size, 1, 'publishing clears the restored draft, not the template')
+})
+await withEditor(
+  {},
+  async ({ get }) => {
+    get('template-toggle', 'bindtap')()
+    assert.equal(get('template-item', 'wx:for').length, 0, 'private templates are scoped to the member')
+  },
+  create,
+  'another',
+)
+await withEditor(
+  {},
+  async ({ get, save, calls }) => {
+    get('template-toggle', 'bindtap')()
+    const [saved] = get('template-item', 'wx:for')
+    await saved[binding('personal-template', 'bindtap')]()
+    assert.equal(get('headline'), '活动草稿')
+    assert.equal(get('pay-note'), '')
+    assert.equal(get('tile', 'wx:for').length, 0)
+    get('fee-free', 'bindtap')()
+    await save()
+    assert.equal(calls.length, 0, 'reusing an invitation template requires selecting new recipients')
+  },
+  create,
+)
+await withEditor(
+  { program },
+  async ({ get, save, calls }) => {
+    assert.equal(get('headline'), event.title)
+    assert.equal(get('pay-note'), '')
+    assert.equal(get('tile', 'wx:for').length, 0)
+    get('fee-free', 'bindtap')()
+    await save()
+    assert.equal(calls.length, 0, 'the original invitation list is never copied')
+  },
+  { kind: 'event', copy: event.id },
+)
+await withEditor(
+  { authorId: 'another' },
+  ({ get }) => {
+    assert.ok(!get('composer', 'wx:if'))
+  },
+  { kind: 'event', copy: event.id },
+)
+
+storage.clear()
+await withEditor({}, ({ input }) => input('headline', '返回后恢复'), create)
+assert.equal(storage.size, 1, 'leaving an unfinished event stores a recovery draft')
+await withEditor(
+  {},
+  async ({ get, input, save, calls }) => {
+    input('headline', '区分两次创建')
+    input('event-location', '书房')
+    await save()
+    assert.equal(calls.length, 1)
+  },
+  create,
+)
+assert.equal(storage.size, 1, 'publishing another event cannot discard an unopened draft')
+await withEditor(
+  {},
+  async ({ get }) => {
+    await get('restore-draft', 'bindtap')()
+    assert.equal(get('headline'), '返回后恢复')
+    await get('clear-draft', 'bindtap')()
+  },
+  create,
+)
+assert.equal(storage.size, 0, 'a cleared draft stays cleared when leaving')
+
+await withEditor(
+  {},
+  async ({ get, input }) => {
+    const [eventKind] = get('kind', 'wx:for')
+    eventKind[binding('kind', 'bindtap')]()
+    await nextTick()
+    input('headline', '从话题切到活动')
+  },
+  { kind: 'topic' },
+)
+assert.equal(storage.size, 1, 'first switch to event enables recovery')
+await withEditor(
+  {},
+  async ({ get }) => {
+    await get('restore-draft', 'bindtap')()
+    assert.equal(get('headline'), '从话题切到活动')
+    await get('clear-draft', 'bindtap')()
+  },
+  create,
+)
+
+await withEditor({ program }, async ({ get, save, calls, state }) => {
+  const rules = {
+    ...program.rules,
+    invitees: ['private-invitee', 'new-guest'],
+    questions: [{ type: 'text', label: '问题', required: false }],
+  }
+  get('event-rules-editor', 'bindchange')(rules)
+  state.entries = [{ ...event, program, attendees: ['private-invitee'], admission: { locked: true } }]
+  await nextTick()
+  await save()
+  assert.deepEqual(
+    calls[0].program.rules.invitees,
+    rules.invitees,
+    'first signup preserves editable invitations',
+  )
+  assert.deepEqual(calls[0].program.rules.questions, [], 'the original questionnaire is locked')
+})
+
+const storedTemplates = () =>
+  JSON.parse([...storage.entries()].find(([key]) => key.endsWith(':templates'))[1])
+const namedTemplate = async (editor, name, title) => {
+  editor.input('template-input', name)
+  editor.input('headline', title)
+  await editor.get('save-template', 'bindtap')()
+}
+await withEditor(
+  {},
+  async (first) => {
+    first.get('template-toggle', 'bindtap')()
+    await withEditor(
+      {},
+      async (second) => {
+        second.get('template-toggle', 'bindtap')()
+        await namedTemplate(first, '散步', '周四')
+        await namedTemplate(second, '骑行', '周末')
+        assert.deepEqual(
+          storedTemplates().map((item) => item.name),
+          ['骑行', '散步'],
+          'merge disjoint concurrent saves',
+        )
+        await namedTemplate(second, '散步', '周五')
+        const [stale] = first.get('template-item', 'wx:for')
+        await stale[binding('delete-template', 'bindtap')]()
+        assert.equal(
+          storedTemplates()[0].content.title,
+          '周五',
+          'stale delete must not remove a newer template',
+        )
+        const [current] = first.get('template-item', 'wx:for')
+        await current[binding('delete-template', 'bindtap')]()
+        await namedTemplate(second, '散步', '周六')
+        assert.deepEqual(
+          storedTemplates().map((item) => item.name),
+          ['骑行'],
+          'stale overwrite must not resurrect a deleted template',
+        )
+      },
+      create,
+    )
+  },
+  create,
+)
+storage.clear()
+
+function exerciseBlocks() {
+  let component
+  const markup = read('components/EventComposer.wxml').match(/<[\w-]+\b[^>]*>/g)
+  const key = (css, attr = 'bindtap') => binding(css, attr, 0, markup)
+  const modules = {
+    ...libraries,
+    '../common/vendor.js': vendor,
+    '../lib/store.js': { state: { members: [] } },
+  }
+  runInNewContext(read('components/EventComposer.js'), {
+    wx: { createComponent: (value) => (component = value) },
+    require(id) {
+      assert.ok(Object.hasOwn(modules, id), id)
+      return modules[id]
+    },
+  })
+  const props = reactive({ blocks: [], photos: ['first', 'second'] })
+  const render = component.setup(props, {
+    emit: (type, blocks) => {
+      assert.equal(type, 'change')
+      props.blocks = blocks
+    },
+  })
+  function add(type) {
+    render(props)[key('add-block')]()
+    const choices = render(props)[key('block-option', 'wx:for')]
+    const i = Object.keys(libraries['../lib/eventTemplates.js'].blockNames).indexOf(type)
+    choices[i][key('block-option')]()
+  }
+  const at = (index) => render(props)[key('event-block', 'wx:for')][index]
+  const row = (index) => at(0)[key('item-pair', 'wx:for')][index]
+  add('agenda')
+  at(0)[key('add-row')]()
+  row(1)[key('row-label', 'bindinput')]({ detail: { value: '第一站' } })
+  row(1)[key('row-value', 'bindinput')]({ detail: { value: '集合' } })
+  row(0)[key('remove-row')]()
+  assert.equal(props.blocks[0].items[0].text, '集合')
+  add('image')
+  at(1)[key('picture', 'wx:for')][0][key('picture')]()
+  at(1)[key('move-up')]()
+  assert.equal(props.blocks[0].image, 0)
+  at(0)[key('move-down')]()
+  at(1)[key('remove-block')]()
+  assert.equal(props.blocks.length, 1)
+  assert.equal(props.blocks[0].items[0].label, '第一站')
+}
+exerciseBlocks()
 console.log(
-  'PASS compiled WeChat event editing, original photos and dates, fee and capacity locks, conflicts and access',
+  'PASS compiled WeChat event editing, original photos and dates, locks, conflicts, cross-day events, templates and private draft recovery',
 )

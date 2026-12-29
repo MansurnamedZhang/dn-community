@@ -22,7 +22,7 @@
           class="export"
           role="button"
           tabindex="0"
-          :title="'导出我发起或已报名且尚未开始的全部 ' + schedule.length + ' 场活动（.ics）'"
+          :title="'导出我发起或已报名且尚未结束的全部 ' + schedule.length + ' 场活动（.ics）'"
           @click="exportSchedule"
           @keydown.enter.space.prevent="exportSchedule"
         >
@@ -89,18 +89,19 @@
             class="event-main"
             role="button"
             tabindex="0"
-            :aria-label="
-              '查看活动详情，' + item.title + '，' + eventTime(item.startsAt!) + '，' + status(item)
-            "
+            :aria-label="'查看活动详情，' + item.title + '，' + eventRange(item) + '，' + status(item)"
             @click="detail(item.id)"
             @keydown.enter.space.prevent="detail(item.id)"
           >
             <view class="photo">
               <SmartCover :src="cover(item)" :eager="i < 4" />
+              <text v-if="item.program && item.program.template !== '自由活动'" class="template-label cut">
+                {{ item.program.template }}
+              </text>
             </view>
             <div class="description">
               <div class="meta">
-                <span>{{ eventTime(item.startsAt!) }}</span>
+                <span>{{ eventRange(item) }}</span>
                 <span class="state" :data-status="status(item)">
                   {{ status(item) }}
                 </span>
@@ -119,7 +120,7 @@
                 <div class="attendance">
                   <span class="sep" />
                   <WebIcon name="users" :size="15" />
-                  <span>{{ item.attendees.length }} / {{ item.capacity }} 人</span>
+                  <span>{{ attendeeCount(item) }} / {{ item.capacity }} 人</span>
                 </div>
               </div>
             </div>
@@ -169,9 +170,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { calendarTitle, monthStart } from '@/lib/calendar'
-import { active, cover, events, myEvents, status } from '@/lib/events'
+import {
+  active,
+  attendeeCount,
+  canApply,
+  cover,
+  eventRange,
+  events,
+  lastEventDay,
+  myEvents,
+  status,
+} from '@/lib/events'
 import { categories, type Entry } from '@/lib/model'
-import { dayKey, detail, eventTime, go, member, now, state } from '@/lib/store'
+import { dayKey, detail, go, member, now, state } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
 import ShareTrigger from '@/components/ShareTrigger.vue'
@@ -195,7 +206,9 @@ const dateLabel = computed(() => {
   return monthFilter.value === undefined ? '' : calendarTitle(month.value, true)
 })
 const mine = (e: Entry) => e.authorId === state.me.id || e.attendees.includes(state.me.id)
-const schedule = computed(() => myEvents.value.filter(active).sort((a, b) => a.startsAt! - b.startsAt!))
+const schedule = computed(() =>
+  myEvents.value.filter((e) => mine(e) && active(e)).sort((a, b) => a.startsAt! - b.startsAt!),
+)
 const launch = () => go('/pages/write?kind=event')
 
 function clearDate() {
@@ -240,44 +253,44 @@ watch(
 // Both past and upcoming dates are selectable. Choosing a day switches the time range.
 const candidates = computed(() =>
   (mode.value === '我参与的' ? myEvents.value : events.value).filter(
-    (e) => (!category.value || e.category === category.value) && (!openOnly.value || status(e) === '报名中'),
+    (e) => (!category.value || e.category === category.value) && (!openOnly.value || canApply(e)),
   ),
 )
 // A date and its activity count must use the same set of items. Past and
 // upcoming events can coexist today, so respect the current tab for today.
-const dated = computed(() =>
-  candidates.value.filter(
-    (e) =>
-      !e.cancelled &&
-      (mode.value === '我参与的' ||
-        dayKey(e.startsAt!) !== today.value ||
-        (mode.value === '近期' ? active(e) : !active(e))),
-  ),
-)
+function matchesDay(e: Entry, key: number) {
+  return (
+    !e.cancelled &&
+    dayKey(e.startsAt!) <= key &&
+    key <= lastEventDay(e) &&
+    (mode.value === '我参与的' || key !== today.value || (mode.value === '近期' ? active(e) : !active(e)))
+  )
+}
 const marks = computed(() => {
   const days = new Map<number, { count: number; mine: boolean }>()
-  for (const e of dated.value) {
-    const key = dayKey(e.startsAt!)
-    const mark = days.get(key) ?? { count: 0, mine: false }
-    mark.count++
-    mark.mine ||= mine(e)
-    days.set(key, mark)
+  for (const e of candidates.value) {
+    const last = lastEventDay(e)
+    for (let key = dayKey(e.startsAt!); key <= last; key++) {
+      if (!matchesDay(e, key)) continue
+      const mark = days.get(key) ?? { count: 0, mine: false }
+      mark.count++
+      mark.mine ||= mine(e)
+      days.set(key, mark)
+    }
   }
   return days
 })
 const visible = computed(() => {
   const list = candidates.value
-  if (day.value !== undefined) {
-    return dated.value
-      .filter((e) => dayKey(e.startsAt!) === day.value)
-      .sort((a, b) => a.startsAt! - b.startsAt!)
+  const selected = day.value
+  if (selected !== undefined) {
+    return list.filter((e) => matchesDay(e, selected)).sort((a, b) => a.startsAt! - b.startsAt!)
   }
   const start = monthFilter.value
   const end = start === undefined ? Infinity : monthStart(start, 1)
   return list
     .filter((e) => {
-      const key = dayKey(e.startsAt!)
-      if (start !== undefined && (key < start || key >= end)) return false
+      if (start !== undefined && (lastEventDay(e) < start || dayKey(e.startsAt!) >= end)) return false
       return mode.value === '我参与的' || (mode.value === '近期' ? active(e) : !active(e))
     })
     .sort((a, b) => {
@@ -318,6 +331,7 @@ function exportSchedule() {
       'UID:' + escape(item.id) + '@' + location.hostname,
       'DTSTAMP:' + created,
       'DTSTART:' + stamp(item.startsAt!),
+      ...(item.program ? ['DTEND:' + stamp(item.program.endsAt)] : []),
       'SUMMARY:' + escape((item.hidden ? '【已下架】' : '') + item.title),
       'LOCATION:' + escape(item.location ?? ''),
       'END:VEVENT',
@@ -531,6 +545,7 @@ function exportSchedule() {
   background: #f8faf9;
 }
 .photo {
+  position: relative;
   overflow: hidden;
   width: 26%;
   max-width: 166px;
@@ -538,6 +553,17 @@ function exportSchedule() {
   flex: none;
   border-radius: 12px;
   background: #edf2ef;
+}
+.template-label {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  padding: 3px 8px;
+  color: #fff;
+  background: rgba(13, 49, 37, 0.8);
+  border-radius: 6px;
+  font-size: 12px;
 }
 .description {
   min-width: 0;
@@ -558,11 +584,15 @@ function exportSchedule() {
   background: #f0f3f2;
   border-radius: 6px;
 }
-.state[data-status='报名中'] {
+.state[data-status='报名中'],
+.state[data-status='可申请'],
+.state[data-status='进行中'] {
   color: #126b50;
   background: #edf7f0;
 }
-.state[data-status='已报名'] {
+.state[data-status='已报名'],
+.state[data-status='待确认'],
+.state[data-status='可候补'] {
   background: #fcf2df;
   color: #946228;
 }

@@ -9,6 +9,7 @@ import { openDatabase } from './database.mjs'
 import { ApiError, check } from './input.mjs'
 import { seedData } from './seed.mjs'
 import { dueReminders } from './reminders.mjs'
+import { sweepAdmissions } from './event-program.mjs'
 
 const webRoot = resolve(import.meta.dirname, '../dist/build/h5')
 const weixinProject = resolve(import.meta.dirname, '../dist/build/mp-weixin/project.config.json')
@@ -159,6 +160,7 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
   const remind = () => {
     try {
       dueReminders(sql)
+      sql.transaction(true, () => sweepAdmissions(sql))
     } catch (error) {
       console.error('活动提醒写入失败', error)
     }

@@ -7,6 +7,7 @@ import { computed, effectScope, ref, unref, watch } from 'vue'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { runtimeSite } from './runtime.mjs'
 import { weixinFixture } from './weixin-fixture.mjs'
+import { requiresApplication } from '../src/lib/model.ts'
 
 // Resolve the generated WXML event key so the test exercises the compiled button,
 // including its emitted payload, without depending on the compiler's short names.
@@ -42,6 +43,7 @@ function componentTap(name, button, props, store, emit, available = true) {
     ['../common/vendor.js', vendor],
     ['../lib/store.js', store],
     ['../lib/money.js', money],
+    ['../lib/events.js', { advancedSignup: (e) => !!e.program && requiresApplication(e.program.rules) }],
     ['../lib/weixinImage.js', {}],
   ])
   let component

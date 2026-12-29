@@ -3,12 +3,21 @@ import { insertMember, insertComment, insertEntry, insertNotice, snapshot } from
 import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, sessionHash } from './access.mjs'
 import { check, text, profile, publication } from './input.mjs'
 import { hideMemberListings, listingAction } from './listings.mjs'
-import { beginAttendance, membershipChanged } from './chat.mjs'
+import { membershipChanged } from './chat.mjs'
 import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
 import { checkEventVersion, editEvent, lockEventFee, setEventHidden } from './event-management.mjs'
 import { isAvatar } from '../src/lib/avatars.ts'
-import { saveFee, reserveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
+import { saveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
+import { saveProgram, readProgram } from './event-content.mjs'
+import {
+  announceInvitations,
+  checkDirectJoin,
+  handleEnrollment,
+  takeSeat,
+  reconcileEvent,
+  removeApplications,
+} from './event-program.mjs'
 
 export { authorizeSession } from './access.mjs'
 
@@ -173,6 +182,7 @@ function cancelEvent(sql, event, actor) {
   recipients.delete(actor.id)
   sql.run('UPDATE entries SET cancelled=1 WHERE id=?', event.id)
   closeFees(sql, event.id, Date.now())
+  reconcileEvent(sql, event.id, Date.now())
   const fee = sql.get('SELECT 1 FROM event_fees WHERE entryId=?', event.id)
   const message = `活动「${event.title}」已取消` + (fee ? '，已转账请与发起人核对线下退款' : '')
   for (const [id, detach] of recipients) notify(sql, id, message, detach ? undefined : event.id)
@@ -188,21 +198,20 @@ function registration(sql, me, input, event, now) {
   if (action === 'cancel') return cancelEvent(sql, event, me)
   if (action === 'join') {
     check(!event.hidden, '活动已下架，暂停新报名', 409)
+    checkDirectJoin(sql, event.id)
     check(now < event.deadline, '报名已截止', 409)
     const joined = sql.get('SELECT 1 FROM attendees WHERE entryId=? AND userId=?', event.id, me.id)
     check(!joined, '你已报名，请勿重复报名', 409)
     const { count } = sql.get('SELECT COUNT(*) AS count FROM attendees WHERE entryId=?', event.id)
     check(count < event.capacity, '活动名额已满', 409)
-    reserveFee(sql, event, me, input, now)
-    sql.run('INSERT INTO attendees VALUES(?,?)', event.id, me.id)
-    lockEventFee(sql, event.id)
-    beginAttendance(sql, event.id, me.id)
+    takeSeat(sql, event, me, input, now)
   } else {
     releaseUnpaid(sql, event, me, input)
     const result = sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, me.id)
     check(result.changes, '你尚未报名', 409)
     lockEventFee(sql, event.id)
   }
+  reconcileEvent(sql, event.id, now)
   if (me.id !== event.authorId) {
     const verb = action === 'join' ? '报名了' : '退出了'
     notify(sql, event.authorId, `${me.name} ${verb}活动「${event.title}」`, event.id)
@@ -227,6 +236,7 @@ function setMembership(sql, me, input, now, shared) {
   else sql.run('DELETE FROM invites WHERE memberId=?', id)
   sql.run('DELETE FROM agent_keys WHERE userId=?', id)
   hideMemberListings(sql, id, now)
+  removeApplications(sql, id, now)
   sql.run('UPDATE sessions SET imageKey=randomblob(32) WHERE userId=?', id)
   for (const event of sql.all(
     'SELECT * FROM entries WHERE startsAt>? AND cancelled=0 AND authorId=?',
@@ -250,6 +260,7 @@ function setMembership(sql, me, input, now, shared) {
       id,
     )
     if (!held) sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, id)
+    reconcileEvent(sql, event.id, now)
     if (!event.cancelled)
       notify(
         sql,
@@ -392,12 +403,19 @@ function act(sql, me, input, shared) {
     case 'listingStatus':
     case 'listingContact':
       return listingAction(sql, me, input, now)
+    case 'createEvent':
     case 'createTopic':
     case 'create': {
       const { entry, uploads } = publication(input, me.id, now)
+      if (type === 'createEvent') check(entry.kind === 'event', '请选择活动')
       if (type === 'createTopic') check(entry.topic?.status, '请选择需要跟进的话题类型')
       insertEntry(sql, entry)
       saveFee(sql, entry, input)
+      if (type === 'createEvent' || input.program !== undefined) {
+        saveProgram(sql, entry, input, now)
+        announceInvitations(sql, entry.id, null, now)
+        reconcileEvent(sql, entry.id, now)
+      }
       if (entry.topic?.type === 'feedback') notifyFeedback(sql, entry, notify)
       for (const file of uploads) {
         sql.run('INSERT INTO images VALUES(?,?,?,?)', file.id, entry.id, file.mime, file.data)
@@ -407,10 +425,29 @@ function act(sql, me, input, shared) {
     case 'topicPin':
     case 'topicProgress':
       return handleTopic(sql, me, findEntry(sql, entryId), input, now, notify)
-    case 'editEvent':
-      return editEvent(sql, me, findEntry(sql, entryId), input, now, notify)
-    case 'setEventHidden':
-      return setEventHidden(sql, me, findEntry(sql, entryId), input, notify)
+    case 'editEventProgram':
+    case 'editEvent': {
+      const event = findEntry(sql, entryId)
+      const old = readProgram(sql, event.id)
+      // An edit can beat the deadline alarm. Expire requests under the old
+      // deadline before reopening registration in the same transaction.
+      if (old && event.deadline <= now) reconcileEvent(sql, event.id, now)
+      editEvent(sql, me, event, input, now, notify)
+      announceInvitations(sql, event.id, old, now)
+      reconcileEvent(sql, event.id, now)
+      return
+    }
+    case 'setEventHidden': {
+      const event = findEntry(sql, entryId)
+      setEventHidden(sql, me, event, input, notify)
+      reconcileEvent(sql, event.id, now)
+      return
+    }
+    case 'applyEvent':
+    case 'reviewEvent':
+    case 'withdrawEvent':
+    case 'confirmSeat':
+      return handleEnrollment(sql, me, findEntry(sql, entryId), input, now)
     case 'join':
     case 'leave':
     case 'cancel':
@@ -419,8 +456,12 @@ function act(sql, me, input, shared) {
     case 'confirmPayment':
     case 'resetPayment':
     case 'requestRefund':
-    case 'confirmRefund':
-      return handlePayment(sql, me, findEntry(sql, entryId), input, now, notify)
+    case 'confirmRefund': {
+      const event = findEntry(sql, entryId)
+      handlePayment(sql, me, event, input, now, notify)
+      reconcileEvent(sql, event.id, now)
+      return
+    }
     case 'like': {
       const entry = findEntry(sql, entryId)
       check(!entry.hidden, '活动已下架', 409)
