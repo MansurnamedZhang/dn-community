@@ -141,6 +141,8 @@ async function exercise() {
   await capture(a, '320-list', '.event-row', controls)
   await row.click()
   stage = 'hide with a private reason'
+  assert.equal(await a.locator('.detail .edit-event').count(), 0)
+  assert.equal(await h.locator('.detail .hide-event').count(), 0)
   await a.locator('.hide-event').click()
   await a.locator('.hide-reason textarea').fill(reason)
   const dialog = '.visibility-dialog, .hide-reason, .confirm-visibility, .dismiss-visibility'
@@ -240,6 +242,47 @@ async function exercise() {
       assert.ok(notices(state).some((text) => text.includes(updated) && text.includes('已恢复')))
     }
   }
+  stage = 'organizer with admin rights uses the event footer'
+  const own = await api('action', admin.token, {
+    type: 'create',
+    kind: 'event',
+    category: '兴趣生活',
+    title: '管理员发起的读书会',
+    location,
+    startsAt: Date.now() + 86400000,
+    deadline: Date.now() + 7200000,
+    capacity: 8,
+  })
+  await a.goto(site.origin + '/#/pages/detail?id=' + own.entryId)
+  const footer = a.locator('.story .actions .event-actions')
+  await footer.locator('.edit-event').waitFor()
+  for (const width of [320, 960, 1366]) {
+    await a.setViewportSize({ width, height: 860 })
+    await capture(
+      a,
+      width + '-actions',
+      '.edit-event',
+      '.story .actions, .event-actions, .event-actions button',
+    )
+    const boxes = await footer
+      .locator('uni-button')
+      .evaluateAll((buttons) => buttons.map((el) => el.getBoundingClientRect().toJSON()))
+    const [edit, hide, remove] = boxes
+    assert.equal(boxes.length, 3)
+    assert.ok(edit.right < hide.left && hide.right < remove.left)
+    assert.ok(boxes.every((box) => box.top === edit.top))
+    const bar = await a.locator('.story .actions').boundingBox()
+    assert.ok(Math.abs(remove.right - (bar.x + bar.width)) <= 1)
+    if (width >= 960) {
+      const discussion = await a.locator('.story .discuss').boundingBox()
+      assert.ok(Math.abs(discussion.y + discussion.height / 2 - (edit.top + edit.height / 2)) < 2)
+    }
+  }
+  await footer.locator('.delete-event').press('Enter')
+  await a.locator('.uni-modal').filter({ hasText: '删除活动' }).getByText('取消', { exact: true }).click()
+  await footer.locator('.hide-event').press('Space')
+  await a.locator('.dismiss-visibility').click()
+  assert.ok((await snapshot(admin)).entries.some((entry) => entry.id === own.entryId && !entry.hidden))
   assert.deepEqual(errors, [])
   console.log('PASS shared event search, hide, locked-fee edit, restore, visibility and notices')
 }

@@ -20,7 +20,12 @@
           <Avatar :user="member(entry.authorId)" :size="78" />
           <view class="identity">
             <view class="name"><MemberName :user="member(entry.authorId)" /></view>
-            <view class="hint">{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</view>
+            <view class="hint entry-time">
+              <text>{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
+              <text v-if="isEvent && entry.editedAt" class="updated">
+                更新于 {{ timeAgo(entry.editedAt) }}
+              </text>
+            </view>
           </view>
         </view>
         <view class="row share-tools">
@@ -58,33 +63,6 @@
           下架说明：{{ entry.hiddenReason }}
         </view>
         <view v-if="canEdit">修改后仍需管理员恢复上架。</view>
-      </view>
-      <view
-        v-if="isEvent && (entry.editedAt || canEdit || canModerate)"
-        class="row event-actions"
-        @keydown="buttonKeydown"
-      >
-        <text v-if="entry.editedAt" class="hint">更新于 {{ timeAgo(entry.editedAt) }}</text>
-        <button
-          v-if="canEdit"
-          class="edit-event"
-          role="button"
-          tabindex="0"
-          :disabled="busy"
-          @tap="editEvent"
-        >
-          编辑活动
-        </button>
-        <button
-          v-if="canModerate"
-          :class="hiddenEvent ? 'restore-event' : 'hide-event'"
-          role="button"
-          tabindex="0"
-          :disabled="busy"
-          @tap="openVisibility"
-        >
-          {{ hiddenEvent ? '恢复上架' : '下架活动' }}
-        </button>
       </view>
       <view v-if="entry.title" class="title headline">{{ entry.title }}</view>
       <view v-if="entry.body" class="copy">
@@ -125,7 +103,63 @@
           </button>
           <!-- #endif -->
         </view>
-        <view class="row tools">
+        <view
+          v-if="isEvent && canManage"
+          class="row event-actions"
+          @keydown="eventActionKey"
+          @keyup="eventActionKey"
+        >
+          <button
+            v-if="!mine && !hiddenEvent"
+            class="row event-report"
+            role="button"
+            tabindex="0"
+            :disabled="busy"
+            @tap="report('')"
+          >
+            举报
+          </button>
+          <button
+            v-if="canEdit"
+            class="row edit-event"
+            role="button"
+            tabindex="0"
+            :disabled="busy"
+            @tap="editEvent"
+          >
+            <DnIcon name="pencil" color="green" :size="30" />
+            编辑活动
+          </button>
+          <button
+            v-if="canModerate"
+            class="row"
+            :class="hiddenEvent ? 'restore-event' : 'hide-event'"
+            role="button"
+            tabindex="0"
+            :disabled="busy"
+            @tap="openVisibility"
+          >
+            <DnIcon
+              :name="hiddenEvent ? 'eye' : 'eye-off'"
+              :color="hiddenEvent ? 'green' : 'amber'"
+              :size="32"
+            />
+            {{ hiddenEvent ? '恢复上架' : '下架活动' }}
+          </button>
+          <view v-if="canEdit || canModerate" class="tool-divider" aria-hidden="true" />
+          <button
+            class="row delete-event"
+            role="button"
+            tabindex="0"
+            aria-label="删除活动"
+            :disabled="busy"
+            @tap="removeEntry"
+          >
+            <DnIcon name="trash-2" color="muted" :size="30" />
+            删除
+          </button>
+        </view>
+        <view v-else class="row tools">
           <text v-if="!mine && !hiddenEvent" @tap="report('')">举报</text>
           <text v-if="canManage" @tap="removeEntry">删除</text>
         </view>
@@ -559,6 +593,17 @@ function buttonKeydown(event: KeyboardEvent) {
   keyboardButton.onKeydown(event)
   // #endif
 }
+function eventActionKey(event: KeyboardEvent) {
+  // #ifdef H5
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  // uni.showModal confirms on Enter keyup. Consume that release before opening the dialog.
+  if (event.type === 'keyup') {
+    event.stopPropagation()
+    keyboardButton.onKeydown(event)
+  }
+  // #endif
+}
 function togglePin() {
   const item = entry.value
   if (item?.kind !== 'topic' || !admin.value || !state.me.active) return
@@ -786,6 +831,11 @@ async function submitReport() {
 .identity {
   margin-left: 6rpx;
 }
+.entry-time {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
 .snippet,
 .quote {
   white-space: nowrap;
@@ -839,7 +889,6 @@ async function submitReport() {
   margin-left: 0;
 }
 .event-hidden,
-.event-actions,
 .discussion-closed,
 .visibility-conflict {
   margin-top: 0.9em;
@@ -861,26 +910,48 @@ async function submitReport() {
   word-break: break-all;
   overflow-wrap: anywhere;
 }
-.event-actions {
+.event .actions {
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 12px;
 }
-.event-actions .hint {
-  margin-right: auto;
+.event-actions {
+  margin-left: auto;
+  gap: 6px;
+  color: #65736c;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.event-actions button {
+  justify-content: center;
+  gap: 5px;
+  padding: 0 10px;
+  min-height: 40px;
+  border-radius: 9px;
+  line-height: 1.4;
 }
 .edit-event,
-.hide-event,
 .restore-event {
   color: #126b50;
-  background: #edf6f1;
-  border-radius: 9px;
-  min-height: 40px;
-  line-height: 40px;
-  padding: 0 1em;
+  background: #eaf6ef;
+  font-weight: 600;
 }
 .hide-event {
-  color: #805011;
-  background: #fff5e5;
+  color: #925312;
+  background: #fff5e6;
+}
+.tool-divider {
+  height: 16px;
+  width: 1px;
+  margin: 0 3px;
+  background: #dfe6e1;
+}
+.event-actions .delete-event {
+  padding: 0 4px;
+}
+@media screen and (max-width: 359px) {
+  .event-actions button {
+    padding: 0 7px;
+  }
 }
 .visibility-conflict {
   color: #b7483c;
@@ -1116,9 +1187,38 @@ async function submitReport() {
 .save-entry.saved {
   color: #126b50;
 }
+.event-actions button {
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.event-actions button:focus-visible {
+  outline: 2px solid #3e9573;
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .event-actions .edit-event:hover,
+  .event-actions .restore-event:hover {
+    background: #d8efe3;
+  }
+  .event-actions .hide-event:hover {
+    background: #ffeac8;
+  }
+  .event-actions .event-report:hover,
+  .event-actions .delete-event:hover {
+    color: #ad3933;
+    background: #fff0ef;
+  }
+}
 @media (max-width: 959px) {
   .save-entry {
     padding: 12rpx 8rpx;
+  }
+  .event .save-entry {
+    margin-left: 18rpx;
+  }
+  .event .save-entry .desktop {
+    display: inline;
   }
   .actions {
     flex-wrap: wrap;
@@ -1160,6 +1260,10 @@ async function submitReport() {
     font-size: 13px;
     font-weight: 400;
     color: #72827a;
+  }
+  .updated::before {
+    content: '·';
+    margin-right: 8px;
   }
   .section-title {
     font-size: 18px;
@@ -1204,6 +1308,14 @@ async function submitReport() {
     margin-top: 24px;
     padding-top: 12px;
     font-size: 14px;
+  }
+  .event-actions {
+    gap: 8px;
+  }
+  .event-actions button {
+    min-height: 34px;
+    gap: 6px;
+    padding: 0 12px;
   }
   .action {
     align-items: center;
@@ -1400,6 +1512,23 @@ async function submitReport() {
   .unavailable .secondary {
     margin: auto;
     max-width: 260px;
+  }
+}
+@media screen and (min-width: 960px) and (max-width: 1080px) {
+  .event .actions > .row:first-child {
+    margin-left: -4px;
+    gap: 2px;
+  }
+  .event .action {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+  .event-actions {
+    gap: 6px;
+  }
+  .event-actions button {
+    gap: 4px;
+    padding: 0 7px;
   }
 }
 @media screen and (min-width: 960px) and (min-height: 760px) {
