@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { listingCategories } from '../src/lib/model.ts'
-import { check, image, text } from './input.mjs'
-import { signImage } from './image-access.mjs'
+import { check, text } from './input.mjs'
+import { replacementImages, signImage } from './image-access.mjs'
 
 // Older servers read entries and images unconditionally. Keep listings outside both tables.
 export const listingSchema = `
@@ -49,30 +49,6 @@ export function hideMemberListings(sql, memberId, now) {
   )
 }
 
-function listingImages(sql, authorId, now, images, previous) {
-  check(Array.isArray(images) && images.length <= 3, '最多上传 3 张图片')
-  const removed = new Set(previous)
-  const uploads = []
-  const paths = images.map((value) => {
-    if (typeof value === 'string' && value.startsWith('/api/images/')) {
-      const match = /^(\/api\/images\/[a-f0-9]{48})\?access=(\d{1,16})\.[a-f0-9]{64}$/.exec(value)
-      check(match && removed.delete(match[1]), '只能保留此条目中已有的图片，且不能重复')
-      const session = sql.get(
-        'SELECT rowid, imageKey FROM sessions WHERE rowid=? AND userId=? AND expires>?',
-        match[2],
-        authorId,
-        now,
-      )
-      check(session && signImage(session, match[1]) === value, '图片访问凭证无效，请刷新页面')
-      return match[1]
-    }
-    const upload = image(value)
-    uploads.push(upload)
-    return '/api/images/' + upload.id
-  })
-  return { paths: JSON.stringify(paths), removed, uploads }
-}
-
 function saveListing(sql, me, input, now, current) {
   const title = text(input.title, '标题', 60)
   const body = text(input.body, '介绍', 2000)
@@ -85,7 +61,7 @@ function saveListing(sql, me, input, now, current) {
   )
   const previous = current ? JSON.parse(current.images) : []
   check(!previous.length || input.images !== undefined, '请确认需要保留的图片')
-  const { paths, uploads, removed } = listingImages(sql, me.id, now, images, previous)
+  const { paths, uploads, removed } = replacementImages(sql, me.id, now, images, previous)
   const entryId = current?.id ?? randomUUID()
   if (current) {
     sql.run(

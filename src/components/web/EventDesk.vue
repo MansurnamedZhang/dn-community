@@ -124,7 +124,7 @@
               </div>
             </div>
           </div>
-          <div class="event-actions">
+          <div v-if="!item.hidden" class="event-actions">
             <button
               class="save"
               role="button"
@@ -169,7 +169,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { calendarTitle, monthStart } from '@/lib/calendar'
-import { active, cover, events, status, upcoming } from '@/lib/events'
+import { active, cover, events, myEvents, status } from '@/lib/events'
 import { categories, type Entry } from '@/lib/model'
 import { dayKey, detail, eventTime, go, member, now, state } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
@@ -195,7 +195,7 @@ const dateLabel = computed(() => {
   return monthFilter.value === undefined ? '' : calendarTitle(month.value, true)
 })
 const mine = (e: Entry) => e.authorId === state.me.id || e.attendees.includes(state.me.id)
-const schedule = computed(() => upcoming.value.filter(mine))
+const schedule = computed(() => myEvents.value.filter(active).sort((a, b) => a.startsAt! - b.startsAt!))
 const launch = () => go('/pages/write?kind=event')
 
 function clearDate() {
@@ -239,11 +239,8 @@ watch(
 
 // Both past and upcoming dates are selectable. Choosing a day switches the time range.
 const candidates = computed(() =>
-  events.value.filter(
-    (e) =>
-      (!category.value || e.category === category.value) &&
-      (!openOnly.value || status(e) === '报名中') &&
-      (mode.value !== '我参与的' || mine(e)),
+  (mode.value === '我参与的' ? myEvents.value : events.value).filter(
+    (e) => (!category.value || e.category === category.value) && (!openOnly.value || status(e) === '报名中'),
   ),
 )
 // A date and its activity count must use the same set of items. Past and
@@ -321,7 +318,7 @@ function exportSchedule() {
       'UID:' + escape(item.id) + '@' + location.hostname,
       'DTSTAMP:' + created,
       'DTSTART:' + stamp(item.startsAt!),
-      'SUMMARY:' + escape(item.title),
+      'SUMMARY:' + escape((item.hidden ? '【已下架】' : '') + item.title),
       'LOCATION:' + escape(item.location ?? ''),
       'END:VEVENT',
     )

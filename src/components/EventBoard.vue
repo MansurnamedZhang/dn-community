@@ -8,7 +8,7 @@
       </button>
     </view>
     <view class="panel calendar">
-      <Schedule :selected="day" @select="selectDay" @month-change="showMonth" />
+      <Schedule :selected="day" :personal="mode === 1" @select="selectDay" @month-change="showMonth" />
     </view>
     <view class="row filters">
       <view
@@ -24,7 +24,7 @@
     <view class="event panel tap" v-for="(item, i) in visible" :key="item.id" @tap="detail(item.id)">
       <view class="photo">
         <SmartCover :src="cover(item)" :eager="i < 3" />
-        <view v-if="!item.cancelled" class="event-share">
+        <view v-if="!item.cancelled && !item.hidden" class="event-share">
           <ShareTrigger :item="item" icon-only tone="white" />
         </view>
       </view>
@@ -70,11 +70,10 @@
 </template>
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { eventTime, member, state, dayKey, detail, go, now } from '@/lib/store'
+import { eventTime, member, dayKey, detail, go, now } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
-import { active, events, upcoming, cover, status } from '@/lib/events'
+import { active, events, myEvents, upcoming, cover, status } from '@/lib/events'
 import { monthStart } from '@/lib/calendar'
-import type { Entry } from '@/lib/model'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import MemberName from '@/components/MemberName.vue'
 import DnIcon from './Icon.vue'
@@ -99,18 +98,16 @@ function selectDay(key?: number) {
   day.value = key
   if (mode.value !== 1 && key !== undefined) mode.value = key < dayKey(now.value) ? 2 : 0
 }
-const mine = (e: Entry) => e.attendees.includes(state.me.id) || e.authorId === state.me.id
 const visible = computed(() => {
+  const scope = mode.value === 1 ? myEvents.value : events.value
   if (day.value !== undefined)
-    return events.value
-      .filter((e) => dayKey(e.startsAt!) === day.value && !e.cancelled && (mode.value !== 1 || mine(e)))
+    return scope
+      .filter((e) => dayKey(e.startsAt!) === day.value && !e.cancelled)
       .sort((a, b) => a.startsAt! - b.startsAt!)
   const list =
     mode.value === 0
       ? upcoming.value
-      : events.value
-          .filter((e) => (mode.value === 1 ? mine(e) : !active(e)))
-          .sort((a, b) => b.startsAt! - a.startsAt!)
+      : scope.filter((e) => mode.value === 1 || !active(e)).sort((a, b) => b.startsAt! - a.startsAt!)
   const start = month.value
   if (start === undefined) return list
   const end = monthStart(start, 1)

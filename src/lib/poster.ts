@@ -61,7 +61,7 @@ export function makePoster(
 ): PosterContent | undefined {
   if (!viewer || !item || item.id !== target.id || ('kind' in item ? item.kind : 'listing') !== target.kind)
     return
-  if ('kind' in item ? item.cancelled : item.status !== 'active') return
+  if ('kind' in item ? item.cancelled || item.hidden : item.status !== 'active') return
   // The URL always comes from shareUrl. Refuse to render a mismatched link or added credentials.
   if (
     !/^(?:https:\/\/[a-z0-9.-]+(?::\d+)?|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)\/#\//i.test(url) ||

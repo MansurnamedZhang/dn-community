@@ -6,9 +6,9 @@
 - 管理员可通过 invite {memberId} 为在册的受邀成员签发登录码。图片读取需要使用接口返回的完整签名链接，停用、登录码换取新身份或注销都会使旧地址失效。删除原评论后其回复保留 replyTo='deleted'，已移除原文对应的消息保留 removed=true。
 - GET /api/state 及 POST /api/action 均用 Authorization: Bearer <token>。登录成功返回 {token,state}，状态查询和除聊天外的操作成功返回 {state,entryId?,commentId?,invite?,contact?}。错误为非 2xx 且 {error:中文信息}，会话过期 401。停用成员只能读自己的 me 及空列表。隐藏管理字段和其他人的通知。
 - POST /api/action 发送 {type,...参数}。create {kind,category,title,body,images,startsAt?,deadline?,location?,capacity?}，note 可空标题，event 可空正文，topic 标题及正文必填。最多 3 张图，每张 JPEG/PNG/WebP 的 data URL，小于 1.5MB，总 JSON 至多 7MB。活动名额按报名人数计，发起人不自动报名，截止不晚于开始。创建返回 entryId。
-- 免费活动参加 join、退出 leave、发起人取消活动 cancel、切换点赞 like、作者删除 remove 均传 {entryId}。comment {entryId,body,replyTo?}、removeComment {commentId}、report {entryId,commentId?,reason}。
+- 免费报名 `join`、取消活动 `cancel` 和删除活动 `remove` 均传 `{entryId,version}`，版本见[活动管理](#活动管理)。退出 `leave`、切换点赞 `like` 传 `{entryId}`。comment {entryId,body,replyTo?}、removeComment {commentId}、report {entryId,commentId?,reason}。
 - 资料 profile {name,bio,avatar,tags,offer,seek,keepAvatar?}，avatar 是 1 至 40 的整数，编号 1 至 10 沿用原图。完整清单见 `src/lib/avatars.ts`。未主动换头像时可传 `keepAvatar: true` 保留服务端最新的有效头像，避免覆盖其他设备上的修改。read {} 仅标记本人的站内通知已读，聊天按会话单独标记。
-- 管理员操作 announcement {text}、membership {memberId,active}、invite {} 返回一次性 invite、resolve {reportId,remove:boolean}，remove 为真时移除被举报帖子或评论。管理员也可 remove/removeComment/cancel。停用会取消其发起的未开始活动并下架其橱窗。未来报名中的免费和未付款名额立即释放，已报转账及已收款的名额待核实或退款后释放。
+- 管理员操作 announcement {text}、membership {memberId,active}、invite {} 返回一次性 invite、resolve {reportId,remove:boolean,version?}，remove 为真时移除被举报帖子或评论。管理员也可 remove/removeComment/cancel。停用会取消其发起的未开始活动并下架其橱窗。未来报名中的免费和未付款名额立即释放，已报转账及已收款的名额待核实或退款后释放。
 - 本地 UI 通过 src/lib/store.ts 的 state (reactive Snapshot)、act(type, params?) => Promise<Result|null>、login(params) => Promise<boolean>、logout()、refresh()、member(id) => Member、detail(entryId)、person(memberId)、go('/pages/...')、back()、toast(message)、confirm(title, content?) => Promise<boolean>、timeAgo(ms)、eventTime(ms)、img(src) 使用。act 统一提示失败、更新 state；下游不要重复提示错误。账号切换应回到主页。页面采用原生导航栏，主页面自定义导航。
 
 ## 成员马甲
@@ -16,6 +16,13 @@
 在册管理员可通过 `setBadge {memberId, version, badge}` 设置在册普通成员的马甲。传入 `badge: {label, tone}` 设置或替换，传入 `badge: null` 撤销。名称去除首尾空白后最多 6 个字，配色为 `blue`、`amber`、`violet` 或 `rose`。管理员标识由 `role` 和在册状态决定。个人资料编辑和 Agent 都不能更改马甲或管理权限。
 
 成员快照的 `me` 和 `members` 按需包含 `badge`。管理员看到的成员记录还包含 `badgeVersion`，未设置过时按 0 处理。提交时传入打开编辑器时的版本，冲突返回 409。撤销和停用会清除马甲并保留更新后的版本。历史帖子与消息按成员编号展示当前身份。原昵称、对外分享和已存的聊天正文保持原样。
+
+## 活动管理
+
+- `editEvent {entryId,version,title,body,category,location,startsAt,deadline,capacity,images?,feeFen?,payNote?}` 仅发起人可用，修改原记录。开始或取消后不能再编辑。可沿用已经过去的原报名截止时间，新截止时间须在未来且不晚于开始。容量至少为当前占位数，含等待退款的席位。图片可保留该活动已有的本人签名原图或上传新图，省略时保留原列表。
+- `setEventHidden {entryId,version,hidden,reason?}` 仅在册管理员可用。下架说明最多 120 字，仅发起人和管理员可见。下架与恢复均保留活动编号、群聊、原报名和账单。下架期间修改不会自动恢复。已取消的活动不能恢复上架。
+- 快照中 `eventVersion` 缺省为 0，每次实际编辑或切换展示状态递增。将快照中的 `eventVersion` 作为 `version` 传入。编辑和上下架必须提供版本。报名、取消、删除活动以及通过举报移除活动时，省略版本按 0 处理。版本过期返回 409，请重新读取并确认最新安排。修改后 `editedAt` 为毫秒时间，`hidden` 表示暂停展示，`hiddenReason` 保存整改说明。首次报名后发起人可见 `feeLocked`，费用与收款说明锁定。即使所有人都已退出或退款，服务端也会保留锁定状态。
+- 下架后仅在册管理员、发起人、仍占位的报名人和有待结算款项的本人可见详情。退出后不再提供活动图片和公开讨论。已完成退款的人通过个人快照 `eventRefunds` 查看自己的退款摘要。活动恢复后可在原报名记录中查看。
 
 ## 话题
 
@@ -64,7 +71,7 @@
 ## 线下收款
 
 - 发布活动可附加 `feeFen`（人民币分，0 或省略为免费，最高 99999999）。收费必填 `payNote`，最多 200 字。仅发起人与尚有报名及有效账单的成员可读。发起人可见全部 `payments`，其他成员仅可见本人最近一笔。
-- 付费报名传 `join {entryId,agreeFeeFen}`，金额必须与活动一致。报名产生一笔 `pending` 记录并占位。活动开始前，未付款成员可用 `leave {entryId,paymentId,expectedUpdatedAt}` 解除。下列账务操作都传 `entryId, paymentId, expectedStatus, expectedUpdatedAt`，从最新记录取值。状态或版本冲突返回 409，重新核实后再提交。
+- 付费报名传 `join {entryId,version,agreeFeeFen}`，金额必须与活动一致。报名产生一笔 `pending` 记录并占位。活动开始前，未付款成员可用 `leave {entryId,paymentId,expectedUpdatedAt}` 解除。下列账务操作都传 `entryId, paymentId, expectedStatus, expectedUpdatedAt`，从最新记录取值。状态或版本冲突返回 409，重新核实后再提交。
 - 成员 `reportPayment` 标记已转账（`reported`），发起人 `confirmPayment` 确认收款（`paid`）或 `resetPayment` 标记未到账。线下收款可直接从待付款确认。
 - 发起人已确认收款后，成员可在活动开始前用 `requestRefund` 申请退出（`refund_requested`），待发起人实际退款并 `confirmRefund` 后释放名额（`refunded`）。活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。资金由双方线下处理，社区只记录状态。
 

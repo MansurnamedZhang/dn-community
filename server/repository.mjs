@@ -6,6 +6,8 @@ import { feeSchema, attachFees } from './event-fees.mjs'
 import { chatSchema, chatSummaries } from './chat.mjs'
 import { topicSchema, attachTopics, insertTopic } from './topics.mjs'
 import { badgeSchema, attachBadges } from './member-badges.mjs'
+import { eventControlSchema, attachEventControls, lockEventFee } from './event-management.mjs'
+import { blockedEvents, viewerParams } from './event-access.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS settings (
@@ -68,6 +70,7 @@ export const schema = `
     userId TEXT NOT NULL REFERENCES members, PRIMARY KEY(entryId, userId)
   );
   ${chatSchema}
+  ${eventControlSchema}
   CREATE TABLE IF NOT EXISTS comments (
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     authorId TEXT NOT NULL REFERENCES members, body TEXT NOT NULL, createdAt INTEGER NOT NULL,
@@ -137,7 +140,10 @@ export function insertEntry(sql, entry) {
   )
   for (const userId of entry.likes) sql.run('INSERT INTO likes VALUES(?,?)', entry.id, userId)
   for (const userId of entry.attendees) sql.run('INSERT INTO attendees VALUES(?,?)', entry.id, userId)
-  if (entry.kind === 'event') sql.run('INSERT INTO chat_rooms(entryId) VALUES(?)', entry.id)
+  if (entry.kind === 'event') {
+    sql.run('INSERT INTO chat_rooms(entryId) VALUES(?)', entry.id)
+    if (entry.attendees.length) lockEventFee(sql, entry.id)
+  }
   if (entry.kind === 'topic' && entry.topic) insertTopic(sql, entry.id, entry.topic)
 }
 
@@ -193,19 +199,24 @@ export function snapshot(sql, current, sessionHash) {
   const members = sql.all('SELECT * FROM members').map(member)
   attachBadges(sql, me, members)
   const listings = listingsFor(sql, me, session)
-  const entries = sql.all('SELECT * FROM entries ORDER BY createdAt DESC, rowid DESC').map((row) => {
-    if (row.kind === 'event') row.cancelled = Boolean(row.cancelled)
-    const images = JSON.parse(row.images).map((path) => signImage(session, path))
-    return { ...omitNulls(row), images, likes: [], attendees: [] }
-  })
+  const blocked = new Set(sql.all(blockedEvents, ...viewerParams(me.role, me.id)).map((row) => row.entryId))
+  const entries = sql
+    .all('SELECT * FROM entries ORDER BY createdAt DESC, rowid DESC')
+    .filter((row) => !blocked.has(row.id))
+    .map((row) => {
+      if (row.kind === 'event') row.cancelled = Boolean(row.cancelled)
+      const images = JSON.parse(row.images).map((path) => signImage(session, path))
+      return { ...omitNulls(row), images, likes: [], attendees: [] }
+    })
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
+  attachEventControls(sql, me, byId)
   attachFees(sql, me, byId)
   attachTopics(sql, byId)
   for (const { entryId, userId } of sql.all('SELECT * FROM likes ORDER BY rowid')) {
-    byId.get(entryId).likes.push(userId)
+    byId.get(entryId)?.likes.push(userId)
   }
   for (const { entryId, userId } of sql.all('SELECT * FROM attendees ORDER BY rowid')) {
-    byId.get(entryId).attendees.push(userId)
+    byId.get(entryId)?.attendees.push(userId)
   }
   const comments = sql
     .all(
@@ -213,6 +224,7 @@ export function snapshot(sql, current, sessionHash) {
     CASE WHEN parentRemoved THEN 'deleted' ELSE replyTo END AS replyTo
     FROM comments ORDER BY createdAt, rowid`,
     )
+    .filter((row) => !blocked.has(row.entryId))
     .map(omitNulls)
   const notices = sql
     .all(
@@ -221,6 +233,7 @@ export function snapshot(sql, current, sessionHash) {
       WHERE n.userId=? ORDER BY n.createdAt DESC, n.rowid DESC`,
       me.id,
     )
+    .filter((row) => !blocked.has(row.entryId))
     .map(({ removed, ...row }) => ({
       ...omitNulls(row),
       read: Boolean(row.read),
@@ -234,11 +247,23 @@ export function snapshot(sql, current, sessionHash) {
           )
           .map(omitNulls)
       : []
+  // A completed refund is still the member's own receipt after group and event access end.
+  const eventRefunds = blocked.size
+    ? sql.all(
+        `SELECT p.id,e.title,f.feeFen,p.updatedAt FROM event_payments p
+       JOIN entries e ON e.id=p.entryId JOIN event_fees f ON f.entryId=p.entryId
+       WHERE p.memberId=? AND p.status='refunded' AND p.entryId IN (${blockedEvents})
+       ORDER BY p.updatedAt DESC`,
+        me.id,
+        ...viewerParams(me.role, me.id),
+      )
+    : []
   const { announcement } = sql.get('SELECT announcement FROM settings')
   return {
     me,
     members,
     entries,
+    ...(eventRefunds.length ? { eventRefunds } : {}),
     listings,
     comments,
     notices,

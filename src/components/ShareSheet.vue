@@ -168,6 +168,7 @@ const recipients = computed(() => {
         id: item.id,
         name: item.title,
         hint:
+          (item.hidden ? '已下架 · ' : '') +
           eventTime(item.startsAt || 0) +
           ' · ' +
           member(item.authorId).name +

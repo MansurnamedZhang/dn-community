@@ -1,0 +1,331 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { openDatabase } from '../server/database.mjs'
+import { authenticated, login, applyAgentAction } from '../server/community.mjs'
+import { runAgentAction } from '../server/agent-actions.mjs'
+import { seedData } from '../server/seed.mjs'
+import { chatRequest } from '../server/chat.mjs'
+import { dueReminders } from '../server/reminders.mjs'
+import { readImage, signImage } from '../server/image-access.mjs'
+import { sessionHash } from '../server/access.mjs'
+
+const png =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const original = () => ({
+  kind: 'event',
+  category: '兴趣生活',
+  title: '周末读书会',
+  body: '试读新书',
+  location: '一楼',
+  startsAt: Date.now() + 86400000,
+  deadline: Date.now() + 3600000,
+  capacity: 5,
+})
+const price = { feeFen: 1990, payNote: '仅付款双方可见' }
+const fail = (status, fn) => assert.throws(fn, { status })
+function fixture(t, dbPath = ':memory:') {
+  let db = openDatabase(dbPath, seedData)
+  t.after(() => db.close())
+  function as(options) {
+    const auth = 'Bearer ' + login(db, options).token
+    const call = (type, data = {}) =>
+      db.transaction(!!type, () => authenticated(db, auth, type ? { ...data, type } : undefined))
+    const state = () => call().state
+    const get = (id) => state().entries.find((entry) => entry.id === id)
+    const create = (patch = {}) => call('create', { ...original(), ...patch }).entryId
+    const edit = (entryId, patch = {}) => {
+      const { category, title, body, location, startsAt, deadline, capacity, images, eventVersion } =
+        get(entryId)
+      return call('editEvent', {
+        entryId,
+        category,
+        title,
+        body,
+        location,
+        startsAt,
+        deadline,
+        capacity,
+        images,
+        version: eventVersion ?? 0,
+        ...patch,
+      })
+    }
+    const hide = (entryId, hidden = true, reason = '') =>
+      call('setEventHidden', { entryId, hidden, reason, version: get(entryId)?.eventVersion ?? 0 })
+    const chat = (targetId, data = {}) =>
+      db.transaction(true, () => chatRequest(db, auth, { kind: 'event', targetId, op: 'list', ...data })).chat
+    const notices = (id) => state().notices.filter((n) => n.entryId === id)
+    const me = state().me
+    return { auth, me, call, create, edit, state, get, hide, chat, notices }
+  }
+  const admin = as({ demo: 'admin' })
+  const host = as({ demo: 'member' })
+  const guest = as({ demo: 'other' })
+  const observer = as({ invite: admin.call('invite').invite, name: '旁观者' })
+  return {
+    admin,
+    host,
+    guest,
+    observer,
+    get db() {
+      return db
+    },
+    reopen() {
+      db.close()
+      db = openDatabase(dbPath, () => assert.fail('must not reseed'))
+    },
+  }
+}
+
+test('发起人原位修改并逐人通知，保留报名、群聊和评论，跨设备旧稿不能覆盖新版本', (t) => {
+  const { db, admin, host, guest, observer } = fixture(t)
+  const id = host.create()
+  const old = host.get(id)
+  guest.call('join', { entryId: id })
+  observer.call('join', { entryId: id })
+  const { commentId } = guest.call('comment', { entryId: id, body: '我带书来' })
+  guest.chat(id, { op: 'send', body: '讨论材料', clientId: 'original-note' })
+  const chat = host.chat(id)
+  for (const u of [admin, guest]) fail(403, () => u.edit(id, { title: '他人改动' }))
+  fail(403, () => applyAgentAction(db, host.me, { type: 'editEvent', entryId: id }))
+  fail(409, () => host.edit(id, { capacity: 1 }))
+  fail(409, () => host.edit(id, price))
+  const patch = {
+    startsAt: old.startsAt + 3600000,
+    deadline: old.deadline + 60000,
+    location: '二楼书吧',
+    capacity: 2,
+    body: '带上喜欢的书',
+    title: '读书会第二期',
+  }
+  host.edit(id, patch)
+  const edited = guest.get(id)
+  assert.equal(edited.id, id)
+  assert.equal(edited.createdAt, old.createdAt)
+  assert.equal(edited.eventVersion, 1)
+  assert.ok(edited.editedAt)
+  for (const [key, value] of Object.entries(patch)) assert.equal(edited[key], value)
+  assert.deepEqual(new Set(edited.attendees), new Set([guest.me.id, observer.me.id]))
+  assert.deepEqual(host.chat(id), chat)
+  assert.ok(guest.state().comments.some((c) => c.id === commentId))
+  for (const u of [guest, observer]) {
+    const n = u.notices(id).filter((n) => n.text.includes('已修改'))
+    assert.equal(n.length, 1)
+    assert.match(n[0].text, /时间改为.*二楼书吧.*名额改为 2/)
+  }
+  fail(409, () => host.edit(id, { version: 0, title: '旧稿' }))
+  fail(409, () => admin.call('setEventHidden', { entryId: id, version: 0, hidden: true }))
+  host.edit(id)
+  assert.equal(host.get(id).eventVersion, 1)
+  assert.equal(guest.notices(id).filter((n) => n.text.includes('已修改')).length, 1)
+})
+
+test('仅管理员可下架，旧链接、评论、图片与 Agent 一并收回，群聊与整改不受影响，恢复后才可报名', (t) => {
+  const { db, host, admin, guest, observer } = fixture(t)
+  const id = host.create({ images: [png] })
+  guest.call('join', { entryId: id })
+  guest.call('comment', { entryId: id, body: '活动公开评论' })
+  const src = observer.get(id).images[0]
+  const key = src.split('?')[0].split('/').at(-1)
+  const session = db.get('SELECT rowid,imageKey FROM sessions WHERE hash=?', sessionHash(observer.auth))
+  const variants = ['b'.repeat(48), 'c'.repeat(48)]
+  db.run(
+    "INSERT INTO image_index(source,imageRef,thumb,thumbMime,preview,previewMime) VALUES(?,?,?,'image/png',?,'image/png')",
+    key,
+    key,
+    ...variants,
+  )
+  const urls = [src, ...variants.map((v) => signImage(session, '/api/images/' + v))]
+  const read = (url) => readImage(db, url, url.split('?')[0], true)
+  for (const url of urls) assert.equal(read(url).mime, 'image/png')
+  fail(403, () => host.hide(id))
+  fail(403, () => guest.hide(id))
+  fail(400, () => admin.hide(id, true, '原'.repeat(121)))
+  admin.hide(id, true, '请核对场地')
+  assert.equal(observer.get(id), undefined)
+  assert.ok(!observer.state().comments.some((c) => c.entryId === id))
+  assert.equal(guest.get(id).hidden, true)
+  assert.equal(guest.get(id).hiddenReason, undefined)
+  assert.equal(host.get(id).hiddenReason, '请核对场地')
+  assert.ok(!JSON.stringify(guest.state()).includes('请核对场地'))
+  assert.equal(read(guest.get(id).images[0]).mime, 'image/png')
+  for (const url of urls) fail(404, () => read(url))
+  for (const type of ['join', 'like', 'comment'])
+    fail(409, () => observer.call(type, { entryId: id, body: '不可公开' }))
+  const agent = (name, params) => runAgentAction(db, observer.me, name, params)
+  assert.equal(agent('list_events', { query: '周末读书会' }).items.length, 0)
+  fail(404, () => agent('get_event', { entryId: id }))
+  fail(409, () => agent('join_event', { entryId: id }))
+  guest.chat(id, { op: 'send', body: '群聊继续', clientId: 'hidden-msg' })
+  assert.equal(host.chat(id).messages.at(-1).body, '群聊继续')
+  host.edit(id, { location: '三楼', title: '已整改的读书会' })
+  assert.ok(host.get(id).hidden)
+  assert.equal(observer.get(id), undefined)
+  assert.ok(admin.notices(id).some((n) => n.text.includes('复核')))
+  fail(409, () => admin.call('setEventHidden', { entryId: id, hidden: false, version: 1 }))
+  fail(403, () => host.hide(id, false))
+  admin.hide(id, false)
+  assert.equal(observer.get(id).hidden, undefined)
+  assert.equal(host.get(id).hiddenReason, undefined)
+  assert.equal(observer.get(id).location, '三楼')
+  for (const url of urls) assert.equal(read(url).mime, 'image/png')
+  assert.equal(agent('get_event', { entryId: id }).title, '已整改的读书会')
+  fail(409, () => observer.call('join', { entryId: id, version: 0 }))
+  observer.call('join', { entryId: id, version: 3 })
+  assert.equal(host.get(id).attendees.length, 2)
+})
+
+test('付费活动可在首次报名前调整费用，报名后冻结，隐藏期间可核对转账与完成退款', (t) => {
+  const { host, admin, guest, observer } = fixture(t)
+  const id = host.create()
+  host.edit(id, price)
+  assert.equal(guest.get(id).feeFen, price.feeFen)
+  assert.equal(guest.get(id).payNote, undefined)
+  host.edit(id, { feeFen: 0 })
+  assert.equal(host.get(id).feeFen, undefined)
+  host.edit(id, price)
+  guest.call('join', { entryId: id, agreeFeeFen: price.feeFen, version: 3 })
+  const bill = () => host.get(id).payments[0]
+  const originalBill = bill()
+  const pay = (user, type) =>
+    user.call(type, {
+      entryId: id,
+      paymentId: bill().id,
+      expectedStatus: bill().status,
+      expectedUpdatedAt: bill().updatedAt,
+    })
+  for (const fields of [{ feeFen: 0 }, { feeFen: 2 }, { payNote: '另一账户' }])
+    fail(409, () => host.edit(id, fields))
+  host.edit(id, { capacity: 1, title: '修改后的活动' })
+  assert.deepEqual(bill(), originalBill)
+  admin.hide(id)
+  assert.equal(observer.get(id), undefined)
+  assert.equal(guest.get(id).payNote, price.payNote)
+  assert.equal(admin.get(id).payNote, undefined)
+  assert.equal(admin.get(id).payments, undefined)
+  assert.deepEqual(bill(), originalBill)
+  pay(guest, 'reportPayment')
+  pay(host, 'confirmPayment')
+  pay(guest, 'requestRefund')
+  assert.equal(bill().status, 'refund_requested')
+  assert.equal(host.get(id).attendees.length, 1)
+  pay(host, 'confirmRefund')
+  assert.equal(host.get(id).attendees.length, 0)
+  assert.equal(bill().status, 'refunded')
+  assert.equal(guest.get(id), undefined)
+  assert.equal(guest.state().eventRefunds[0].feeFen, price.feeFen)
+  assert.ok(guest.state().notices.some((n) => n.text.includes('已登记线下退款') && !n.entryId))
+  assert.equal(observer.state().eventRefunds, undefined)
+  fail(409, () => host.edit(id, { feeFen: 0 }))
+  admin.hide(id, false)
+  assert.equal(guest.state().eventRefunds, undefined)
+  assert.equal(guest.get(id).payments[0].status, 'refunded')
+  assert.equal(guest.get(id).payNote, undefined)
+})
+
+test('旧库补建管理记录，已退报名和移出成员不会解锁费用，重启不重新上架', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dn-events-'))
+  const f = fixture(t, join(dir, 'events.sqlite'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { host, guest, admin, observer } = f
+  const left = host.create()
+  guest.call('join', { entryId: left })
+  guest.call('leave', { entryId: left })
+  const pending = host.create(price)
+  guest.call('join', { entryId: pending, agreeFeeFen: price.feeFen })
+  f.db.run('DROP TABLE event_controls')
+  f.reopen()
+  assert.equal(host.get(left).feeLocked, true)
+  fail(409, () => host.edit(left, price))
+  admin.call('membership', { memberId: guest.me.id, active: false })
+  assert.equal(host.get(pending).attendees.length, 0)
+  assert.equal(host.get(pending).payments.length, 0)
+  assert.equal(host.get(pending).feeLocked, true)
+  fail(409, () => host.edit(pending, { feeFen: 0 }))
+  admin.hide(pending)
+  f.reopen()
+  assert.equal(observer.get(pending), undefined)
+  assert.equal(host.get(pending).eventVersion, 1)
+  admin.hide(pending, false)
+  assert.equal(observer.get(pending).feeFen, price.feeFen)
+})
+
+test('旧图限本人、本活动且不重复，改图不重建活动，删除图片后所有旧链接失效', (t) => {
+  const { db, host, guest } = fixture(t)
+  const id = host.create({ images: [png, png] })
+  const [first, second] = host.get(id).images
+  const fromOtherEvent = host.get(host.create({ images: [png] })).images[0]
+  const foreign = guest.get(id).images[0]
+  for (const images of [
+    [first, first],
+    [foreign],
+    [fromOtherEvent],
+    ['/static/art/coffee.png'],
+    [first.split('?')[0]],
+  ])
+    fail(400, () => host.edit(id, { images }))
+  assert.deepEqual(host.get(id).images, [first, second])
+  host.edit(id, { images: [second, png] })
+  assert.equal(host.get(id).images[0], second)
+  assert.notEqual(host.get(id).images[1], first)
+  assert.equal(host.get(id).images.length, 2)
+  for (const src of [first, foreign]) fail(404, () => readImage(db, src, src.split('?')[0]))
+  assert.equal(readImage(db, second, second.split('?')[0]).mime, 'image/png')
+})
+
+test('修改时间后重排一小时提醒，下架时暂停，恢复后按新时间和地点通知，旧截止可保持', (t) => {
+  const { db, host, guest, admin } = fixture(t)
+  const now = Date.now()
+  const id = host.create({ startsAt: now + 3000000, deadline: now + 600000 })
+  guest.call('join', { entryId: id })
+  const reminders = () => guest.notices(id).filter((n) => n.id.startsWith('reminder:'))
+  dueReminders(db, now)
+  assert.equal(reminders().length, 1)
+  db.run('UPDATE entries SET deadline=? WHERE id=?', now - 5000, id)
+  host.edit(id, { startsAt: now + 7200000, location: '新场地' })
+  assert.equal(reminders().length, 0)
+  assert.equal(host.get(id).deadline, now - 5000)
+  fail(400, () => host.edit(id, { deadline: now - 4000 }))
+  admin.hide(id)
+  dueReminders(db, now + 3600001)
+  assert.equal(reminders().length, 0)
+  admin.hide(id, false)
+  dueReminders(db, now + 3600002)
+  dueReminders(db, now + 3600003)
+  assert.equal(reminders().length, 1)
+  assert.match(reminders()[0].text, /新场地/)
+})
+
+test('改期后旧确认不能报名、取消或删除，Agent 必须重读版本，开始和取消后均不可改', (t) => {
+  const { db, host, observer, admin } = fixture(t)
+  const id = host.create()
+  host.edit(id, { location: '三层' })
+  for (const type of ['cancel', 'remove']) fail(409, () => host.call(type, { entryId: id }))
+  const run = (name, args) =>
+    db.transaction(true, () => runAgentAction(db, observer.me, name, { entryId: id, ...args }))
+  fail(409, () => run('join_event'))
+  const { version } = run('get_event')
+  assert.equal(version, 1)
+  assert.equal(run('join_event', { version }).joined, true)
+  admin.hide(id)
+  assert.equal(run('leave_event').joined, false)
+  assert.equal(observer.get(id), undefined)
+  admin.hide(id, false)
+  host.call('cancel', { entryId: id, version: 3 })
+  fail(409, () => host.edit(id))
+  fail(409, () => admin.hide(id))
+  const past = host.create()
+  db.run('UPDATE entries SET startsAt=? WHERE id=?', Date.now() - 10000, past)
+  fail(409, () => host.edit(past, { startsAt: Date.now() + 1000000 }))
+  const topic = host.call('create', {
+    kind: 'topic',
+    category: '日常闲聊',
+    title: '话题',
+    body: '正文',
+  }).entryId
+  fail(400, () => admin.hide(topic))
+  fail(400, () => host.edit(topic))
+})

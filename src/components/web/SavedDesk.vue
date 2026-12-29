@@ -74,7 +74,7 @@ import SmartCover from '../SmartCover.vue'
 const emit = defineEmits<{ navigate: [tab: string]; filter: [name: string] }>()
 const filter = ref(0)
 const items = computed(() => {
-  const entries = new Map(state.entries.map((e) => [e.id, e]))
+  const entries = new Map(state.entries.filter((e) => !e.hidden).map((e) => [e.id, e]))
   return saved.value.flatMap((id) => {
     const item = entries.get(id)
     return item && (!filter.value || item.kind === ['', 'event', 'topic', 'note'][filter.value]) ? [item] : []

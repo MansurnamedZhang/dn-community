@@ -72,6 +72,11 @@ export interface Entry {
   capacity?: number
   attendees: string[]
   cancelled?: boolean
+  eventVersion?: number
+  editedAt?: number
+  hidden?: boolean
+  hiddenReason?: string
+  feeLocked?: boolean
   feeFen?: number
   payNote?: string
   payments?: EventPayment[]
@@ -157,6 +162,7 @@ export interface ChatCommand {
   wechat?: string
 }
 export interface Snapshot {
+  eventRefunds?: { id: string; title: string; feeFen: number; updatedAt: number }[]
   chats: ChatSummary[]
   imageMeta?: Record<string, PhotoMeta>
   cdnImages?: Record<string, string>

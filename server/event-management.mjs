@@ -1,0 +1,158 @@
+import { categories } from '../src/lib/model.ts'
+import { check, eventFields, text } from './input.mjs'
+import { replacementImages } from './image-access.mjs'
+import { saveFee } from './event-fees.mjs'
+
+// Old events are public at version zero. All mutations run in the caller's write transaction.
+export const eventControlSchema = `
+  CREATE TABLE IF NOT EXISTS event_controls (
+    entryId TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL DEFAULT 0, editedAt INTEGER,
+    hidden INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
+    feeLocked INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT OR IGNORE INTO event_controls(entryId,feeLocked)
+    SELECT entryId,1 FROM attendees
+    UNION SELECT entryId,1 FROM event_payments
+    UNION SELECT r.entryId,1 FROM chat_rooms r JOIN chat_readers cr ON cr.roomId=r.id
+      WHERE r.entryId IS NOT NULL AND cr.joinVersion>0;
+`
+
+export function attachEventControls(sql, me, byId) {
+  for (const row of sql.all('SELECT * FROM event_controls')) {
+    const event = byId.get(row.entryId)
+    if (!event) continue
+    if (row.version) event.eventVersion = row.version
+    if (row.editedAt) event.editedAt = row.editedAt
+    if (row.feeLocked && me.id === event.authorId) event.feeLocked = true
+    if (!row.hidden) continue
+    event.hidden = true
+    if (row.reason && (me.role === 'admin' || me.id === event.authorId)) event.hiddenReason = row.reason
+  }
+}
+
+export function lockEventFee(sql, entryId) {
+  sql.run(
+    `INSERT INTO event_controls(entryId,feeLocked) VALUES(?,1)
+     ON CONFLICT(entryId) DO UPDATE SET feeLocked=1 WHERE feeLocked=0`,
+    entryId,
+  )
+}
+
+export function checkEventVersion(event, version) {
+  check((event.eventVersion ?? 0) === version, '活动信息已更新，请使用新版页面核对后再操作', 409)
+}
+
+function participants(sql, id) {
+  return sql.all('SELECT userId FROM attendees WHERE entryId=?', id).map((row) => row.userId)
+}
+
+function when(ms) {
+  return new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ')
+}
+
+function updateFee(sql, event, input, occupied) {
+  const current = sql.get('SELECT feeFen,payNote FROM event_fees WHERE entryId=?', event.id)
+  const { feeFen = current?.feeFen ?? 0 } = input
+  const payNote = input.payNote === undefined && feeFen ? current?.payNote : input.payNote
+  const note = text(payNote, '收款说明', 200, !!feeFen)
+  if (feeFen === (current?.feeFen ?? 0) && note === (current?.payNote ?? '')) return false
+  // Never replace a fee row that owns a payment, including a historical refund.
+  check(
+    !event.feeLocked && !occupied && !sql.get('SELECT 1 FROM event_payments WHERE entryId=?', event.id),
+    '已有报名记录，不能修改费用或收款说明',
+    409,
+  )
+  if (current) sql.run('DELETE FROM event_fees WHERE entryId=?', event.id)
+  saveFee(sql, event, { feeFen, payNote: note })
+  return true
+}
+
+export function editEvent(sql, actor, event, input, now, notify) {
+  check(event.kind === 'event' && (input.kind === undefined || input.kind === 'event'), '请选择活动')
+  check(actor.id === event.authorId, '只有发起人可以修改活动', 403)
+  check(!event.cancelled && event.startsAt > now, '已取消或已开始的活动不能修改', 409)
+  checkEventVersion(event, input.version)
+  check(categories.includes(input.category), '请选择有效分类')
+  const title = text(input.title, '标题', 60)
+  const body = text(input.body, '正文', 2000, false)
+  const { startsAt, deadline, location, capacity } = eventFields(input, now, event.deadline)
+  const users = participants(sql, event.id)
+  check(capacity >= users.length, '名额不能少于当前已报名人数', 409)
+  const photos =
+    input.images === undefined
+      ? { paths: event.images, uploads: [], removed: [] }
+      : replacementImages(sql, actor.id, now, input.images, JSON.parse(event.images))
+  const changes = []
+  if (startsAt !== event.startsAt) changes.push('时间改为 ' + when(startsAt))
+  if (location !== event.location) changes.push('地点改为' + location)
+  if (deadline !== event.deadline) changes.push('报名截止改为 ' + when(deadline))
+  if (capacity !== event.capacity) changes.push('名额改为 ' + capacity + ' 人')
+  if (title !== event.title) changes.push('原名「' + event.title + '」')
+  if (body !== event.body || input.category !== event.category || photos.paths !== event.images)
+    changes.push('活动详情有更新')
+  if (updateFee(sql, event, input, users.length)) changes.push('报名费用信息已更新')
+  if (!changes.length) return
+  sql.run(
+    `UPDATE entries SET title=?,category=?,body=?,images=?,startsAt=?,deadline=?,location=?,capacity=?
+     WHERE id=?`,
+    title,
+    input.category,
+    body,
+    photos.paths,
+    startsAt,
+    deadline,
+    location,
+    capacity,
+    event.id,
+  )
+  for (const url of photos.removed) {
+    if (url.startsWith('/api/images/'))
+      sql.run('DELETE FROM images WHERE id=? AND entryId=?', url.slice('/api/images/'.length), event.id)
+  }
+  for (const file of photos.uploads)
+    sql.run('INSERT INTO images VALUES(?,?,?,?)', file.id, event.id, file.mime, file.data)
+  sql.run(
+    `INSERT INTO event_controls(entryId,version,editedAt) VALUES(?,1,?)
+     ON CONFLICT(entryId) DO UPDATE SET version=version+1,editedAt=excluded.editedAt`,
+    event.id,
+    now,
+  )
+  // Invalidate only obsolete generated reminders. The next scan uses the new schedule and place.
+  if (startsAt !== event.startsAt || title !== event.title || location !== event.location)
+    sql.run("DELETE FROM notices WHERE entryId=? AND id LIKE 'reminder:%'", event.id)
+  const summary = '活动「' + title + '」已修改，' + changes.join('，')
+  for (const id of users) if (id !== actor.id) notify(sql, id, summary, event.id)
+  if (event.hidden) {
+    for (const { id } of sql.all(
+      "SELECT id FROM members WHERE role='admin' AND active=1 AND id<>?",
+      actor.id,
+    ))
+      notify(sql, id, '已下架活动「' + title + '」已由发起人修改，请复核', event.id)
+  }
+}
+
+export function setEventHidden(sql, actor, event, input, notify) {
+  check(actor.role === 'admin', '仅管理员可下架或恢复活动', 403)
+  check(event.kind === 'event', '请选择活动')
+  check(!event.cancelled, '活动已取消', 409)
+  checkEventVersion(event, input.version)
+  check(typeof input.hidden === 'boolean', '请选择活动展示状态')
+  check(!!event.hidden !== input.hidden, '活动展示状态已变化，请刷新', 409)
+  const reason = input.hidden ? text(input.reason, '下架说明', 120, false) : ''
+  sql.run(
+    `INSERT INTO event_controls(entryId,version,hidden,reason) VALUES(?,1,?,?)
+     ON CONFLICT(entryId) DO UPDATE SET version=version+1,hidden=excluded.hidden,reason=excluded.reason`,
+    event.id,
+    Number(input.hidden),
+    reason,
+  )
+  const recipients = new Set([event.authorId, ...participants(sql, event.id)])
+  recipients.delete(actor.id)
+  const message =
+    '活动「' + event.title + '」' + (input.hidden ? '已下架，暂停新报名，原报名及活动群保留' : '已恢复展示')
+  for (const id of recipients) {
+    const suffix = id === event.authorId && reason ? '。下架说明：' + reason : ''
+    notify(sql, id, message + suffix, event.id)
+  }
+}

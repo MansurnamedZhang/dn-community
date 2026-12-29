@@ -25,7 +25,7 @@
         </view>
         <view class="row share-tools">
           <text class="tag">{{ entry.category }}</text>
-          <ShareTrigger :item="entry" tone="green" />
+          <ShareTrigger v-if="!hiddenEvent" :item="entry" tone="green" />
         </view>
       </view>
       <view v-if="entry.kind === 'topic'" class="row topic-meta">
@@ -44,10 +44,46 @@
           role="button"
           tabindex="0"
           :disabled="busy"
-          @keydown="pinKeydown"
+          @keydown="buttonKeydown"
           @tap="togglePin"
         >
           {{ entry.topic?.pinnedAt ? '取消置顶' : '置顶话题' }}
+        </button>
+      </view>
+      <view v-if="hiddenEvent" class="event-hidden">
+        <view class="notice-title">活动已下架</view>
+        <view v-if="entry.cancelled">活动已取消，无法恢复上架。</view>
+        <view v-else>暂停新报名、分享、点赞和评论。原报名、群聊和收退款记录保留。</view>
+        <view v-if="canManage && entry.hiddenReason" class="hidden-reason">
+          下架说明：{{ entry.hiddenReason }}
+        </view>
+        <view v-if="canEdit">修改后仍需管理员恢复上架。</view>
+      </view>
+      <view
+        v-if="isEvent && (entry.editedAt || canEdit || canModerate)"
+        class="row event-actions"
+        @keydown="buttonKeydown"
+      >
+        <text v-if="entry.editedAt" class="hint">更新于 {{ timeAgo(entry.editedAt) }}</text>
+        <button
+          v-if="canEdit"
+          class="edit-event"
+          role="button"
+          tabindex="0"
+          :disabled="busy"
+          @tap="editEvent"
+        >
+          编辑活动
+        </button>
+        <button
+          v-if="canModerate"
+          :class="hiddenEvent ? 'restore-event' : 'hide-event'"
+          role="button"
+          tabindex="0"
+          :disabled="busy"
+          @tap="openVisibility"
+        >
+          {{ hiddenEvent ? '恢复上架' : '下架活动' }}
         </button>
       </view>
       <view v-if="entry.title" class="title headline">{{ entry.title }}</view>
@@ -65,16 +101,17 @@
       />
       <view class="between actions">
         <view class="row">
-          <view class="row action" :class="{ liked }" @tap="like">
+          <view v-if="!hiddenEvent" class="row action" :class="{ liked }" @tap="like">
             <DnIcon name="heart" :color="liked ? 'red' : 'muted'" :size="36" />
             <text>{{ liked ? '已赞' : '点赞' }} {{ entry.likes.length }}</text>
           </view>
-          <view class="row action discuss" @tap="startReply('')">
+          <view class="row action discuss" :class="{ readonly: hiddenEvent }" @tap="startReply('')">
             <DnIcon name="message-circle" color="green" :size="34" />
             <text>{{ isEvent ? '讨论' : '评论' }} {{ replies.length }}</text>
           </view>
           <!-- #ifdef H5 -->
           <button
+            v-if="!hiddenEvent"
             class="row action save-entry"
             v-bind="keyboardButton"
             :class="{ saved }"
@@ -89,7 +126,7 @@
           <!-- #endif -->
         </view>
         <view class="row tools">
-          <text v-if="!mine" @tap="report('')">举报</text>
+          <text v-if="!mine && !hiddenEvent" @tap="report('')">举报</text>
           <text v-if="canManage" @tap="removeEntry">删除</text>
         </view>
       </view>
@@ -214,7 +251,8 @@
         {{ isEvent ? '活动讨论' : '评论' }}
         <text class="hint">{{ replies.length }}</text>
       </view>
-      <view v-if="replyTo" class="between replying">
+      <view v-if="hiddenEvent" class="hint discussion-closed">活动已下架，暂时无法发表评论。</view>
+      <view v-if="!hiddenEvent && replyTo" class="between replying">
         <text class="snippet">
           {{ target ? '回复 ' + member(target.authorId).name + ' · ' + target.body : '原评论已删除' }}
         </text>
@@ -224,7 +262,7 @@
       <view v-send-shortcut>
         <!-- #endif -->
         <textarea
-          v-if="reportTarget === null"
+          v-if="!hiddenEvent && reportTarget === null && !visibility"
           v-model="draft"
           class="field comment"
           :focus="focused"
@@ -237,14 +275,14 @@
         <!-- #ifdef H5 -->
       </view>
       <!-- #endif -->
-      <view class="between send-row">
+      <view v-if="!hiddenEvent" class="between send-row">
         <text class="hint">{{ draft.length }} / 500</text>
         <!-- #ifdef H5 -->
         <text class="desktop hint shortcut">Ctrl / ⌘ + Enter 发送</text>
         <!-- #endif -->
         <button class="primary send" :disabled="busy || !draft.trim()" @tap="send">发送</button>
       </view>
-      <view v-if="!replies.length" class="hint first">
+      <view v-if="!hiddenEvent && !replies.length" class="hint first">
         {{ isEvent ? '还没有讨论，来聊聊活动吧' : '还没有评论，来坐沙发吧' }}
       </view>
       <view
@@ -269,8 +307,8 @@
           <view class="between">
             <text class="hint">{{ timeAgo(item.createdAt) }}</text>
             <view class="row tools">
-              <text class="link" @tap="startReply(item.id)">回复</text>
-              <text v-if="item.authorId !== state.me.id" @tap="report(item.id)">举报</text>
+              <text v-if="!hiddenEvent" class="link" @tap="startReply(item.id)">回复</text>
+              <text v-if="!hiddenEvent && item.authorId !== state.me.id" @tap="report(item.id)">举报</text>
               <text v-if="item.authorId === state.me.id || admin" @tap="removeComment(item.id)">删除</text>
             </view>
           </view>
@@ -278,6 +316,52 @@
       </view>
     </view>
 
+    <view v-if="visibility && canModerate" class="scrim">
+      <view class="panel dialog visibility-dialog" role="dialog" aria-modal="true">
+        <view class="section-title">{{ visibility.hidden ? '下架活动？' : '恢复上架？' }}</view>
+        <view class="hint disclosure">
+          {{
+            visibility.hidden
+              ? '活动将从公开列表移除，暂停新报名、分享、点赞和评论。下架不会取消活动，原报名、群聊和收退款记录保留。管理员可恢复上架。'
+              : '活动将重新公开，成员可以分享、点赞和评论。报名仍受活动状态、截止时间和名额限制。'
+          }}
+        </view>
+        <template v-if="visibility.hidden">
+          <textarea
+            v-model="visibility.reason"
+            class="field reason hide-reason"
+            :maxlength="120"
+            placeholder="选填下架说明，方便发起人修改活动"
+            :cursor-spacing="80"
+            :disabled="busy || visibilityChanged"
+          />
+          <view class="hint counter">仅发起人和管理员可见 · {{ visibility.reason.length }} / 120</view>
+        </template>
+        <view v-if="visibilityChanged && !busy" class="visibility-conflict">
+          活动已更新，请关闭后核对最新内容。
+        </view>
+        <view class="row buttons" @keydown="buttonKeydown">
+          <button
+            class="secondary dismiss-visibility"
+            role="button"
+            tabindex="0"
+            :disabled="busy"
+            @tap="visibility = null"
+          >
+            {{ visibilityChanged ? '关闭' : '返回' }}
+          </button>
+          <button
+            class="primary confirm-visibility"
+            role="button"
+            tabindex="0"
+            :disabled="busy || visibilityChanged"
+            @tap="confirmVisibility"
+          >
+            {{ visibility.hidden ? '确认下架' : '确认恢复' }}
+          </button>
+        </view>
+      </view>
+    </view>
     <view v-if="reportTarget !== null" class="scrim">
       <view class="panel dialog">
         <view class="section-title">举报{{ reportTarget ? '评论' : labels[entry.kind] }}</view>
@@ -310,7 +394,7 @@
     </view>
     <button class="secondary" @tap="back()">返回</button>
   </view>
-  <ShareSheet v-if="sharing" :target="sharing" @close="closeShare" />
+  <ShareSheet v-if="sharing && entry && !hiddenEvent" :target="sharing" @close="closeShare" />
 </template>
 
 <script setup lang="ts">
@@ -341,6 +425,7 @@ import {
   back,
   confirm,
   eventTime,
+  go,
   member,
   openChat,
   now,
@@ -369,7 +454,14 @@ onPullDownRefresh(() => {
 })
 
 const entry = computed(() => state.entries.find((item) => item.id === id.value))
-const { sharing, closeShare, shareMessage } = usePageShare(() => entry.value)
+const isEvent = computed(() => entry.value?.kind === 'event')
+const hiddenEvent = computed(() => isEvent.value && !!entry.value?.hidden)
+const { sharing, closeShare, shareMessage } = usePageShare(() =>
+  hiddenEvent.value ? undefined : entry.value,
+)
+watch(hiddenEvent, (hidden) => {
+  if (hidden) closeShare()
+})
 // #ifdef MP-WEIXIN
 import { onShareAppMessage } from '@dcloudio/uni-app'
 onShareAppMessage(shareMessage)
@@ -380,7 +472,10 @@ const saved = computed(() => isSaved(id.value))
 const author = computed(() => member(entry.value?.authorId || ''))
 const related = computed(() =>
   state.entries
-    .filter((item) => item.kind === entry.value?.kind && item.id !== id.value)
+    .filter(
+      (item) =>
+        item.kind === entry.value?.kind && item.id !== id.value && !(item.kind === 'event' && item.hidden),
+    )
     .sort(
       (a, b) => Number(b.category === entry.value?.category) - Number(a.category === entry.value?.category),
     )
@@ -421,7 +516,6 @@ const mine = computed(() => entry.value?.authorId === state.me.id)
 const admin = computed(() => state.me.role === 'admin')
 const canManage = computed(() => mine.value || admin.value)
 const liked = computed(() => entry.value?.likes.includes(state.me.id))
-const isEvent = computed(() => entry.value?.kind === 'event')
 const isPaid = computed(() => isEvent.value && (entry.value?.feeFen || 0) > 0)
 const joined = computed(() => entry.value?.attendees.includes(state.me.id))
 const expanded = ref(false)
@@ -435,8 +529,13 @@ const attendees = computed(() => {
 })
 const full = computed(() => !!entry.value && entry.value.attendees.length >= (entry.value.capacity || 0))
 const started = computed(() => now.value >= (entry.value?.startsAt || 0))
+const canEdit = computed(
+  () => isEvent.value && state.me.active && mine.value && !started.value && !entry.value?.cancelled,
+)
+const canModerate = computed(() => isEvent.value && state.me.active && admin.value && !entry.value?.cancelled)
 const closedLabel = computed(() => {
   if (entry.value?.cancelled) return '已取消'
+  if (hiddenEvent.value) return '已下架'
   if (started.value) return '已开始'
   if (entry.value?.deadline && now.value >= entry.value.deadline) return '报名已截止'
   return ''
@@ -455,7 +554,7 @@ async function submit(type: string, params: Record<string, unknown>, success?: s
   }
 }
 
-function pinKeydown(event: KeyboardEvent) {
+function buttonKeydown(event: KeyboardEvent) {
   // #ifdef H5
   keyboardButton.onKeydown(event)
   // #endif
@@ -478,25 +577,68 @@ async function updateProgress(version: number, status: TopicStatus, note: string
   }
 }
 function like() {
+  if (hiddenEvent.value) return
   void submit('like', { entryId: id.value })
 }
+function editEvent() {
+  if (busy.value || !canEdit.value) return
+  go('/pages/write?kind=event&id=' + encodeURIComponent(id.value))
+}
+
+// Keep the version the admin reviewed even when a background refresh replaces the entry.
+const visibility = ref<{ entryId: string; version: number; hidden: boolean; reason: string } | null>(null)
+const visibilityChanged = computed(() => {
+  const pending = visibility.value
+  return (
+    !!pending &&
+    (pending.entryId !== id.value ||
+      pending.version !== (entry.value?.eventVersion ?? 0) ||
+      pending.hidden === hiddenEvent.value)
+  )
+})
+watch(canModerate, (allowed) => {
+  if (!allowed) visibility.value = null
+})
+function openVisibility() {
+  if (busy.value || !canModerate.value || visibility.value || reportTarget.value !== null) return
+  focused.value = false
+  visibility.value = {
+    entryId: id.value,
+    version: entry.value?.eventVersion ?? 0,
+    hidden: !hiddenEvent.value,
+    reason: '',
+  }
+}
+async function confirmVisibility() {
+  if (!visibility.value || busy.value || !canModerate.value || visibilityChanged.value) return
+  const { entryId, version, hidden, reason } = visibility.value
+  const params = { entryId, version, hidden, ...(hidden && reason.trim() ? { reason: reason.trim() } : {}) }
+  if (await submit('setEventHidden', params, hidden ? '活动已下架' : '活动已恢复上架')) {
+    visibility.value = null
+  }
+}
 async function join() {
-  if (await submit('join', { entryId: id.value })) toast('报名成功')
+  if (!isEvent.value || isPaid.value || joined.value || closedLabel.value || full.value) return
+  if (await submit('join', { entryId: id.value, version: entry.value?.eventVersion ?? 0 })) toast('报名成功')
 }
 async function leave() {
-  if (!(await confirm('退出报名？', '退出后会释放名额，报名截止后无法重新加入。'))) return
+  const message = hiddenEvent.value
+    ? '退出后会释放名额，活动下架期间无法重新报名。'
+    : '退出后会释放名额，报名截止后无法重新加入。'
+  if (!(await confirm('退出报名？', message))) return
   if (await submit('leave', { entryId: id.value })) toast('已退出报名')
 }
 async function cancelEvent() {
+  const version = entry.value?.eventVersion ?? 0
   const message = isPaid.value
     ? '取消后无法恢复。未付款记录将清除，已收款项需由发起人线下退款。已转账待核实的款项仍需逐笔核对。'
     : '取消后将通知已报名成员，活动无法恢复。'
   if (!(await confirm('取消活动？', message))) return
-  if (await submit('cancel', { entryId: id.value })) toast('活动已取消')
+  if (await submit('cancel', { entryId: id.value, version })) toast('活动已取消')
 }
 async function removeEntry() {
   if (!entry.value) return
-  const version = entry.value.topic?.version
+  const version = isEvent.value ? (entry.value.eventVersion ?? 0) : entry.value.topic?.version
   const message = isPaid.value
     ? '请先核实转账并处理退款。删除后活动、报名、收退款记录和讨论都无法恢复。'
     : isEvent.value
@@ -549,12 +691,17 @@ function scrollToComment(commentId: string) {
 }
 async function startReply(commentId: string) {
   if (busy.value) return
+  if (hiddenEvent.value) {
+    scrollDiscussion('#discussion', 200)
+    return
+  }
   replyTo.value = commentId
   await nextTick()
   scrollDiscussion('#discussion', 0)
   focused.value = true
 }
 async function send() {
+  if (hiddenEvent.value || visibility.value) return
   const body = draft.value.trim()
   if (!body) return
   if (replyTo.value && !target.value) return toast('原评论已删除，请取消回复后再发送')
@@ -687,6 +834,60 @@ async function submitReport() {
 }
 .discuss {
   margin-left: 26rpx;
+}
+.discuss.readonly {
+  margin-left: 0;
+}
+.event-hidden,
+.event-actions,
+.discussion-closed,
+.visibility-conflict {
+  margin-top: 0.9em;
+  font-size: 0.92em;
+  line-height: 1.6;
+}
+.event-hidden {
+  padding: 0.8em 1em;
+  border-radius: 12px;
+  color: #805011;
+  background: #fff5e5;
+}
+.notice-title {
+  font-weight: 650;
+}
+.hidden-reason {
+  margin: 0.35em 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+.event-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.event-actions .hint {
+  margin-right: auto;
+}
+.edit-event,
+.hide-event,
+.restore-event {
+  color: #126b50;
+  background: #edf6f1;
+  border-radius: 9px;
+  min-height: 40px;
+  line-height: 40px;
+  padding: 0 1em;
+}
+.hide-event {
+  color: #805011;
+  background: #fff5e5;
+}
+.visibility-conflict {
+  color: #b7483c;
+}
+.visibility-dialog {
+  max-height: 90vh;
+  overflow-y: auto;
 }
 .tools {
   gap: 24rpx;

@@ -44,7 +44,11 @@ const lines = ref(1)
 const keyboard = ref(0)
 const eventInfo = computed(() => {
   const item = event.value
-  return [item?.cancelled ? '已取消' : eventTime(item?.startsAt || 0), item?.location]
+  return [
+    item?.hidden && '已下架',
+    item?.cancelled ? '已取消' : eventTime(item?.startsAt || 0),
+    item?.location,
+  ]
     .filter(Boolean)
     .join(' · ')
 })

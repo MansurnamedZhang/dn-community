@@ -22,7 +22,7 @@ window.addEventListener('storage', (event) => {
 
 export const isSaved = (id: string) => saved.value.includes(id)
 export function toggleSaved(id: string) {
-  if (!state.me.active || !state.entries.some((item) => item.id === id)) return
+  if (!state.me.active || !state.entries.some((item) => item.id === id && !item.hidden)) return
   const next = isSaved(id) ? saved.value.filter((item) => item !== id) : [id, ...saved.value]
   try {
     localStorage.setItem(key(), JSON.stringify(next))

@@ -32,7 +32,7 @@ const user = computed(() => state.members.find((item) => item.id === id.value))
 const listings = computed(() =>
   state.listings.filter((e) => e.authorId === id.value && e.status === 'active'),
 )
-const entries = computed(() => state.entries.filter((item) => item.authorId === id.value))
+const entries = computed(() => state.entries.filter((item) => item.authorId === id.value && !item.hidden))
 const kinds = { event: '活动', topic: '话题', note: '动态' }
 const publications = computed(() => {
   // #ifdef H5

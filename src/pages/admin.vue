@@ -16,6 +16,7 @@ import {
 } from '@/lib/store'
 import type { Member, Report } from '@/lib/model'
 import { badgeLabel } from '@/lib/memberBadges'
+import AdminEvents from '@/components/AdminEvents.vue'
 import Avatar from '@/components/Avatar.vue'
 import BadgeEditor from '@/components/BadgeEditor.vue'
 import DnIcon from '@/components/Icon.vue'
@@ -26,13 +27,13 @@ import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 
 const desktop = useDesktop()
-const icons = ['users', 'megaphone', 'flag']
+const icons = ['users', 'megaphone', 'flag', 'calendar-days']
 const status = ref('全部')
 // #endif
 
 const allowed = computed(() => state.me.active && state.me.role === 'admin')
 const tab = ref('成员管理')
-const tabs = ['成员管理', '社区公告', '举报处理']
+const tabs = ['成员管理', '社区公告', '举报处理', '活动管理']
 const search = ref('')
 const invite = ref('')
 const loginCode = ref<{ memberId: string; code: string; expires: number }>()
@@ -190,12 +191,23 @@ async function saveAnnouncement() {
   }
 }
 
+function reportedEntry(report: Report) {
+  if (!report.commentId) return state.entries.find((item) => item.id === report.entryId)
+}
+
+function reportAction(report: Report) {
+  const entry = reportedEntry(report)
+  if (entry?.kind !== 'event' || entry.cancelled) return ''
+  return entry.hidden ? '查看并恢复' : '查看并下架'
+}
+
 async function resolve(report: Report, remove: boolean) {
   const listing = state.listings.find((item) => item.id === report.entryId)
   const updatedAt = listing?.updatedAt
-  const topic = !report.commentId && state.entries.find((item) => item.id === report.entryId)?.topic
-  const version = topic ? topic.version : undefined
-  const target = listing ? '橱窗内容' : report.commentId ? '评论' : '发布内容'
+  const entry = reportedEntry(report)
+  const event = entry?.kind === 'event' ? entry : undefined
+  const version = event && remove ? (event.eventVersion ?? 0) : entry?.topic?.version
+  const target = listing ? '橱窗内容' : report.commentId ? '评论' : event ? '活动' : '发布内容'
   const current = listing
     ? (listing.updatedAt > report.createdAt ? '举报后内容有更新。' : '') +
       '当前为「' +
@@ -204,9 +216,14 @@ async function resolve(report: Report, remove: boolean) {
       listing.body.slice(0, 60) +
       (listing.body.length > 60 ? '…' : '') +
       '\n'
-    : topic && remove
-      ? '话题及其进度记录和评论将一起删除。'
-      : ''
+    : event
+      ? ((event.editedAt ?? 0) > report.createdAt ? '举报后活动有更新。' : '') +
+        '当前活动「' +
+        event.title +
+        '」\n'
+      : entry?.topic && remove
+        ? '话题及其进度记录和评论将一起删除。'
+        : ''
   const message =
     current + (remove ? '移除后无法恢复，举报人将收到处理通知。' : '本次举报将办结，并通知举报人。')
   if (!(await confirm((remove ? '移除' : '保留') + '该' + target + '？', message))) return
@@ -224,15 +241,20 @@ async function resolve(report: Report, remove: boolean) {
         v-for="(label, index) in tabs"
         :key="label"
         class="tab"
+        role="button"
+        tabindex="0"
+        :aria-pressed="tab === label"
         :class="{ selected: tab === label }"
         @tap="tab = label"
+        @keydown.enter.prevent="tab = label"
+        @keydown.space.prevent="tab = label"
       >
         <!-- #ifdef H5 -->
         <WebIcon v-if="desktop" :name="icons[index]" :size="18" />
         <!-- #endif -->
         {{ label }}
         <text v-if="label === '举报处理' && state.reports.length" class="counter">
-          {{ state.reports.length }}
+          {{ state.reports.length > 99 ? '99+' : state.reports.length }}
         </text>
       </view>
     </view>
@@ -390,6 +412,8 @@ async function resolve(report: Report, remove: boolean) {
       <!-- #endif -->
     </template>
 
+    <AdminEvents v-else-if="tab === '活动管理'" />
+
     <template v-else>
       <view v-if="!state.reports.length" class="panel empty reports">
         <!-- #ifdef H5 -->
@@ -407,8 +431,16 @@ async function resolve(report: Report, remove: boolean) {
           <text>举报了{{ report.commentId ? '评论' : '内容' }}</text>
         </view>
         <view class="reason-text">{{ report.reason }}</view>
-        <view class="row quote" @tap="detail(report.entryId, report.commentId)">
+        <view
+          class="row quote"
+          role="button"
+          tabindex="0"
+          @tap="detail(report.entryId, report.commentId)"
+          @keydown.enter.prevent="detail(report.entryId, report.commentId)"
+          @keydown.space.prevent="detail(report.entryId, report.commentId)"
+        >
           <view class="excerpt">{{ report.excerpt || '查看原文' }}</view>
+          <text v-if="reportAction(report)" class="report-event">{{ reportAction(report) }}</text>
           <DnIcon name="chevron-right" color="muted" :size="32" />
         </view>
         <view class="row actions">
@@ -438,6 +470,7 @@ async function resolve(report: Report, remove: boolean) {
 }
 .tab {
   flex: 1;
+  white-space: nowrap;
   line-height: 72rpx;
   text-align: center;
   color: #78837d;
@@ -450,7 +483,7 @@ async function resolve(report: Report, remove: boolean) {
   color: #167450;
 }
 .counter {
-  margin-left: 10rpx;
+  margin-left: 6rpx;
   font-size: 24rpx;
   color: #b8483d;
 }
@@ -565,6 +598,12 @@ async function resolve(report: Report, remove: boolean) {
   margin-right: 20rpx;
   font-size: 26rpx;
   line-height: 1.6;
+}
+.report-event {
+  flex: none;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #126b50;
 }
 .actions {
   gap: 20rpx;
@@ -786,7 +825,8 @@ async function resolve(report: Report, remove: boolean) {
   .quote:hover {
     background: #edf5ef;
   }
-  .excerpt {
+  .excerpt,
+  .report-event {
     font-size: 14px;
   }
   .actions {

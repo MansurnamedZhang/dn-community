@@ -69,8 +69,25 @@ export function image(input) {
   return { id: randomBytes(24).toString('hex'), mime, data }
 }
 
+export function eventFields(input, now, previousDeadline) {
+  const { startsAt, deadline, capacity } = input
+  // The UI shifts timestamps by UTC+8 before formatting them as ISO dates.
+  check(
+    Number.isSafeInteger(startsAt) && startsAt > now && startsAt + 8 * 3600000 <= 8.64e15,
+    '开始时间应在未来',
+  )
+  check(
+    Number.isSafeInteger(deadline) &&
+      (deadline > now || deadline === previousDeadline) &&
+      deadline <= startsAt,
+    '报名截止时间应在未来且不晚于开始时间',
+  )
+  check(Number.isInteger(capacity) && capacity >= 1 && capacity <= 500, '名额应为 1 至 500 的整数')
+  return { startsAt, deadline, capacity, location: text(input.location, '地点', 80) }
+}
+
 export function publication(input, authorId, now) {
-  const { kind, category, startsAt, deadline, capacity, images = [] } = input
+  const { kind, category, images = [] } = input
   check(['event', 'note', 'topic'].includes(kind), '请选择内容类型')
   check(categories.includes(category), '请选择有效分类')
   check(
@@ -99,19 +116,7 @@ export function publication(input, authorId, now) {
     const type = input.topicType ?? 'discussion'
     if (type !== 'discussion') entry.topic = { type, status: topicStatuses[type][0], version: 0, updates: [] }
   }
-  if (kind === 'event') {
-    // The UI shifts timestamps by UTC+8 before formatting them as ISO dates.
-    check(
-      Number.isSafeInteger(startsAt) && startsAt > now && startsAt + 8 * 3600000 <= 8.64e15,
-      '开始时间应在未来',
-    )
-    check(
-      Number.isSafeInteger(deadline) && deadline > now && deadline <= startsAt,
-      '报名截止时间应在未来且不晚于开始时间',
-    )
-    check(Number.isInteger(capacity) && capacity >= 1 && capacity <= 500, '名额应为 1 至 500 的整数')
-    Object.assign(entry, { startsAt, deadline, capacity, location: text(input.location, '地点', 80) })
-  }
+  if (kind === 'event') Object.assign(entry, eventFields(input, now))
   const uploads = images.map(image)
   entry.images = uploads.map((upload) => '/api/images/' + upload.id)
   return { entry, uploads }

@@ -11,7 +11,8 @@ export function dueReminders(sql, now = Date.now()) {
     FROM participants p
     JOIN entries e ON e.id=p.entryId
     JOIN members m ON m.id=p.userId
-    WHERE m.active=1 AND e.cancelled=0 AND e.startsAt>? AND e.startsAt<=?`,
+    WHERE m.active=1 AND e.cancelled=0 AND e.startsAt>? AND e.startsAt<=?
+      AND NOT EXISTS (SELECT 1 FROM event_controls c WHERE c.entryId=e.id AND c.hidden=1)`,
     now,
     now,
     now + 3600000,

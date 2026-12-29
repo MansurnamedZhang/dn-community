@@ -21,7 +21,9 @@ const mine = computed(
       .filter((item) => item.memberId === state.me.id)
       .sort((a, b) => b.createdAt - a.createdAt)[0],
 )
-const canRegister = computed(() => props.canJoin && (!mine.value || mine.value.status === 'refunded'))
+const canRegister = computed(
+  () => !props.entry.hidden && props.canJoin && (!mine.value || mine.value.status === 'refunded'),
+)
 
 const expanded = ref(false)
 const priority = { refund_requested: 0, reported_exit: 1, reported: 1, pending: 2, paid: 3, refunded: 4 }
@@ -67,7 +69,7 @@ function join() {
   if (!canRegister.value) return
   return submit(
     'join',
-    { entryId: props.entry.id, agreeFeeFen: props.entry.feeFen },
+    { entryId: props.entry.id, version: props.entry.eventVersion ?? 0, agreeFeeFen: props.entry.feeFen },
     `确认报名 · ${price.value}`,
     `每人应付 ${price.value}。报名即保留名额，请按收款说明转账或线下付款，由发起人确认。平台不会扣款。`,
     '报名成功，请线下付款',
@@ -94,7 +96,9 @@ function update(action: PaymentAction, payment?: EventPayment) {
   const prompts = {
     leave: [
       '确认未付款并退出？',
-      '退出后立即释放名额，截止后无法重新报名。如已付款，请先联系发起人核实。',
+      props.entry.hidden
+        ? '退出后立即释放名额，活动下架期间无法重新报名。如已付款，请先联系发起人核实。'
+        : '退出后立即释放名额，截止后无法重新报名。如已付款，请先联系发起人核实。',
       '已退出报名',
     ],
     reportPayment: [
@@ -157,7 +161,9 @@ function update(action: PaymentAction, payment?: EventPayment) {
       发起人已确认收款。{{ started ? '' : '如需退出，请在活动开始前申请退款。' }}
     </view>
     <view v-else-if="joined" class="explain">名额已保留。请转账或线下付款，发起人核实后确认收款。</view>
-    <view v-else class="explain">报名即保留名额，报名后向发起人转账或线下付款。平台不会扣款。</view>
+    <view v-else-if="!entry.hidden" class="explain">
+      报名即保留名额，报名后向发起人转账或线下付款。平台不会扣款。
+    </view>
     <view v-if="note" class="instructions">
       <view class="between">
         <text>收款说明</text>

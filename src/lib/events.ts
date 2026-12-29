@@ -4,7 +4,13 @@ import { registrationGroup } from './presentation'
 import { identityText } from './memberBadges'
 import type { Entry, Listing } from './model'
 
-export const events = computed(() => state.entries.filter((e) => e.kind === 'event'))
+// Personal records and group chats use state.entries directly, including unlisted events.
+export const events = computed(() => state.entries.filter((e) => e.kind === 'event' && !e.hidden))
+export const myEvents = computed(() =>
+  state.entries.filter(
+    (e) => e.kind === 'event' && (e.authorId === state.me.id || e.attendees.includes(state.me.id)),
+  ),
+)
 export const upcoming = computed(() =>
   events.value
     .filter(
@@ -20,6 +26,7 @@ export const upcoming = computed(() =>
 export const active = (e: Entry) => !e.cancelled && e.startsAt! > now.value
 export function status(e: Entry) {
   if (e.cancelled) return '已取消'
+  if (e.hidden) return '已下架'
   if (e.startsAt! <= now.value) return '已开始'
   if (e.attendees.includes(state.me.id)) return '已报名'
   if (e.deadline! <= now.value) return '已截止'
@@ -27,6 +34,7 @@ export function status(e: Entry) {
   return '报名中'
 }
 export function matches(e: Entry | Listing, query: string) {
+  if ('kind' in e && e.hidden) return false
   if (!query.trim()) return true
   return [e.title, e.body, e.category, 'location' in e ? e.location : '', identityText(member(e.authorId))]
     .join(' ')

@@ -1,10 +1,10 @@
 <template>
   <!-- #ifdef H5 -->
-  <PageBar :title="editId ? '编辑小橱窗' : '发布'" />
+  <PageBar :title="pageTitle" />
   <!-- #endif -->
-  <view v-if="state.me.active && (!editId || editing)" class="page composer">
+  <view v-if="state.me.active && (!isEdit || editing)" class="page composer">
     <view class="writing">
-      <view v-if="!editId" class="row kinds">
+      <view v-if="!isEdit" class="row kinds">
         <view
           v-for="key in kinds"
           :key="key"
@@ -21,6 +21,14 @@
           <!-- #endif -->
           {{ labels[key] }}
         </view>
+      </view>
+      <view v-else-if="editingEvent" class="panel event-edit-info">
+        <view class="section-title">编辑活动</view>
+        <view v-if="editingEvent.hidden" class="event-edit-hidden">
+          活动已下架，保存修改会提醒管理员复核，不会自动恢复上架。
+          <text v-if="editingEvent.hiddenReason">下架说明：{{ editingEvent.hiddenReason }}</text>
+        </view>
+        <view v-if="occupied">保存修改后，其他已报名成员会收到活动变更提醒。</view>
       </view>
 
       <view class="panel editor">
@@ -124,7 +132,7 @@
       </view>
     </view>
 
-    <view class="publish-sidebar" :class="{ 'long-form': kind === 'event' && paid }">
+    <view class="publish-sidebar" :class="{ 'long-form': kind === 'event' && pricing.paid }">
       <view v-if="kind === 'event'" class="panel settings">
         <view class="between">
           <text class="section-title">活动安排</text>
@@ -182,6 +190,12 @@
             </view>
           </picker>
         </view>
+        <view
+          v-if="editingEvent && !sameDeadline && editingEvent.deadline && editingEvent.deadline <= now"
+          class="hint privacy"
+        >
+          原报名截止时间已过。可以保留原时间，或改为未来的时间。
+        </view>
         <view class="row label">
           <DnIcon name="map-pin" color="green" :size="32" />
           活动地点
@@ -197,13 +211,30 @@
             <text>人</text>
           </view>
         </view>
-        <view class="hint">可设 1–500 人。发起人如要参加，发布后也需报名。</view>
+        <view v-if="editingEvent" class="hint event-occupied">
+          已占用 {{ occupied }} 个名额，可设 {{ Math.max(1, occupied) }}–500 人。
+        </view>
+        <view v-else class="hint">可设 1–500 人。发起人如要参加，发布后也需报名。</view>
       </view>
       <view v-if="kind === 'event' || kind === 'listing'" class="panel pricing">
         <view class="section-title">{{ kind === 'event' ? '活动费用' : '价格与联系' }}</view>
         <view v-if="kind === 'event'" class="row choices">
-          <button class="choice fee-free" :class="{ chosen: !paid }" @tap="paid = false">免费</button>
-          <button class="choice fee-paid" :class="{ chosen: paid }" @tap="paid = true">付费</button>
+          <button
+            class="choice fee-free"
+            :class="{ chosen: !pricing.paid }"
+            :disabled="feeLocked"
+            @tap="!feeLocked && (pricing.paid = false)"
+          >
+            免费
+          </button>
+          <button
+            class="choice fee-paid"
+            :class="{ chosen: pricing.paid }"
+            :disabled="feeLocked"
+            @tap="!feeLocked && (pricing.paid = true)"
+          >
+            付费
+          </button>
         </view>
         <view v-else class="row choices">
           <button
@@ -216,10 +247,14 @@
             {{ option.label }}
           </button>
         </view>
-        <template v-if="kind === 'event' && paid">
+        <view v-if="feeLocked" class="hint fee-locked" aria-live="polite">
+          已有报名或收款记录，费用和收款说明已锁定，保存时将保留原设置。
+        </view>
+        <template v-if="kind === 'event' && pricing.paid">
           <view class="label">每人费用（元）</view>
           <input
-            v-model="fee"
+            v-model="pricing.fee"
+            :disabled="feeLocked"
             class="field fee-input"
             :type="moneyInput"
             inputmode="decimal"
@@ -228,10 +263,11 @@
           />
           <view class="between label">
             <text>收款说明</text>
-            <text class="hint">{{ payNote.length }} / 200</text>
+            <text class="hint">{{ pricing.payNote.length }} / 200</text>
           </view>
           <textarea
-            v-model="payNote"
+            v-model="pricing.payNote"
+            :disabled="feeLocked"
             class="field pay-note"
             :maxlength="200"
             placeholder="例如，活动当天到场后微信转账给发起人"
@@ -295,35 +331,47 @@
         </view>
       </view>
       <!-- #endif -->
+      <view v-if="eventConflict && !busy" class="event-edit-conflict" role="alert">
+        活动信息或上下架状态已变更。请先复制需要保留的草稿，再返回重新编辑。
+      </view>
       <button
         class="primary publish"
         role="button"
         tabindex="0"
-        :disabled="busy || reading"
+        :disabled="busy || reading || eventConflict"
         :loading="busy"
         @tap="publish"
         @keydown.enter.space.prevent="publish"
       >
         <!-- #ifdef H5 -->
-        <WebIcon v-if="!busy" class="desktop" :name="editId ? 'check' : 'send'" :size="17" />
+        <WebIcon v-if="!busy" class="desktop" :name="isEdit ? 'check' : 'send'" :size="17" />
         <!-- #endif -->
-        {{ editId ? '保存修改' : '发布' + labels[kind] }}
+        {{ isEdit ? '保存修改' : '发布' + labels[kind] }}
       </button>
     </view>
   </view>
-  <view v-else-if="phase !== 'init'" class="empty" @tap="back()">
-    {{ editId ? '该橱窗内容不存在或无权编辑，点此返回' : '当前无法发布，点此返回' }}
-  </view>
+  <view v-else-if="phase !== 'init'" class="empty" @tap="back()">{{ unavailableMessage }}，点此返回</view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import DnIcon from '@/components/Icon.vue'
-import { categories, listingCategories, type Kind, type TopicType } from '@/lib/model'
+import { categories, listingCategories, type Entry, type Kind, type TopicType } from '@/lib/model'
 import { topicStatusLabels, topicStatuses, topicTypeLabels, topicTypes } from '@/lib/topics'
 import { formatYuan, parseFen } from '@/lib/money'
-import { act, back, img, listingPhotoDraft, phase, state, toast } from '@/lib/store'
+import {
+  act,
+  back,
+  clock,
+  eventPhotoDraft,
+  img,
+  listingPhotoDraft,
+  now,
+  phase,
+  state,
+  toast,
+} from '@/lib/store'
 import { readPhoto, releasePhoto } from '@/lib/photos'
 // #ifdef H5
 import Avatar from '@/components/Avatar.vue'
@@ -408,9 +456,14 @@ let moneyInput = 'text'
 // #ifdef MP-WEIXIN
 moneyInput = 'digit'
 // #endif
-const paid = ref(false)
-const fee = ref('')
-const payNote = ref('')
+function eventPricing(item?: Entry) {
+  return {
+    paid: !!item?.feeFen,
+    fee: item?.feeFen ? formatYuan(item.feeFen) : '',
+    payNote: item?.payNote || '',
+  }
+}
+const feeDraft = reactive(eventPricing())
 const priceOptions = [
   { key: 'fixed', label: '标价' },
   { key: 'free', label: '免费' },
@@ -419,16 +472,48 @@ const priceOptions = [
 const priceMode = ref<(typeof priceOptions)[number]['key']>('fixed')
 const price = ref('')
 const contact = ref('')
-const editId = ref('')
-const editing = computed(() =>
-  editId.value
-    ? state.listings.find((item) => item.id === editId.value && item.authorId === state.me.id)
-    : undefined,
+// A malformed edit link must never open a blank publication form.
+const editId = ref<string | null>(null)
+const isEdit = computed(() => editId.value !== null)
+const pageTitle = computed(() => (isEdit.value ? '编辑' + labels[kind.value] : '发布'))
+const unavailableMessage = computed(() => {
+  if (!isEdit.value) return '当前无法发布'
+  if (kind.value === 'listing') return '该橱窗内容不存在或无权编辑'
+  return '仅发起人可编辑尚未开始且未取消的活动'
+})
+const editingEvent = computed(() => {
+  if (!editId.value || kind.value !== 'event' || !state.me.active) return
+  return state.entries.find(
+    (item) =>
+      item.id === editId.value &&
+      item.kind === 'event' &&
+      item.authorId === state.me.id &&
+      !item.cancelled &&
+      (item.startsAt ?? 0) > Math.max(now.value, Date.now()),
+  )
+})
+const editing = computed(() => {
+  if (!editId.value || !state.me.active) return
+  if (kind.value === 'listing')
+    return state.listings.find((item) => item.id === editId.value && item.authorId === state.me.id)
+  return editingEvent.value
+})
+const original = ref<{ version: number; hidden?: boolean }>()
+const eventConflict = computed(() => {
+  const event = editingEvent.value
+  if (!event || !original.value) return false
+  return (event.eventVersion ?? 0) !== original.value.version || !!event.hidden !== original.value.hidden
+})
+const occupied = computed(() => editingEvent.value?.attendees.length ?? 0)
+const feeLocked = computed(
+  () => occupied.value > 0 || !!editingEvent.value?.feeLocked || !!editingEvent.value?.payments?.length,
 )
-let originalVersion: number | undefined
+// A registration can arrive while the author is typing. Show the locked terms
+// without replacing the local draft or sending its fee fields.
+const pricing = computed(() => (feeLocked.value ? eventPricing(editingEvent.value) : feeDraft))
 
 function selectKind(key: WriteKind) {
-  if (busy.value || editId.value) return
+  if (busy.value || isEdit.value) return
   kind.value = key
   if (!explicitCategory) category.value = key === 'event' ? '兴趣生活' : '日常闲聊'
 }
@@ -446,9 +531,9 @@ onLoad((query) => {
   if (key === 'topic') {
     topicType.value = topicTypes.find((type) => type === query?.topicType) || 'discussion'
   }
-  if (key === 'listing' && query?.id) {
-    editId.value = query.id
-    uni.setNavigationBarTitle({ title: '编辑小橱窗' })
+  if (query && 'id' in query) {
+    editId.value = key === 'listing' || key === 'event' ? query.id || '' : ''
+    uni.setNavigationBarTitle({ title: pageTitle.value })
   }
 })
 
@@ -459,15 +544,33 @@ const canShow = (path: string) =>
 const visiblePaths = computed(() => paths.value.filter(canShow))
 // 首次拿到本人内容时初始化，后续同步保留草稿和提交时用于冲突检测的原始版本。
 watch(editing, (item) => {
-  if (!item || originalVersion !== undefined) return
-  originalVersion = item.updatedAt
+  if (!item || original.value) return
   title.value = item.title
   body.value = item.body
-  listingCategory.value = item.category
-  contact.value = item.contact || ''
-  priceMode.value = item.priceFen === null ? 'negotiable' : item.priceFen === 0 ? 'free' : 'fixed'
-  if (item.priceFen) price.value = formatYuan(item.priceFen)
-  images.push(...listingPhotoDraft(item))
+  if ('kind' in item) {
+    original.value = { version: item.eventVersion ?? 0, hidden: !!item.hidden }
+    category.value = item.category
+    const start = item.startsAt!
+    const end = item.deadline ?? start
+    startDay.value = beijingDay(start)
+    startTime.value = clock(start)
+    sameDeadline.value = end === start
+    if (!sameDeadline.value) {
+      endDay.value = beijingDay(end)
+      endTime.value = clock(end)
+    }
+    location.value = item.location || ''
+    capacity.value = String(item.capacity ?? '')
+    Object.assign(feeDraft, eventPricing(item))
+    images.push(...eventPhotoDraft(item))
+  } else {
+    original.value = { version: item.updatedAt }
+    listingCategory.value = item.category
+    contact.value = item.contact || ''
+    priceMode.value = item.priceFen === null ? 'negotiable' : item.priceFen === 0 ? 'free' : 'fixed'
+    if (item.priceFen) price.value = formatYuan(item.priceFen)
+    images.push(...listingPhotoDraft(item))
+  }
   paths.value = images.map(img)
 })
 const reading = ref(false)
@@ -560,9 +663,11 @@ function preview(index: number) {
 }
 
 // UTC arithmetic keeps the date pickers on Beijing time on overseas devices.
-const beijing = Date.now() + 8 * 3600000
-const today = new Date(beijing).toISOString().slice(0, 10)
-const startDay = ref(new Date(beijing + 86400000).toISOString().slice(0, 10))
+function beijingDay(timestamp: number) {
+  return new Date(timestamp + 8 * 3600000).toISOString().slice(0, 10)
+}
+const today = computed(() => beijingDay(now.value))
+const startDay = ref(beijingDay(Date.now() + 86400000))
 const startTime = ref('19:00')
 const sameDeadline = ref(true)
 const endDay = ref('')
@@ -572,19 +677,23 @@ const capacity = ref('8')
 
 function changeDeadline(event: Event) {
   sameDeadline.value = (event as CustomEvent<{ value: boolean }>).detail.value
-  if (!sameDeadline.value) {
+  if (!sameDeadline.value && (!editingEvent.value || !endDay.value)) {
     endDay.value = startDay.value
     endTime.value = startTime.value
   }
 }
 
-function beijingTime(day: string, time: string) {
+function beijingTime(day: string, time: string, originalTime?: number) {
+  // Pickers only expose minutes. Preserve seconds and milliseconds on untouched dates.
+  if (originalTime !== undefined && day === beijingDay(originalTime) && time === clock(originalTime))
+    return originalTime
   return Date.parse(day + 'T' + time + ':00+08:00')
 }
 
 async function publish() {
   if (busy.value || reading.value) return
-  if (editId.value && (!editing.value || originalVersion === undefined)) return toast('当前无法编辑')
+  if (isEdit.value && (!editing.value || !original.value)) return toast('当前无法编辑')
+  if (eventConflict.value) return toast('活动已变更，请返回重新编辑')
   const post = {
     category: selectedCategory.value,
     title: title.value.trim(),
@@ -596,7 +705,7 @@ async function publish() {
     return toast(kind.value === 'listing' ? '请填写描述' : '请填写正文')
   let action = 'create'
   if (kind.value === 'listing') {
-    action = editId.value ? 'editListing' : 'createListing'
+    action = isEdit.value ? 'editListing' : 'createListing'
     let priceFen: number | null = null
     if (priceMode.value === 'fixed') {
       priceFen = parseFen(String(price.value))
@@ -604,7 +713,7 @@ async function publish() {
     } else if (priceMode.value === 'free') priceFen = 0
     if (!contact.value.trim()) return toast('请填写联系方式')
     Object.assign(post, { priceFen, contact: contact.value.trim() })
-    if (editId.value) Object.assign(post, { entryId: editId.value, updatedAt: originalVersion })
+    if (isEdit.value) Object.assign(post, { entryId: editId.value, updatedAt: original.value?.version })
   } else {
     Object.assign(post, { kind: kind.value })
     if (kind.value === 'topic' && topicType.value !== 'discussion') {
@@ -614,20 +723,30 @@ async function publish() {
     }
   }
   if (kind.value === 'event') {
-    const startsAt = beijingTime(startDay.value, startTime.value)
-    const deadline = sameDeadline.value ? startsAt : beijingTime(endDay.value, endTime.value)
-    if (!(startsAt > Date.now())) return toast('请选择未来的开始时间')
-    if (!(deadline > Date.now())) return toast('报名截止时间应晚于现在')
+    const event = editingEvent.value
+    const currentTime = Date.now()
+    if (isEdit.value) {
+      if (!event || (event.startsAt ?? 0) <= currentTime) return toast('活动已开始，无法编辑')
+      action = 'editEvent'
+      Object.assign(post, { entryId: event.id, version: original.value?.version })
+    }
+    const startsAt = beijingTime(startDay.value, startTime.value, event?.startsAt)
+    const deadline = sameDeadline.value ? startsAt : beijingTime(endDay.value, endTime.value, event?.deadline)
+    if (!(startsAt > currentTime)) return toast('请选择未来的开始时间')
+    if (deadline !== event?.deadline && !(deadline > currentTime)) return toast('报名截止时间应晚于现在')
     if (deadline > startsAt) return toast('报名截止不能晚于活动开始')
     if (!location.value.trim()) return toast('请填写活动地点')
     const count = Number(capacity.value)
     if (!Number.isInteger(count) || count < 1 || count > 500) return toast('名额须为 1–500 的整数')
+    if (count < occupied.value) return toast('名额不能少于已占用的 ' + occupied.value + ' 人')
     Object.assign(post, { startsAt, deadline, location: location.value.trim(), capacity: count })
-    if (paid.value) {
-      const feeFen = parseFen(String(fee.value))
+    if (!feeLocked.value && feeDraft.paid) {
+      const feeFen = parseFen(String(feeDraft.fee))
       if (!feeFen) return toast('费用须为 0.01–999999.99 元，最多两位小数')
-      if (!payNote.value.trim()) return toast('请填写收款说明')
-      Object.assign(post, { feeFen, payNote: payNote.value.trim() })
+      if (!feeDraft.payNote.trim()) return toast('请填写收款说明')
+      Object.assign(post, { feeFen, payNote: feeDraft.payNote.trim() })
+    } else if (event && !feeLocked.value) {
+      Object.assign(post, { feeFen: 0 })
     }
   }
   busy.value = true
@@ -643,7 +762,7 @@ async function publish() {
     busy.value = false
     return
   }
-  if (editId.value || !result.entryId) return back()
+  if (isEdit.value || !result.entryId) return back()
   const page = kind.value === 'listing' ? '/pages/listing' : '/pages/detail'
   uni.redirectTo({
     url: page + '?id=' + encodeURIComponent(result.entryId),
@@ -660,6 +779,41 @@ async function publish() {
 .composer {
   padding-top: 24rpx;
   padding-bottom: calc(60rpx + env(safe-area-inset-bottom));
+}
+.event-edit-info,
+.event-edit-conflict {
+  padding: 22rpx 28rpx;
+  border-radius: 20rpx;
+  font-size: 26rpx;
+  overflow-wrap: anywhere;
+}
+.event-edit-info {
+  margin-bottom: 24rpx;
+  color: #23563e;
+  background: #e7f3ea;
+}
+.event-edit-info .section-title {
+  margin-bottom: 8rpx;
+}
+.event-edit-hidden,
+.pricing .fee-locked,
+.event-edit-conflict {
+  color: #88501e;
+}
+.event-edit-hidden text {
+  display: block;
+}
+.event-edit-conflict {
+  margin-top: 24rpx;
+  background: #fff2dc;
+}
+.fee-locked {
+  margin-top: 16rpx;
+}
+.pricing .choice.chosen[disabled] {
+  opacity: 1;
+  color: #116443;
+  background: #e4f2e8;
 }
 .kinds {
   background: #e9ede8;
@@ -901,6 +1055,24 @@ async function publish() {
   }
   .section-title {
     font-size: 16px;
+  }
+  .event-edit-info,
+  .event-edit-conflict {
+    padding: 14px 20px;
+    border-radius: 14px;
+    font-size: 14px;
+  }
+  .event-edit-info {
+    margin-bottom: 18px;
+  }
+  .event-edit-info .section-title {
+    margin-bottom: 4px;
+  }
+  .event-edit-conflict {
+    margin-top: 16px;
+  }
+  .fee-locked {
+    margin-top: 10px;
   }
   .kinds {
     margin-bottom: 18px;

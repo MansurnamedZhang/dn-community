@@ -41,7 +41,7 @@ export function toTarget(item: ShareItem): ShareTarget {
   return { kind: 'kind' in item ? item.kind : 'listing', id: item.id }
 }
 export function shareable(item?: ShareItem) {
-  return !!item && ('kind' in item ? !item.cancelled : item.status === 'active')
+  return !!item && ('kind' in item ? !item.cancelled && !item.hidden : item.status === 'active')
 }
 export function shareItem(target: ShareTarget): ShareItem | undefined {
   if (phase.value !== 'ready' || !state.me.active || !parseTarget(target.kind, target.id)) return

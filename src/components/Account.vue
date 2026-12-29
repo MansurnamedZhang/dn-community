@@ -31,6 +31,7 @@ const heading = computed(() => {
   return '我的'
 })
 const selected = ref(0)
+const refunds = computed(() => (selected.value === 0 ? (state.eventRefunds ?? []) : []))
 const groups = computed(() => {
   const id = state.me.id
   const events = state.entries.filter((item) => item.kind === 'event')
@@ -68,6 +69,7 @@ function summary(item: Entry) {
       ? '已开始'
       : item.attendees.length + '/' + item.capacity + ' 人报名'
   const parts = [eventTime(item.startsAt!), status]
+  if (item.hidden) parts.unshift('已下架')
   if (item.feeFen) {
     parts.push(priceLabel(item.feeFen) + '/人')
     const payments = item.payments || []
@@ -144,10 +146,12 @@ async function signOut() {
             @tap="selected = index"
           >
             {{ group.label }}
-            <text class="count">{{ group.items.length }}</text>
+            <text class="count">
+              {{ group.items.length + (index === 0 ? (state.eventRefunds?.length ?? 0) : 0) }}
+            </text>
           </view>
         </view>
-        <view v-if="!current.items.length" class="empty">
+        <view v-if="!current.items.length && !refunds.length" class="empty">
           <!-- #ifdef H5 -->
           <view v-if="desktop" class="row placeholder">
             <WebIcon :name="selected === 2 ? 'messages-square' : 'calendar-days'" :size="24" />
@@ -180,6 +184,12 @@ async function signOut() {
           </view>
           <DnIcon name="chevron-right" color="muted" :size="32" />
         </view>
+        <view v-for="refund in refunds" :key="refund.id" class="refund-record">
+          <view class="subject">{{ refund.title }}</view>
+          <view class="hint">
+            已下架 · 已登记退款 {{ priceLabel(refund.feeFen) }} · {{ eventTime(refund.updatedAt) }}
+          </view>
+        </view>
       </view>
       <DeviceCode v-if="isShared" :key="state.me.id" />
       <!-- #ifdef H5 -->
@@ -195,6 +205,11 @@ async function signOut() {
 </template>
 
 <style scoped>
+.refund-record {
+  padding: 16px 0;
+  border-top: 1px solid #edf0ed;
+  overflow-wrap: anywhere;
+}
 .heading {
   margin-bottom: 28rpx;
 }

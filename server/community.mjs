@@ -6,6 +6,7 @@ import { hideMemberListings, listingAction } from './listings.mjs'
 import { beginAttendance, membershipChanged } from './chat.mjs'
 import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
+import { checkEventVersion, editEvent, lockEventFee, setEventHidden } from './event-management.mjs'
 import { isAvatar } from '../src/lib/avatars.ts'
 import { saveFee, reserveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
 
@@ -135,7 +136,11 @@ function notify(sql, userId, message, entryId, listing = false) {
 }
 
 function findEntry(sql, id) {
-  const entry = sql.get('SELECT * FROM entries WHERE id=?', text(id, '内容编号', 80))
+  const entry = sql.get(
+    `SELECT e.*,c.version AS eventVersion,c.hidden,c.feeLocked FROM entries e
+     LEFT JOIN event_controls c ON c.entryId=e.id WHERE e.id=?`,
+    text(id, '内容编号', 80),
+  )
   check(entry, '内容不存在或已删除', 404)
   return entry
 }
@@ -169,8 +174,10 @@ function registration(sql, me, input, event, now) {
   if (action === 'cancel') requireAuthor(me, event)
   check(!event.cancelled, '活动已取消', 409)
   check(now < event.startsAt, '活动已开始', 409)
+  if (action !== 'leave') checkEventVersion(event, input.version === undefined ? 0 : input.version)
   if (action === 'cancel') return cancelEvent(sql, event, me)
   if (action === 'join') {
+    check(!event.hidden, '活动已下架，暂停新报名', 409)
     check(now < event.deadline, '报名已截止', 409)
     const joined = sql.get('SELECT 1 FROM attendees WHERE entryId=? AND userId=?', event.id, me.id)
     check(!joined, '你已报名，请勿重复报名', 409)
@@ -178,11 +185,13 @@ function registration(sql, me, input, event, now) {
     check(count < event.capacity, '活动名额已满', 409)
     reserveFee(sql, event, me, input, now)
     sql.run('INSERT INTO attendees VALUES(?,?)', event.id, me.id)
+    lockEventFee(sql, event.id)
     beginAttendance(sql, event.id, me.id)
   } else {
     releaseUnpaid(sql, event, me, input)
     const result = sql.run('DELETE FROM attendees WHERE entryId=? AND userId=?', event.id, me.id)
     check(result.changes, '你尚未报名', 409)
+    lockEventFee(sql, event.id)
   }
   if (me.id !== event.authorId) {
     const verb = action === 'join' ? '报名了' : '退出了'
@@ -223,6 +232,7 @@ function setMembership(sql, me, input, now, shared) {
     now,
   )
   for (const event of joined) {
+    lockEventFee(sql, event.id)
     closeFees(sql, event.id, now, id)
     const held = sql.get(
       "SELECT 1 FROM event_payments WHERE entryId=? AND memberId=? AND status IN ('refund_requested','reported_exit')",
@@ -292,7 +302,10 @@ function removeEntry(sql, me, entryId, { updatedAt, version }) {
     const current = sql.get('SELECT version FROM topics WHERE entryId=?', entry.id)
     check(!current || current.version === version, '话题有新变化，请核对最新进度后再删除', 409)
   }
-  if (entry.kind === 'event') checkRemoval(sql, entry, Date.now())
+  if (entry.kind === 'event') {
+    checkEventVersion(entry, version === undefined ? 0 : version)
+    checkRemoval(sql, entry, Date.now())
+  }
   if (entry.kind === 'event' && !entry.cancelled && entry.startsAt > Date.now()) {
     cancelEvent(sql, entry, me)
   } else if (entry.authorId !== me.id) {
@@ -306,6 +319,7 @@ function removeEntry(sql, me, entryId, { updatedAt, version }) {
 function report(sql, me, input, now) {
   const listing = findListing(sql, input.entryId)
   const entry = listing || findEntry(sql, input.entryId)
+  check(!entry.hidden, '活动已下架', 409)
   if (listing) check(listing.status === 'active', '橱窗内容已下架', 404)
   const table = listing ? 'listing_reports' : 'reports'
   const reason = text(input.reason, '举报原因', 200)
@@ -338,8 +352,17 @@ function report(sql, me, input, now) {
 export function applyAgentAction(sql, me, input) {
   check(me.active && ['create', 'comment', 'join', 'leave'].includes(input.type), '未授权此操作', 403)
   if (input.type === 'join' || input.type === 'leave') {
+    const event = findEntry(sql, input.entryId)
+    if (event.hidden) {
+      check(
+        input.type === 'leave' &&
+          sql.get('SELECT 1 FROM attendees WHERE entryId=? AND userId=?', event.id, me.id),
+        '活动已下架',
+        409,
+      )
+    }
     check(
-      !sql.get('SELECT 1 FROM event_fees WHERE entryId=?', text(input.entryId, '活动编号', 80)),
+      !sql.get('SELECT 1 FROM event_fees WHERE entryId=?', event.id),
       '付费活动请由成员本人打开活动详情确认报名或退出',
       403,
     )
@@ -350,7 +373,7 @@ export function applyAgentAction(sql, me, input) {
 function act(sql, me, input, shared) {
   const now = Date.now()
   const { type, entryId } = input
-  if (['announcement', 'membership', 'setBadge', 'invite', 'resolve'].includes(type)) {
+  if (['announcement', 'membership', 'setBadge', 'setEventHidden', 'invite', 'resolve'].includes(type)) {
     check(me.role === 'admin', '仅管理员可操作', 403)
   }
   switch (type) {
@@ -374,6 +397,10 @@ function act(sql, me, input, shared) {
     case 'topicPin':
     case 'topicProgress':
       return handleTopic(sql, me, findEntry(sql, entryId), input, now, notify)
+    case 'editEvent':
+      return editEvent(sql, me, findEntry(sql, entryId), input, now, notify)
+    case 'setEventHidden':
+      return setEventHidden(sql, me, findEntry(sql, entryId), input, notify)
     case 'join':
     case 'leave':
     case 'cancel':
@@ -386,6 +413,7 @@ function act(sql, me, input, shared) {
       return handlePayment(sql, me, findEntry(sql, entryId), input, now, notify)
     case 'like': {
       const entry = findEntry(sql, entryId)
+      check(!entry.hidden, '活动已下架', 409)
       if (!sql.run('DELETE FROM likes WHERE entryId=? AND userId=?', entry.id, me.id).changes) {
         sql.run('INSERT INTO likes VALUES(?,?)', entry.id, me.id)
         if (entry.authorId !== me.id) notify(sql, entry.authorId, `${me.name} 赞了你的内容`, entry.id)
@@ -394,6 +422,7 @@ function act(sql, me, input, shared) {
     }
     case 'comment': {
       const entry = findEntry(sql, entryId)
+      check(!entry.hidden, '活动已下架，暂停公开讨论', 409)
       const body = text(input.body, '评论', 500)
       const parent = input.replyTo === undefined ? undefined : findComment(sql, input.replyTo, entry.id)
       const commentId = randomUUID()

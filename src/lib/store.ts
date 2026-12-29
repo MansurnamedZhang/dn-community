@@ -1,5 +1,5 @@
 import { reactive, ref } from 'vue'
-import type { ChatCommand, ChatKind, ChatPage, Listing, Member, Result, Snapshot } from './model'
+import type { ChatCommand, ChatKind, ChatPage, Entry, Listing, Member, Result, Snapshot } from './model'
 import { dateBadge } from './presentation'
 import { createLiveSync } from './live'
 import { resumeShare } from './shareTarget'
@@ -37,6 +37,7 @@ const emptyMember: Member = {
   seek: '',
 }
 const empty = (): Snapshot => ({
+  eventRefunds: [],
   chats: [],
   imageMeta: {},
   cdnImages: {},
@@ -127,8 +128,12 @@ const recentlyDenied = new Map<string, { until: number; through: number }>()
 // An edit submits a replacement list. Preserve the author's exact server order
 // even while an individual file cannot be displayed. Never use this as a fetch list.
 const listingDrafts = new Map<string, string[]>()
+const eventDrafts = new Map<string, string[]>()
 export function listingPhotoDraft(item: Listing) {
   return (listingDrafts.get(item.id) ?? item.images).slice()
+}
+export function eventPhotoDraft(item: Entry) {
+  return (eventDrafts.get(item.id) ?? item.images).slice()
 }
 function syncPhotos(next: Snapshot) {
   const urls: string[] = []
@@ -241,6 +246,7 @@ export function back() {
 function clearSession() {
   recentlyDenied.clear()
   listingDrafts.clear()
+  eventDrafts.clear()
   clearImageCache()
   // A different tab may already have exchanged a login code for a new session.
   if (String(uni.getStorageSync(SESSION) || '') === token) {
@@ -343,6 +349,7 @@ function request(path: string, data?: Record<string, unknown>) {
           applied = seq
           const next = {
             ...result.state,
+            eventRefunds: result.state.eventRefunds ?? [],
             chats: result.state.chats ?? [],
             listings: result.state.listings ?? [],
             imageMeta: result.state.imageMeta ?? {},
@@ -353,9 +360,14 @@ function request(path: string, data?: Record<string, unknown>) {
             clearImageCache()
           }
           listingDrafts.clear()
+          eventDrafts.clear()
           if (next.me.active) {
             for (const item of next.listings) {
               if (item.authorId === next.me.id) listingDrafts.set(item.id, item.images.slice())
+            }
+            for (const item of next.entries) {
+              if (item.kind === 'event' && item.authorId === next.me.id)
+                eventDrafts.set(item.id, item.images.slice())
             }
           }
           // Older in-flight snapshots still carry other revocations and writes.

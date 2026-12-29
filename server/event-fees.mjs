@@ -49,6 +49,7 @@ export function attachFees(sql, me, byId) {
   )
   for (const { entryId, feeFen, note } of fees) {
     const event = byId.get(entryId)
+    if (!event) continue
     event.feeFen = feeFen
     if (note != null) event.payNote = note
     if (event.authorId === me.id) event.payments = []
@@ -61,6 +62,7 @@ export function attachFees(sql, me, byId) {
     me.id,
   )) {
     const event = byId.get(entryId)
+    if (!event) continue
     if (event.authorId === me.id) event.payments.push(bill)
     else if (!event.payments) event.payments = [bill]
   }
@@ -198,5 +200,7 @@ export function handlePayment(sql, me, event, input, now, notify) {
     sql.run('UPDATE event_payments SET status=?,updatedAt=max(updatedAt+1,?) WHERE id=?', next, now, bill.id)
   else sql.run('DELETE FROM event_payments WHERE id=?', bill.id)
   const target = self ? event.authorId : bill.memberId
-  if (target !== me.id) notify(sql, target, message, event.id)
+  // The member may lose permission to open this event in the same transaction.
+  const detached = event.hidden && (!next || next === 'refunded')
+  if (target !== me.id) notify(sql, target, message, detached ? undefined : event.id)
 }

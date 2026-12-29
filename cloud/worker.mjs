@@ -211,12 +211,13 @@ export class CommunityHub extends DurableObject {
       }
       if (
         path === '/api/action' &&
-        ((data.type === 'create' && data.kind === 'event') || data.type === 'join')
+        ((data.type === 'create' && data.kind === 'event') ||
+          ['join', 'editEvent', 'setEventHidden'].includes(data.type))
       )
         this.queueReminder()
       const imageChange =
         path === '/api/action' &&
-        (['editListing', 'remove', 'resolve'].includes(data.type) ||
+        (['editEvent', 'editListing', 'remove', 'resolve'].includes(data.type) ||
           (['create', 'createTopic', 'createListing'].includes(data.type) && data.images?.length > 0))
       return this.snapshot(result, request, imageChange)
     } catch (error) {

@@ -9,7 +9,7 @@ const fields = {
   create_event: ['title', 'body', 'startsAt', 'deadline', 'location', 'capacity', 'category', 'dryRun'],
   create_post: ['kind', 'title', 'body', 'category', 'dryRun'],
   comment: ['entryId', 'body', 'replyTo', 'dryRun'],
-  join_event: ['entryId', 'dryRun'],
+  join_event: ['entryId', 'version', 'dryRun'],
   leave_event: ['entryId', 'dryRun'],
 }
 
@@ -36,6 +36,7 @@ function read(sql, me, name, args) {
   const list = name.startsWith('list_')
   const event = name === 'list_events' || name === 'get_event'
   const where = [event ? "e.kind='event'" : "e.kind IN ('topic','note')"]
+  if (event) where.push('NOT EXISTS (SELECT 1 FROM event_controls c WHERE c.entryId=e.id AND c.hidden=1)')
   const params = event ? [me.id] : []
   if (list) {
     const { limit = 10, includePast = false } = args
@@ -59,6 +60,7 @@ function read(sql, me, name, args) {
   }
   const eventColumns = event
     ? `, e.startsAt, e.deadline, e.location, e.capacity, e.cancelled,
+       COALESCE((SELECT version FROM event_controls WHERE entryId=e.id),0) AS version,
        COALESCE((SELECT f.feeFen FROM event_fees f WHERE f.entryId=e.id),0) AS feeFen,
        (SELECT count(*) FROM attendees WHERE entryId=e.id) AS attendeeCount,
        EXISTS(SELECT 1 FROM attendees WHERE entryId=e.id AND userId=?) AS joined`
@@ -154,7 +156,7 @@ export function runAgentAction(sql, me, name, args) {
   }
   check(name === 'join_event' || name === 'leave_event', '不支持的操作')
   const joined = name === 'join_event'
-  applyAgentAction(sql, me, { type: joined ? 'join' : 'leave', entryId })
+  applyAgentAction(sql, me, { type: joined ? 'join' : 'leave', entryId, version: args.version })
   const result = { entryId, joined }
   return args.dryRun ? { dryRun: true, preview: result } : result
 }

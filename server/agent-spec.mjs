@@ -100,8 +100,16 @@ export const operations = [
     'events:rsvp',
     'POST',
     '/events/{entryId}/join',
-    '为当前成员报名免费活动。付费活动需本人打开活动详情确认。',
-    { entryId },
+    '为当前成员报名免费活动。更改过的活动请先核对最新时间和地点并传入版本。付费活动需本人打开活动详情确认。',
+    {
+      entryId,
+      version: {
+        type: 'integer',
+        minimum: 0,
+        maximum: Number.MAX_SAFE_INTEGER,
+        description: '从 get_event 或 list_events 获取的版本。省略表示初始版本 0。',
+      },
+    },
     ['entryId'],
   ),
   operation(
@@ -178,6 +186,7 @@ function resultSchema(name, method) {
       capacity: integer,
       cancelled: flag,
       attendeeCount: integer,
+      version: integer,
       feeFen: { type: 'integer', minimum: 0, description: '每人报名费，单位为分。0 表示免费。' },
       joined: flag,
     })
