@@ -45,6 +45,7 @@ const empty = (): Snapshot => ({
   entries: [],
   listings: [],
   comments: [],
+  conclusions: [],
   notices: [],
   announcement: '',
   reports: [],

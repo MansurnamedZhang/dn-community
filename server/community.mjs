@@ -408,6 +408,20 @@ function act(sql, me, input, shared) {
         notify(sql, target, `${me.name} ${parent ? '回复了你的评论' : '评论了你的内容'}：${body}`, entry.id)
       return { commentId }
     }
+    case 'conclusion': {
+      const entry = findEntry(sql, entryId)
+      check(entry.kind === 'topic', '只有话题可以设置结论')
+      requireAuthor(me, entry)
+      sql.run(
+        'INSERT INTO topic_conclusions(id, topic_id, text, author, created_at) VALUES(?,?,?,?,?)',
+        randomUUID(),
+        entry.id,
+        text(input.text, '结论', 300),
+        me.id,
+        now,
+      )
+      return
+    }
     case 'remove':
       return removeEntry(sql, me, entryId, input)
     case 'removeComment':

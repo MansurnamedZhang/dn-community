@@ -16,6 +16,9 @@
     </button>
     <view class="copy" v-if="item.body">{{ item.body }}</view>
     <TopicLatest v-if="preview?.note" :note="preview.note" />
+    <view v-if="showTopicRow" class="row topic-status" @tap.stop>
+      <text class="conclusion-cut">结论：{{ item.conclusion?.text }}</text>
+    </view>
     <PhotoGallery v-if="item.images.length" :urls="item.images" />
     <view class="row actions">
       <button
@@ -109,6 +112,7 @@ const expanded = ref(!!body.value),
 const author = computed(() => member(props.item.authorId))
 const preview = computed(() => topicPreview(props.item))
 const liked = computed(() => props.item.likes.includes(state.me.id))
+const showTopicRow = computed(() => props.item.kind === 'topic' && !!props.item.conclusion)
 function targetName(id: string) {
   const target = props.comments.find((c) => c.id === id)
   return target ? member(target.authorId).name : '已删除的评论'
@@ -205,6 +209,22 @@ async function send() {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
+}
+.topic-status {
+  gap: 9px;
+  margin-top: 11px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #f2f8f3;
+}
+.conclusion-cut {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #365348;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .actions {
   margin-top: 10px;

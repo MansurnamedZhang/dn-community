@@ -2,7 +2,7 @@
   <!-- #ifdef H5 -->
   <PageBar :title="entry ? labels[entry.kind] + '详情' : '社区详情'" />
   <!-- #endif -->
-  <view v-if="entry" class="page detail">
+  <view v-if="entry" class="page detail" :class="{ 'with-conclusion': showConclusion }">
     <button
       v-if="fromShare"
       class="row share-home"
@@ -92,6 +92,39 @@
           <text v-if="!mine" @tap="report('')">举报</text>
           <text v-if="canManage" @tap="removeEntry">删除</text>
         </view>
+      </view>
+    </view>
+
+    <view v-if="showConclusion" class="panel conclusion-panel">
+      <view class="between conclusion-head">
+        <text class="section-title">话题结论</text>
+      </view>
+      <view v-if="currentConclusion" class="current-conclusion">
+        <view class="conclusion-label">当前结论</view>
+        <text class="conclusion-text" user-select>{{ currentConclusion.text }}</text>
+        <view class="hint conclusion-meta">
+          {{ member(currentConclusion.authorId).name }} · {{ timeAgo(currentConclusion.createdAt) }}
+        </view>
+      </view>
+      <view v-else class="hint empty-conclusion">这个话题还没有结论。</view>
+      <view v-if="conclusionCount" class="between conclusion-toggle" @tap="historyOpen = !historyOpen">
+        <text class="toggle-label">结论演变（{{ conclusionCount }}）</text>
+        <DnIcon name="chevron-down" color="muted" :size="28" :class="{ rotated: historyOpen }" />
+      </view>
+      <view v-if="historyOpen && conclusionCount" class="conclusion-history">
+        <view v-for="(item, index) in conclusionHistory" :key="item.id" class="history-item">
+          <view class="row history-byline">
+            <text class="history-stage">{{ index === conclusionHistory.length - 1 ? '当前结论' : '阶段性结论' }}</text>
+            <text class="history-author">{{ member(item.authorId).name }}</text>
+            <text class="hint">{{ timeAgo(item.createdAt) }}</text>
+          </view>
+          <view class="message"><text user-select>{{ item.text }}</text></view>
+        </view>
+      </view>
+      <view v-if="canManage" class="conclusion-buttons">
+        <button class="secondary conclusion-edit" @tap="openConclusion">
+          {{ conclusionCount ? '更新结论' : '设置结论' }}
+        </button>
       </view>
     </view>
 
@@ -278,6 +311,26 @@
       </view>
     </view>
 
+    <view v-if="conclusionOpen" class="scrim">
+      <view class="panel dialog">
+        <view class="section-title">{{ conclusionCount ? '更新结论' : '设置结论' }}</view>
+        <view class="hint disclosure">每次更新会追加一条记录，之前的结论自动保留在「结论演变」里。</view>
+        <textarea
+          v-model="conclusionDraft"
+          class="field conclusion-input"
+          :maxlength="300"
+          placeholder="写下这个话题目前的结论…"
+          :cursor-spacing="80"
+          :disabled="busy"
+        />
+        <view class="hint counter">{{ conclusionDraft.length }} / 300</view>
+        <view class="row buttons">
+          <button class="secondary" :disabled="busy" @tap="conclusionOpen = false">取消</button>
+          <button class="primary" :disabled="busy || !conclusionDraft.trim()" @tap="submitConclusion">保存结论</button>
+        </view>
+      </view>
+    </view>
+
     <view v-if="reportTarget !== null" class="scrim">
       <view class="panel dialog">
         <view class="section-title">举报{{ reportTarget ? '评论' : labels[entry.kind] }}</view>
@@ -355,6 +408,7 @@ const labels = { note: '动态', topic: '话题', event: '活动' }
 const id = ref('')
 const highlight = ref('')
 const fromShare = ref(false)
+const historyOpen = ref(false)
 onLoad((query) => {
   fromShare.value = query?.from === 'share'
   id.value = query?.id || ''
@@ -422,6 +476,12 @@ const canManage = computed(() => mine.value || admin.value)
 const liked = computed(() => entry.value?.likes.includes(state.me.id))
 const isEvent = computed(() => entry.value?.kind === 'event')
 const isPaid = computed(() => isEvent.value && (entry.value?.feeFen || 0) > 0)
+const isTopic = computed(() => entry.value?.kind === 'topic')
+const conclusionHistory = computed(() => state.conclusions.filter((item) => item.topicId === id.value))
+const currentConclusion = computed(() => entry.value?.conclusion)
+const conclusionCount = computed(() => entry.value?.conclusionCount || 0)
+// 结论内容对所有人公开；没有结论时仅作者或管理员看到设置入口。
+const showConclusion = computed(() => isTopic.value && (conclusionCount.value > 0 || canManage.value))
 const joined = computed(() => entry.value?.attendees.includes(state.me.id))
 const expanded = ref(false)
 const attendees = computed(() => {
@@ -492,6 +552,23 @@ async function cancelEvent() {
     : '取消后将通知已报名成员，活动无法恢复。'
   if (!(await confirm('取消活动？', message))) return
   if (await submit('cancel', { entryId: id.value })) toast('活动已取消')
+}
+const conclusionOpen = ref(false)
+const conclusionDraft = ref('')
+function openConclusion() {
+  if (busy.value) return
+  conclusionDraft.value = currentConclusion.value?.text || ''
+  conclusionOpen.value = true
+}
+async function submitConclusion() {
+  const value = conclusionDraft.value.trim()
+  if (!value) return
+  const updating = conclusionCount.value > 0
+  if (await submit('conclusion', { entryId: id.value, text: value })) {
+    conclusionOpen.value = false
+    conclusionDraft.value = ''
+    toast(updating ? '结论已更新' : '结论已发布')
+  }
 }
 async function removeEntry() {
   if (!entry.value) return
@@ -670,6 +747,87 @@ async function submitReport() {
   font-size: 31rpx;
   line-height: 1.75;
   margin-top: 20rpx;
+}
+.conclusion-head {
+  gap: 16rpx;
+}
+.current-conclusion {
+  margin-top: 22rpx;
+  padding: 24rpx;
+  border-radius: 18rpx;
+  background: #f1f8f3;
+  border: 1px solid #dfece3;
+}
+.conclusion-label {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #1b7a58;
+  margin-bottom: 10rpx;
+}
+.conclusion-text {
+  display: block;
+  font-size: 30rpx;
+  line-height: 1.7;
+  color: #1d332a;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.conclusion-meta {
+  margin-top: 14rpx;
+}
+.empty-conclusion {
+  margin-top: 20rpx;
+}
+.conclusion-toggle {
+  margin-top: 20rpx;
+  padding-top: 20rpx;
+  border-top: 1px solid #edf0ec;
+  color: #167450;
+  font-size: 26rpx;
+}
+.toggle-label {
+  font-weight: 550;
+}
+.rotated {
+  transform: rotate(180deg);
+}
+.conclusion-history {
+  margin-top: 8rpx;
+}
+.history-item {
+  margin-top: 20rpx;
+  padding-top: 20rpx;
+  border-top: 1px dashed #e3e9e5;
+}
+.history-byline {
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+.history-stage {
+  font-size: 21rpx;
+  font-weight: 600;
+  color: #1b7a58;
+  background: #e8f3ec;
+  padding: 3rpx 12rpx;
+  border-radius: 8rpx;
+}
+.history-author {
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #2a4037;
+}
+.conclusion-buttons {
+  margin-top: 22rpx;
+}
+.conclusion-edit {
+  width: 100%;
+  min-height: 72rpx;
+  font-size: 26rpx;
+}
+.conclusion-input {
+  height: 220rpx;
+  margin-top: 24rpx;
 }
 .actions {
   padding-top: 16rpx;
@@ -906,7 +1064,9 @@ async function submitReport() {
 .cancel,
 .byline,
 .quote,
-.link {
+.link,
+.status-action,
+.conclusion-toggle {
   cursor: pointer;
 }
 .desktop {
@@ -943,6 +1103,10 @@ async function submitReport() {
     color: #192d26;
     font-size: 15px;
   }
+  .page.detail.with-conclusion {
+    grid-template-rows: max-content max-content 1fr;
+    grid-template-areas: 'story rail' 'conclusion rail' 'discussion rail';
+  }
   .detail .panel {
     min-width: 0;
     margin: 0;
@@ -967,6 +1131,69 @@ async function submitReport() {
     font-size: 12px;
     padding: 4px 10px;
     border-radius: 7px;
+  }
+  .conclusion-panel {
+    grid-area: conclusion;
+    padding: 26px 32px;
+  }
+  .current-conclusion {
+    margin-top: 16px;
+    padding: 18px 20px;
+    border-radius: 12px;
+  }
+  .conclusion-label {
+    font-size: 12px;
+    margin-bottom: 8px;
+  }
+  .conclusion-text {
+    font-size: 16px;
+    line-height: 1.85;
+  }
+  .conclusion-meta {
+    margin-top: 10px;
+  }
+  .empty-conclusion {
+    margin-top: 14px;
+  }
+  .conclusion-toggle {
+    margin-top: 14px;
+    padding-top: 14px;
+    font-size: 14px;
+  }
+  .history-item {
+    margin-top: 14px;
+    padding-top: 14px;
+  }
+  .history-byline {
+    gap: 9px;
+  }
+  .history-stage {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 6px;
+  }
+  .history-author {
+    font-size: 14px;
+  }
+  .conclusion-buttons {
+    margin-top: 16px;
+  }
+  .conclusion-edit {
+    width: auto;
+    min-width: 140px;
+    min-height: 38px;
+    font-size: 14px;
+    border-radius: 9px;
+    padding: 0 18px;
+  }
+  .conclusion-input {
+    font-size: 15px;
+    height: 130px;
+    margin-top: 16px;
+    background: #f7f9f8;
+    border: 1px solid #e5eae7;
+    padding: 12px 14px;
+    border-radius: 10px;
   }
   .headline {
     order: -1;

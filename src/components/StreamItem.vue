@@ -17,6 +17,9 @@
     <view v-if="item.title" class="subject">{{ item.title }}</view>
     <view v-if="item.body" class="body" :class="{ plain: !item.title }">{{ item.body }}</view>
     <TopicLatest v-if="preview?.note" :note="preview.note" />
+    <view v-if="showTopicRow" class="row topic-status">
+      <text class="conclusion-cut">结论：{{ item.conclusion?.text }}</text>
+    </view>
     <PhotoGallery v-if="item.images.length" :urls="item.images" />
     <view class="row post-bottom">
       <view class="row action">
@@ -47,6 +50,7 @@ const emit = defineEmits<{ filter: [category: string] }>()
 const author = computed(() => member(props.item.authorId))
 const preview = computed(() => topicPreview(props.item))
 const liked = computed(() => props.item.likes.includes(state.me.id))
+const showTopicRow = computed(() => props.item.kind === 'topic' && !!props.item.conclusion)
 const count = computed(() => state.comments.filter((r) => r.entryId === props.item.id).length)
 const busy = ref(false)
 async function toggleLike() {
@@ -115,6 +119,22 @@ async function toggleLike() {
   margin-top: 18rpx;
   color: #324639;
 }
+.topic-status {
+  gap: 12rpx;
+  margin-top: 16rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  background: #f2f8f3;
+}
+.conclusion-cut {
+  flex: 1;
+  min-width: 0;
+  font-size: 25rpx;
+  color: #365348;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .post-bottom {
   gap: 48rpx;
   margin-top: 14rpx;
@@ -142,6 +162,15 @@ async function toggleLike() {
   .subject {
     font-size: 18px;
     margin-top: 14px;
+  }
+  .topic-status {
+    gap: 8px;
+    margin-top: 11px;
+    padding: 8px 11px;
+    border-radius: 10px;
+  }
+  .conclusion-cut {
+    font-size: 13px;
   }
 }
 </style>
