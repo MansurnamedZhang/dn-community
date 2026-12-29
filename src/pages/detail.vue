@@ -613,6 +613,7 @@ onPullDownRefresh(() => {
 })
 
 const entry = computed(() => state.entries.find((item) => item.id === id.value))
+const author = computed(() => member(entry.value?.authorId || ''))
 const isEvent = computed(() => entry.value?.kind === 'event')
 const hiddenEvent = computed(() => isEvent.value && !!entry.value?.hidden)
 const { sharing, closeShare, shareMessage } = usePageShare(() =>
@@ -628,7 +629,6 @@ onShareAppMessage(shareMessage)
 const group = computed(() => state.chats.find((c) => c.kind === 'event' && c.targetId === id.value))
 // #ifdef H5
 const saved = computed(() => isSaved(id.value))
-const author = computed(() => member(entry.value?.authorId || ''))
 const related = computed(() =>
   state.entries
     .filter(

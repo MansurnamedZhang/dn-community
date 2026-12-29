@@ -9,10 +9,88 @@ import { runtimeSite } from './runtime.mjs'
 import { weixinFixture } from './weixin-fixture.mjs'
 import { requiresApplication } from '../src/lib/model.ts'
 
+const read = (file) => readFileSync(resolve(import.meta.dirname, '../.qa/mp-shared', file), 'utf8')
+const identity = (x) => x
+const renderHelpers = {
+  computed,
+  ref,
+  unref,
+  watch,
+  onUnmounted() {},
+  defineComponent: identity,
+  _export_sfc: identity,
+  e: (...items) => Object.assign({}, ...items),
+  f: (items, fn) => items.map(fn),
+  n: identity,
+  o: identity,
+  p: identity,
+  t: String,
+}
+const money = {}
+runInNewContext(read('lib/money.js'), { exports: money })
+
+// Render the compiled page as well as its child buttons. An H5-only setup
+// binding does not exist on the WeChat page's render context.
+function checkPaidDetail(store, entry, hostActive) {
+  const markup = read('pages/detail.wxml')
+  const paid = markup.match(/<paid-event\b[^>]*\bwx:if="{{(\w+)}}"/)?.[1]
+  const warning = markup.match(/<view wx:if="{{(\w+)}}"[^>]*>\s*发起人账号已停用/)?.[1]
+  assert.ok(paid && warning, 'paid event and inactive host notice bindings')
+  let load, page
+  const vendor = {
+    ...renderHelpers,
+    index: { setNavigationBarTitle() {} },
+    onLoad(fn) {
+      load = fn
+    },
+    onShow() {},
+    onShareAppMessage() {},
+    onPullDownRefresh() {},
+  }
+  const session = {
+    ...store,
+    member(id) {
+      const user = store.member(id)
+      return id === entry.authorId ? { ...user, active: hostActive } : user
+    },
+  }
+  const events = {}
+  const modules = new Map([
+    ['../common/vendor.js', vendor],
+    ['./store.js', session],
+    ['./model.js', { requiresApplication }],
+    ['./memberBadges.js', {}],
+    ['../lib/store.js', session],
+    ['../lib/events.js', events],
+    ['../lib/money.js', money],
+    ['../lib/topics.js', {}],
+    ['../lib/share.js', { compactPreview: identity, usePageShare: () => ({ sharing: ref(false) }) }],
+  ])
+  function require(id) {
+    assert.ok(modules.has(id), id)
+    return modules.get(id)
+  }
+  runInNewContext(read('lib/events.js'), { exports: events, require })
+  runInNewContext(read('pages/detail.js'), { wx: { createPage: (value) => (page = value) }, require })
+  const scope = effectScope()
+  try {
+    const render = scope.run(() => page.setup({}))
+    load({ id: entry.id })
+    const tree = render({}, {})
+    assert.equal(tree[paid], true, 'paid event detail is visible')
+    assert.equal(
+      Boolean(tree[warning]),
+      !hostActive && !!entry.payments?.length,
+      'notice only with a receipt and inactive host',
+    )
+  } finally {
+    scope.stop()
+  }
+}
+
 // Resolve the generated WXML event key so the test exercises the compiled button,
 // including its emitted payload, without depending on the compiler's short names.
 function componentTap(name, button, props, store, emit, available = true) {
-  const read = (file) => readFileSync(resolve(import.meta.dirname, '../.qa/mp-shared', file), 'utf8')
   const markup = read('components/' + name + '.wxml')
   const element = markup.match(/<button\b[^>]*>/g)?.find((tag) =>
     tag
@@ -22,26 +100,8 @@ function componentTap(name, button, props, store, emit, available = true) {
   )
   const key = element?.match(/\bbindtap="{{(\w+)}}"/)?.[1]
   assert.ok(key, name + ' missing tap binding for ' + button)
-  const identity = (x) => x
-  const vendor = {
-    computed,
-    ref,
-    unref,
-    watch,
-    onUnmounted() {},
-    defineComponent: identity,
-    _export_sfc: identity,
-    e: (...items) => Object.assign({}, ...items),
-    f: (items, fn) => items.map(fn),
-    n: identity,
-    o: identity,
-    p: identity,
-    t: String,
-  }
-  const money = {}
-  runInNewContext(read('lib/money.js'), { exports: money })
   const modules = new Map([
-    ['../common/vendor.js', vendor],
+    ['../common/vendor.js', renderHelpers],
     ['../lib/store.js', store],
     ['../lib/money.js', money],
     ['../lib/events.js', { advancedSignup: (e) => !!e.program && requiresApplication(e.program.rules) }],
@@ -121,6 +181,8 @@ try {
   const event = () => findEvent(store.state)
   await until(() => event()?.feeFen === feeFen, 'MP sees priced event')
   assert.ok(!('payNote' in event()) && !('payments' in event()))
+  checkPaidDetail(store, event(), true)
+  checkPaidDetail(store, event(), false)
   async function tapPayment(button, expected) {
     const actions = []
     let asked = false
@@ -149,6 +211,9 @@ try {
   }
   await tapPayment('join', 'join')
   assert.equal(event().payNote, payNote)
+  checkPaidDetail(store, event(), true)
+  checkPaidDetail(store, event(), false)
+  console.log('PASS compiled WeChat paid detail before and after joining, including inactive host')
   const payment = (expectedStatus) => ({
     entryId,
     paymentId: event().payments[0].id,
