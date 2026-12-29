@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { categories } from '../src/lib/model.ts'
+import { topicStatuses, topicTypes } from '../src/lib/topics.ts'
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -71,6 +72,10 @@ export function publication(input, authorId, now) {
   const { kind, category, startsAt, deadline, capacity, images = [] } = input
   check(['event', 'note', 'topic'].includes(kind), '请选择内容类型')
   check(categories.includes(category), '请选择有效分类')
+  check(
+    input.topicType === undefined || (kind === 'topic' && topicTypes.includes(input.topicType)),
+    '请选择有效的话题类型',
+  )
   check(Array.isArray(images) && images.length <= 3, '最多上传 3 张图片')
   const entry = {
     id: randomUUID(),
@@ -82,6 +87,16 @@ export function publication(input, authorId, now) {
     createdAt: now,
     attendees: [],
     likes: [],
+  }
+  if (kind === 'topic') {
+    check(
+      ['topic', 'pinned', 'pinnedAt', 'status', 'updates', 'version'].every(
+        (key) => !Object.hasOwn(input, key),
+      ),
+      '发布时不能指定话题进度或置顶',
+    )
+    const type = input.topicType ?? 'discussion'
+    if (type !== 'discussion') entry.topic = { type, status: topicStatuses[type][0], version: 0, updates: [] }
   }
   if (kind === 'event') {
     // The UI shifts timestamps by UTC+8 before formatting them as ISO dates.

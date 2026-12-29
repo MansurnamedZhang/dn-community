@@ -162,6 +162,31 @@ export function seedData(now = Date.now()) {
     { images: ['/static/art/coffee.png'] },
   )
   add(
+    'meeting-screen',
+    'susu',
+    'topic',
+    '邻里互助',
+    '二楼小会议室的投影连不上了',
+    '今天上午试了两台电脑，投影都提示无信号。下午有分享会，方便帮忙看一下吗？',
+    45,
+    ['qiu'],
+    {
+      topic: {
+        type: 'feedback',
+        status: 'processing',
+        version: 1,
+        updates: [
+          {
+            actorId: 'admin',
+            status: 'processing',
+            note: '已联系维修，下午的分享会可以先用隔壁路演厅。',
+            createdAt: ago(20),
+          },
+        ],
+      },
+    },
+  )
+  add(
     'openshare',
     'yu',
     'topic',
@@ -170,6 +195,7 @@ export function seedData(now = Date.now()) {
     '可以带自己的项目来，也可以和别人搭档。大家周三还是周四方便？',
     65,
     ['other', 'qiu', 'xiaoyu'],
+    { topic: { type: 'recruit', status: 'recruiting', version: 0, updates: [] } },
   )
   add(
     'plug',
@@ -190,6 +216,7 @@ export function seedData(now = Date.now()) {
     '从创营出发，步行来回一小时以内，最好能看到水。来交换一下各自的私藏路线吧。',
     130,
     ['xiaoyu', 'susu', 'other', 'tang'],
+    { topic: { type: 'help', status: 'seeking', version: 0, updates: [] } },
   )
   add(
     'workspace',

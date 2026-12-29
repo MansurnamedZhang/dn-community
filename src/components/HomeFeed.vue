@@ -86,11 +86,31 @@
         </view>
       </scroll-view>
       <view class="stream">
+        <TopicFilters
+          v-if="mode === 0"
+          :filters="filters"
+          @type="selectType"
+          @status="topicStatus = $event"
+        />
         <StreamItem v-for="post in posts" :key="post.id" :item="post" @filter="setFilter" />
         <view v-if="!posts.length" class="empty">
-          还没有{{ category === '全部' ? '' : category
-          }}{{ mode === 0 ? '话题' : mode === 1 ? '动态' : '的讨论' }}
-          <button class="empty-action" @tap="write">写下第一条</button>
+          <view v-if="mode === 0 && topicType !== 'all'">暂无符合筛选条件的话题</view>
+          <view v-else>
+            还没有{{ category === '全部' ? '' : category
+            }}{{ mode === 0 ? '话题' : mode === 1 ? '动态' : '的讨论' }}
+          </view>
+          <button
+            v-if="topicStatus !== 'all'"
+            class="empty-action"
+            role="button"
+            tabindex="0"
+            @tap="topicStatus = 'all'"
+            @keydown.enter.prevent="topicStatus = 'all'"
+            @keydown.space.prevent="topicStatus = 'all'"
+          >
+            查看全部进度
+          </button>
+          <button v-else class="empty-action" @tap="write">写下第一条</button>
         </view>
       </view>
     </view>
@@ -131,6 +151,8 @@ import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 import SmartCover from './SmartCover.vue'
 import StreamItem from './StreamItem.vue'
+import TopicFilters from './TopicFilters.vue'
+import { useTopicFeed } from './useTopicFeed'
 import { categories } from '@/lib/model'
 import { eventTime, detail, go, state } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
@@ -140,6 +162,15 @@ const modes = ['社区话题', '新鲜动态', '我参与的']
 const mode = ref(0)
 const slide = ref(0)
 const category = ref('全部')
+const {
+  posts,
+  filters,
+  type: topicType,
+  status: topicStatus,
+  selectType,
+  writePath,
+} = useTopicFeed(state, mode, () => (category.value === '全部' ? '' : category.value))
+defineExpose({ writePath })
 const allCategories = ['全部', ...categories]
 const featured = computed(() => upcoming.value.slice(0, 3))
 watch(
@@ -157,16 +188,13 @@ function openDay(day?: number) {
 function chooseMode(index: number) {
   mode.value = index
   category.value = '全部'
+  selectType('all')
 }
 function setFilter(name: string) {
   category.value = category.value === name ? '全部' : name
 }
 function write() {
-  go(
-    '/pages/write?kind=' +
-      (mode.value === 1 ? 'note' : 'topic') +
-      (category.value === '全部' ? '' : '&category=' + encodeURIComponent(category.value)),
-  )
+  go(writePath())
 }
 function announcement() {
   uni.showModal({
@@ -177,17 +205,6 @@ function announcement() {
     confirmColor: '#167450',
   })
 }
-const posts = computed(() => {
-  const user = state.me.id
-  const engaged = new Set(state.comments.filter((r) => r.authorId === user).map((r) => r.entryId))
-  return state.entries
-    .filter((e) => {
-      if (e.kind === 'event' || (category.value !== '全部' && e.category !== category.value)) return false
-      if (mode.value === 2) return e.authorId === user || e.likes.includes(user) || engaged.has(e.id)
-      return e.kind === (mode.value === 0 ? 'topic' : 'note')
-    })
-    .sort((a, b) => b.createdAt - a.createdAt)
-})
 const ranked = computed(() => {
   const count = new Map<string, number>()
   for (const c of state.comments) count.set(c.entryId, (count.get(c.entryId) || 0) + 1)

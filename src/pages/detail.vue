@@ -28,11 +28,41 @@
           <ShareTrigger :item="entry" tone="green" />
         </view>
       </view>
+      <view v-if="entry.kind === 'topic'" class="row topic-meta">
+        <text v-if="entry.topic?.pinnedAt" class="tag topic-pinned">置顶</text>
+        <text class="topic-type">{{ topicTypeLabels[topicTypeOf(entry)] }}</text>
+        <text
+          v-if="entry.topic?.status"
+          class="tag topic-status"
+          :class="{ open: isTopicOpen(entry), closed: !isTopicOpen(entry) }"
+        >
+          {{ topicStatusLabels[entry.topic.status] }}
+        </text>
+        <button
+          v-if="admin && state.me.active"
+          class="topic-pin"
+          role="button"
+          tabindex="0"
+          :disabled="busy"
+          @keydown="pinKeydown"
+          @tap="togglePin"
+        >
+          {{ entry.topic?.pinnedAt ? '取消置顶' : '置顶话题' }}
+        </button>
+      </view>
       <view v-if="entry.title" class="title headline">{{ entry.title }}</view>
       <view v-if="entry.body" class="copy">
         <text user-select>{{ entry.body }}</text>
       </view>
       <PhotoGallery v-if="photos.length" :urls="photos" detail :event="isEvent" />
+      <TopicProgress
+        v-if="entry.kind === 'topic' && entry.topic?.status"
+        :entry="entry"
+        :saved="progressSaved"
+        :busy="busy"
+        :reporting="reportTarget !== null"
+        @progress="updateProgress"
+      />
       <view class="between actions">
         <view class="row">
           <view class="row action" :class="{ liked }" @tap="like">
@@ -292,6 +322,9 @@ import PaidEvent from '@/components/PaidEvent.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
 import ShareSheet from '@/components/ShareSheet.vue'
 import ShareTrigger from '@/components/ShareTrigger.vue'
+import TopicProgress from '@/components/TopicProgress.vue'
+import type { TopicStatus } from '@/lib/model'
+import { isTopicOpen, topicStatusLabels, topicTypeLabels, topicTypeOf } from '@/lib/topics'
 import { compactPreview, usePageShare } from '@/lib/share'
 // #ifdef H5
 import PageBar from '@/components/web/PageBar.vue'
@@ -421,6 +454,28 @@ async function submit(type: string, params: Record<string, unknown>, success?: s
   }
 }
 
+function pinKeydown(event: KeyboardEvent) {
+  // #ifdef H5
+  keyboardButton.onKeydown(event)
+  // #endif
+}
+function togglePin() {
+  const item = entry.value
+  if (item?.kind !== 'topic' || !admin.value || !state.me.active) return
+  const pinned = !item.topic?.pinnedAt
+  void submit(
+    'topicPin',
+    { entryId: item.id, version: item.topic?.version ?? 0, pinned },
+    pinned ? '话题已置顶' : '已取消置顶',
+  )
+}
+// Reset the editor only after our own successful write. Remote snapshots must preserve drafts.
+const progressSaved = ref(0)
+async function updateProgress(version: number, status: TopicStatus, note: string) {
+  if (await submit('topicProgress', { entryId: id.value, version, status, note }, '进度已更新')) {
+    progressSaved.value++
+  }
+}
 function like() {
   void submit('like', { entryId: id.value })
 }
@@ -440,15 +495,18 @@ async function cancelEvent() {
 }
 async function removeEntry() {
   if (!entry.value) return
+  const version = entry.value.topic?.version
   const message = isPaid.value
     ? '请先核实转账并处理退款。删除后活动、报名、收退款记录和讨论都无法恢复。'
     : isEvent.value
       ? '活动、报名记录和讨论都将删除，无法恢复。'
-      : '内容和所有评论都将删除，无法恢复。'
+      : entry.value.topic?.status
+        ? '话题、进度记录和所有评论都将删除，无法恢复。'
+        : '内容和所有评论都将删除，无法恢复。'
   if (!(await confirm('删除' + labels[entry.value.kind] + '？', message))) return
   const stack = getCurrentPages()
   const original = stack[stack.length - 1]
-  if (await submit('remove', { entryId: id.value })) {
+  if (await submit('remove', { entryId: id.value, version })) {
     const current = getCurrentPages()
     if (original === current[current.length - 1]) back()
   }
@@ -638,6 +696,32 @@ async function submitReport() {
 .closed {
   background: #f3f4f2;
   color: #68716c;
+}
+.topic-meta {
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 24rpx;
+  font-size: 25rpx;
+}
+.topic-type {
+  font-weight: 600;
+  color: #40584d;
+}
+.topic-pinned {
+  color: #fff;
+  background: #186749;
+}
+.topic-status.open {
+  color: #885019;
+  background: #fff4e1;
+}
+.topic-pin {
+  margin-left: auto;
+  color: #126b50;
+  padding: 10rpx 0 10rpx 12rpx;
+}
+.topic-meta + .headline {
+  margin-top: 12rpx;
 }
 .fact {
   gap: 16rpx;
@@ -891,6 +975,22 @@ async function submitReport() {
     margin: 0 0 18px;
     word-break: normal;
     overflow-wrap: anywhere;
+  }
+  .topic-meta {
+    order: -2;
+    gap: 9px;
+    margin: 0 0 10px;
+    font-size: 14px;
+  }
+  .topic-meta + .headline {
+    margin-top: 0;
+  }
+  .topic-pin {
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  .topic-pin:hover {
+    background: #edf6f1;
   }
   .copy {
     font-size: 16px;

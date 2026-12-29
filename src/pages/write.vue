@@ -10,7 +10,11 @@
           :key="key"
           class="kind"
           :class="['kind-' + key, { selected: kind === key }]"
+          role="button"
+          tabindex="0"
+          :aria-pressed="kind === key"
           @tap="selectKind(key)"
+          @keydown.enter.space.prevent="selectKind(key)"
         >
           <!-- #ifdef H5 -->
           <WebIcon class="desktop" :name="kindIcons[key]" :size="18" />
@@ -20,8 +24,40 @@
       </view>
 
       <view class="panel editor">
+        <view v-if="kind === 'topic'" class="topic-picker" role="group" aria-label="话题用途">
+          <view class="section-title">话题用途</view>
+          <view class="row topic-options">
+            <button
+              v-for="type in topicTypes"
+              :key="type"
+              class="topic-option"
+              :class="['topic-type-' + type, { chosen: topicType === type }]"
+              role="button"
+              tabindex="0"
+              :aria-pressed="topicType === type"
+              :disabled="busy"
+              @tap="topicType = type"
+              @keydown.enter.space.prevent="!busy && (topicType = type)"
+            >
+              <!-- #ifdef H5 -->
+              <WebIcon class="desktop" :name="topicIcons[type]" :size="16" />
+              <!-- #endif -->
+              {{ topicTypeLabels[type] }}
+            </button>
+          </view>
+          <view class="row topic-guide" aria-live="polite">
+            <text v-if="initialStatus" class="tag topic-start">{{ initialStatus }}</text>
+            <text>{{ topicCopy[topicType].guide }}</text>
+          </view>
+        </view>
         <view class="title-row">
-          <input v-model="title" class="headline" :maxlength="60" :placeholder="titles[kind]" />
+          <input
+            v-model="title"
+            class="headline"
+            :maxlength="60"
+            :aria-label="titles[kind]"
+            :placeholder="titleHint"
+          />
           <!-- #ifdef H5 -->
           <text class="desktop hint">{{ title.length }} / 60</text>
           <!-- #endif -->
@@ -30,7 +66,8 @@
           v-model="body"
           class="body"
           :maxlength="2000"
-          :placeholder="prompts[kind]"
+          :placeholder="bodyHint"
+          aria-label="正文"
           :cursor-spacing="48"
         />
         <view class="hint count">{{ body.length }} / 2000</view>
@@ -75,7 +112,11 @@
             :key="item"
             class="category"
             :class="{ chosen: selectedCategory === item }"
+            role="button"
+            tabindex="0"
+            :aria-pressed="selectedCategory === item"
             @tap="pickCategory(item)"
+            @keydown.enter.space.prevent="pickCategory(item)"
           >
             {{ item }}
           </view>
@@ -228,7 +269,12 @@
       </view>
       <!-- #ifdef H5 -->
       <view v-else class="desktop panel draft-card">
-        <view class="section-title">发布预览</view>
+        <view class="between">
+          <text class="section-title">发布预览</text>
+          <text v-if="kind === 'topic'" class="hint">
+            {{ topicTypeLabels[topicType] }}{{ initialStatus ? ' · ' + initialStatus : '' }}
+          </text>
+        </view>
         <view class="row preview-author">
           <Avatar :user="state.me" :size="72" />
           <text class="cut">{{ state.me.name }}</text>
@@ -239,17 +285,25 @@
           class="draft-title"
           :class="{ placeholder: !title.trim() }"
         >
-          {{ title.trim() || titles[kind] }}
+          {{ title.trim() || titleHint }}
         </view>
         <view class="draft-body" :class="{ placeholder: !body.trim() }">
-          {{ body.trim() || prompts[kind] }}
+          {{ body.trim() || bodyHint }}
         </view>
         <view v-if="visiblePaths.length" class="row preview-images">
           <image v-for="path in visiblePaths" :key="path" :src="path" mode="aspectFill" class="thumbnail" />
         </view>
       </view>
       <!-- #endif -->
-      <button class="primary publish" :disabled="busy || reading" :loading="busy" @tap="publish">
+      <button
+        class="primary publish"
+        role="button"
+        tabindex="0"
+        :disabled="busy || reading"
+        :loading="busy"
+        @tap="publish"
+        @keydown.enter.space.prevent="publish"
+      >
         <!-- #ifdef H5 -->
         <WebIcon v-if="!busy" class="desktop" :name="editId ? 'check' : 'send'" :size="17" />
         <!-- #endif -->
@@ -266,7 +320,8 @@
 import { computed, ref, watch } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import DnIcon from '@/components/Icon.vue'
-import { categories, listingCategories, type Kind } from '@/lib/model'
+import { categories, listingCategories, type Kind, type TopicType } from '@/lib/model'
+import { topicStatusLabels, topicStatuses, topicTypeLabels, topicTypes } from '@/lib/topics'
 import { formatYuan, parseFen } from '@/lib/money'
 import { act, back, img, listingPhotoDraft, phase, state, toast } from '@/lib/store'
 import { readPhoto, releasePhoto } from '@/lib/photos'
@@ -275,6 +330,12 @@ import Avatar from '@/components/Avatar.vue'
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 const kindIcons = { event: 'calendar-days', topic: 'messages-square', note: 'notebook-pen', listing: 'tag' }
+const topicIcons = {
+  discussion: 'message-circle',
+  feedback: 'flag',
+  help: 'heart-handshake',
+  recruit: 'users',
+}
 // #endif
 
 type WriteKind = Kind | 'listing'
@@ -288,11 +349,43 @@ const titles = {
 }
 const prompts = {
   event: '介绍一下活动安排和需要准备的物品（选填）',
-  topic: '说说你的想法，邀请大家一起讨论…',
   note: '分享今天的进展、灵感或生活瞬间…',
   listing: '介绍产品、服务或闲置物品，以及交付方式…',
 }
 const kind = ref<WriteKind>('event')
+const topicType = ref<TopicType>('discussion')
+const topicCopy = {
+  discussion: {
+    title: '话题标题',
+    body: '说说你的想法，邀请大家一起讨论…',
+    guide: '邀请大家一起讨论，分享观点和经验。',
+  },
+  feedback: {
+    title: '例：二楼会议室投影没有信号',
+    body: '什么时间、在哪儿遇到了什么问题？可以附图说明，请留意遮挡个人信息。',
+    guide: '管理员会收到提醒，进度更新后会通知你。',
+  },
+  help: {
+    title: '例：园区里哪里能打印文件？',
+    body: '说说需要什么帮助，以及希望什么时候得到答复。',
+    guide: '你或管理员可标记为「已解决」。',
+  },
+  recruit: {
+    title: '例：找两位周末徒步搭子',
+    body: '写下时间、地点、想找几位伙伴，以及怎样加入。可让感兴趣的成员评论或私聊你。',
+    guide: '你或管理员可结束招募。',
+  },
+}
+const titleHint = computed(() =>
+  kind.value === 'topic' ? topicCopy[topicType.value].title : titles[kind.value],
+)
+const bodyHint = computed(() =>
+  kind.value === 'topic' ? topicCopy[topicType.value].body : prompts[kind.value],
+)
+const initialStatus = computed(() => {
+  const status = topicStatuses[topicType.value][0]
+  return status && topicStatusLabels[status]
+})
 const title = ref('')
 const body = ref('')
 const category = ref<string>('')
@@ -349,6 +442,9 @@ onLoad((query) => {
     category.value = ''
   }
   selectKind(key === 'topic' || key === 'note' || key === 'listing' ? key : 'event')
+  if (key === 'topic') {
+    topicType.value = topicTypes.find((type) => type === query?.topicType) || 'discussion'
+  }
   if (key === 'listing' && query?.id) {
     editId.value = query.id
     uni.setNavigationBarTitle({ title: '编辑小橱窗' })
@@ -510,6 +606,11 @@ async function publish() {
     if (editId.value) Object.assign(post, { entryId: editId.value, updatedAt: originalVersion })
   } else {
     Object.assign(post, { kind: kind.value })
+    if (kind.value === 'topic' && topicType.value !== 'discussion') {
+      // A pre-upgrade server must reject this command, not silently save an ordinary discussion.
+      action = 'createTopic'
+      Object.assign(post, { topicType: topicType.value })
+    }
   }
   if (kind.value === 'event') {
     const startsAt = beijingTime(startDay.value, startTime.value)
@@ -578,6 +679,42 @@ async function publish() {
   border-radius: 16rpx;
   font-weight: 700;
   box-shadow: 0 3rpx 8rpx #142d2210;
+}
+.topic-picker {
+  padding-bottom: 24rpx;
+  margin-bottom: 18rpx;
+  border-bottom: 1px solid #edf0ec;
+}
+.topic-options {
+  margin: 18rpx 0;
+  gap: 10rpx;
+}
+.topic-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 80rpx;
+  padding: 0;
+  border: 1px solid #e5eae7;
+  border-radius: 16rpx;
+  color: #526259;
+  font-size: 26rpx;
+  line-height: 1.4;
+}
+.topic-option.chosen {
+  border-color: #78b898;
+}
+.topic-guide {
+  color: #52665c;
+  gap: 12rpx;
+  font-size: 25rpx;
+  line-height: 1.5;
+  min-height: 48rpx;
+}
+.topic-start {
+  padding: 6rpx 12rpx;
 }
 .headline {
   font-size: 36rpx;
@@ -726,6 +863,10 @@ async function publish() {
   width: 100%;
 }
 /* #ifdef H5 */
+.composer [tabindex='0']:focus-visible {
+  outline: 3px solid #78bb9d;
+  outline-offset: 2px;
+}
 .kind,
 .category,
 .tile {
@@ -783,6 +924,33 @@ async function publish() {
   }
   .editor {
     padding: 26px 30px 30px;
+  }
+  .topic-picker {
+    padding-bottom: 16px;
+    margin-bottom: 16px;
+  }
+  .topic-options {
+    margin: 12px 0;
+    gap: 8px;
+  }
+  .topic-option {
+    gap: 6px;
+    min-height: 40px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+  .topic-option:hover {
+    border-color: #67a38d;
+  }
+  .topic-guide {
+    min-height: 24px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .topic-start {
+    padding: 3px 8px;
+    font-size: 12px;
+    border-radius: 6px;
   }
   .title-row {
     display: flex;

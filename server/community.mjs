@@ -4,6 +4,7 @@ import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, ses
 import { check, text, profile, publication } from './input.mjs'
 import { hideMemberListings, listingAction } from './listings.mjs'
 import { beginAttendance, membershipChanged } from './chat.mjs'
+import { handleTopic, notifyFeedback } from './topics.mjs'
 import { saveFee, reserveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
 
 export { authorizeSession } from './access.mjs'
@@ -261,7 +262,7 @@ function findListing(sql, id) {
   )
 }
 
-function removeEntry(sql, me, entryId, updatedAt) {
+function removeEntry(sql, me, entryId, { updatedAt, version }) {
   const listing = findListing(sql, entryId)
   if (listing) {
     requireAuthor(me, listing)
@@ -278,6 +279,10 @@ function removeEntry(sql, me, entryId, updatedAt) {
   }
   const entry = findEntry(sql, entryId)
   requireAuthor(me, entry)
+  if (entry.kind === 'topic') {
+    const current = sql.get('SELECT version FROM topics WHERE entryId=?', entry.id)
+    check(!current || current.version === version, '话题有新变化，请核对最新进度后再删除', 409)
+  }
   if (entry.kind === 'event') checkRemoval(sql, entry, Date.now())
   if (entry.kind === 'event' && !entry.cancelled && entry.startsAt > Date.now()) {
     cancelEvent(sql, entry, me)
@@ -345,15 +350,21 @@ function act(sql, me, input, shared) {
     case 'listingStatus':
     case 'listingContact':
       return listingAction(sql, me, input, now)
+    case 'createTopic':
     case 'create': {
       const { entry, uploads } = publication(input, me.id, now)
+      if (type === 'createTopic') check(entry.topic?.status, '请选择需要跟进的话题类型')
       insertEntry(sql, entry)
       saveFee(sql, entry, input)
+      if (entry.topic?.type === 'feedback') notifyFeedback(sql, entry, notify)
       for (const file of uploads) {
         sql.run('INSERT INTO images VALUES(?,?,?,?)', file.id, entry.id, file.mime, file.data)
       }
       return { entryId: entry.id }
     }
+    case 'topicPin':
+    case 'topicProgress':
+      return handleTopic(sql, me, findEntry(sql, entryId), input, now, notify)
     case 'join':
     case 'leave':
     case 'cancel':
@@ -391,7 +402,7 @@ function act(sql, me, input, shared) {
       return { commentId }
     }
     case 'remove':
-      return removeEntry(sql, me, entryId, input.updatedAt)
+      return removeEntry(sql, me, entryId, input)
     case 'removeComment':
       return removeComment(sql, me, input.commentId)
     case 'report':
@@ -437,7 +448,7 @@ function act(sql, me, input, shared) {
         )
         notify(sql, item.reporterId, '管理员已核查举报，保留了相关内容', item.entryId, !!listing)
       } else if (item.commentId) removeComment(sql, me, item.commentId)
-      else removeEntry(sql, me, item.entryId, input.updatedAt)
+      else removeEntry(sql, me, item.entryId, input)
       return
     }
     default:

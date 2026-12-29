@@ -84,17 +84,25 @@
             {{ mode === 1 ? '发动态' : '发话题' }}
           </button>
         </view>
-        <view class="row order">
-          <button
-            v-bind="keyboardButton"
-            v-for="(o, i) in ['最新发布', '热门讨论']"
-            :key="o"
-            :class="{ sorted: sort === i }"
-            :aria-pressed="i === sort"
-            @tap="sort = i"
-          >
-            {{ o }}
-          </button>
+        <view class="feed-tools">
+          <TopicFilters
+            v-if="mode === 0"
+            :filters="filters"
+            @type="selectType"
+            @status="topicStatus = $event"
+          />
+          <view class="row order">
+            <button
+              v-bind="keyboardButton"
+              v-for="(o, i) in ['最新发布', '热门讨论']"
+              :key="o"
+              :class="{ sorted: sort === i }"
+              :aria-pressed="i === sort"
+              @tap="sort = i"
+            >
+              {{ o }}
+            </button>
+          </view>
         </view>
         <StoryItem
           v-for="item in posts.slice(0, limit)"
@@ -108,10 +116,19 @@
         </button>
         <view v-if="!posts.length" class="empty">
           <WebIcon name="messages-square" :size="30" color="#64917d" />
-          <view>
+          <view v-if="mode === 0 && topicType !== 'all'">暂无符合筛选条件的话题</view>
+          <view v-else>
             {{ mode === 2 ? '还没有参与讨论' : '还没有' + channel + (mode === 1 ? '动态' : '话题') }}
           </view>
-          <button v-bind="keyboardButton" class="more" @tap="write">
+          <button
+            v-bind="keyboardButton"
+            v-if="topicStatus !== 'all'"
+            class="more"
+            @tap="topicStatus = 'all'"
+          >
+            查看全部进度
+          </button>
+          <button v-bind="keyboardButton" v-else class="more" @tap="write">
             {{ mode === 1 ? '分享第一条动态' : '发起话题' }}
           </button>
         </view>
@@ -183,8 +200,9 @@ import { state, go, person, detail, eventTime } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import { priceLabel } from '@/lib/money'
 import { cover, upcoming } from '@/lib/events'
-import type { Entry } from '@/lib/model'
 import { repliesByEntry } from '@/lib/webReplies'
+import TopicFilters from '../TopicFilters.vue'
+import { useTopicFeed } from '../useTopicFeed'
 import WebIcon from './WebIcon.vue'
 import StoryItem from './StoryItem.vue'
 import Avatar from '../Avatar.vue'
@@ -228,17 +246,27 @@ function announcement() {
   })
 }
 const launch = () => go('/pages/write?kind=event')
+const {
+  posts,
+  filters,
+  type: topicType,
+  status: topicStatus,
+  selectType,
+  writePath,
+} = useTopicFeed(
+  state,
+  mode,
+  () => props.channel,
+  (entry) => (sort.value ? entry.likes.length + 2 * (repliesByEntry.value.get(entry.id)?.length || 0) : 0),
+)
+defineExpose({ writePath })
 function write() {
-  go(
-    '/pages/write?kind=' +
-      (mode.value === 1 ? 'note' : 'topic') +
-      (props.channel ? '&category=' + encodeURIComponent(props.channel) : ''),
-  )
+  go(writePath())
 }
 watch(
   () => props.channel,
   (name) => {
-    if (!name) return
+    if (!name || (mode.value === 0 && topicType.value !== 'all')) return
     const entries = state.entries.filter((e) => e.kind !== 'event' && e.category === name)
     const preferred = mode.value === 1 ? 'note' : 'topic'
     if (mode.value === 2 || entries.some((e) => e.kind === preferred)) return
@@ -246,20 +274,8 @@ watch(
   },
   { immediate: true },
 )
-watch([mode, sort, () => props.channel], () => {
+watch([mode, sort, () => props.channel, topicType, topicStatus], () => {
   limit.value = 16
-})
-const score = (e: Entry) => e.likes.length + 2 * (repliesByEntry.value.get(e.id)?.length || 0)
-const posts = computed(() => {
-  const id = state.me.id
-  const engaged = new Set(state.comments.filter((c) => c.authorId === id).map((c) => c.entryId))
-  return state.entries
-    .filter((e) => {
-      if (e.kind === 'event' || (props.channel && e.category !== props.channel)) return false
-      if (mode.value === 2) return e.authorId === id || e.likes.includes(id) || engaged.has(e.id)
-      return e.kind === (mode.value === 0 ? 'topic' : 'note')
-    })
-    .sort((a, b) => (sort.value ? score(b) - score(a) : 0) || b.createdAt - a.createdAt)
 })
 </script>
 <style scoped>
@@ -489,9 +505,17 @@ const posts = computed(() => {
 .compose {
   font-size: 13px;
 }
-.order {
+.feed-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
   margin: 14px 26px 0;
-  gap: 9px;
+}
+.order {
+  gap: 4px;
+  min-height: 32px;
 }
 .order button {
   color: #79877f;
@@ -642,8 +666,8 @@ const posts = computed(() => {
   .tabs {
     padding: 0 18px;
   }
-  .order {
-    margin-left: 18px;
+  .feed-tools {
+    margin: 14px 18px 0;
   }
   .modes {
     gap: 18px;

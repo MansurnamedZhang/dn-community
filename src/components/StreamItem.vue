@@ -13,8 +13,10 @@
         {{ item.category }}
       </view>
     </view>
+    <TopicBadges v-if="preview" :topic="preview" />
     <view v-if="item.title" class="subject">{{ item.title }}</view>
     <view v-if="item.body" class="body" :class="{ plain: !item.title }">{{ item.body }}</view>
+    <TopicLatest v-if="preview?.note" :note="preview.note" />
     <PhotoGallery v-if="item.images.length" :urls="item.images" />
     <view class="row post-bottom">
       <view class="row action">
@@ -35,11 +37,15 @@ import type { Entry } from '@/lib/model'
 import { act, detail, state, timeAgo, member, person } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import PhotoGallery from './PhotoGallery.vue'
+import TopicBadges from './TopicBadges.vue'
+import TopicLatest from './TopicLatest.vue'
+import { topicPreview } from './useTopicFeed'
 import Avatar from './Avatar.vue'
 import DnIcon from './Icon.vue'
 const props = defineProps<{ item: Entry }>()
 const emit = defineEmits<{ filter: [category: string] }>()
 const author = computed(() => member(props.item.authorId))
+const preview = computed(() => topicPreview(props.item))
 const liked = computed(() => props.item.likes.includes(state.me.id))
 const count = computed(() => state.comments.filter((r) => r.entryId === props.item.id).length)
 const busy = ref(false)

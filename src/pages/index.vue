@@ -93,7 +93,7 @@
       </view>
     </view>
     <view v-if="!searching || !query.trim()">
-      <HomeFeed v-if="page === 'community'" @events="openSchedule" />
+      <HomeFeed v-if="page === 'community'" ref="feed" @events="openSchedule" />
       <Showcase v-else-if="inShowcase" :key="page" :initial-mine="page === 'my-showcase'" />
       <EventBoard v-else-if="page === 'events'" :initial-day="focusDay" />
       <Inbox v-else-if="page === 'inbox'" />
@@ -189,7 +189,9 @@ let barHeight = 0
 const capsule = uni.getMenuButtonBoundingClientRect()
 barHeight = Math.max(0, capsule.top - 4)
 // #endif
+const feed = ref<{ writePath: () => string }>()
 function publish() {
+  if (page.value === 'community' && feed.value) return go(feed.value.writePath())
   go('/pages/write?kind=' + (inShowcase.value ? 'listing' : page.value === 'events' ? 'event' : 'topic'))
 }
 function switchTab(key: string) {

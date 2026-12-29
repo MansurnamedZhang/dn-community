@@ -143,6 +143,8 @@ async function saveAnnouncement() {
 async function resolve(report: Report, remove: boolean) {
   const listing = state.listings.find((item) => item.id === report.entryId)
   const updatedAt = listing?.updatedAt
+  const topic = !report.commentId && state.entries.find((item) => item.id === report.entryId)?.topic
+  const version = topic ? topic.version : undefined
   const target = listing ? '橱窗内容' : report.commentId ? '评论' : '发布内容'
   const current = listing
     ? (listing.updatedAt > report.createdAt ? '举报后内容有更新。' : '') +
@@ -152,11 +154,13 @@ async function resolve(report: Report, remove: boolean) {
       listing.body.slice(0, 60) +
       (listing.body.length > 60 ? '…' : '') +
       '\n'
-    : ''
+    : topic && remove
+      ? '话题及其进度记录和评论将一起删除。'
+      : ''
   const message =
     current + (remove ? '移除后无法恢复，举报人将收到处理通知。' : '本次举报将办结，并通知举报人。')
   if (!(await confirm((remove ? '移除' : '保留') + '该' + target + '？', message))) return
-  if (await request('resolve', { reportId: report.id, remove, updatedAt })) toast('举报已处理')
+  if (await request('resolve', { reportId: report.id, remove, updatedAt, version })) toast('举报已处理')
 }
 </script>
 

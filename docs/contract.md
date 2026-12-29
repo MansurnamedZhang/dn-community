@@ -11,6 +11,23 @@
 - 管理员操作 announcement {text}、membership {memberId,active}、invite {} 返回一次性 invite、resolve {reportId,remove:boolean}，remove 为真时移除被举报帖子或评论。管理员也可 remove/removeComment/cancel。停用会取消其发起的未开始活动并下架其橱窗。未来报名中的免费和未付款名额立即释放，已报转账及已收款的名额待核实或退款后释放。
 - 本地 UI 通过 src/lib/store.ts 的 state (reactive Snapshot)、act(type, params?) => Promise<Result|null>、login(params) => Promise<boolean>、logout()、refresh()、member(id) => Member、detail(entryId)、person(memberId)、go('/pages/...')、back()、toast(message)、confirm(title, content?) => Promise<boolean>、timeAgo(ms)、eventTime(ms)、img(src) 使用。act 统一提示失败、更新 state；下游不要重复提示错误。账号切换应回到主页。页面采用原生导航栏，主页面自定义导航。
 
+## 话题
+
+沿用 `kind: 'topic'` 和原有 `category`。普通讨论沿用 `create`，省略 `topicType` 时为 `discussion`。发布反馈、互助和招募使用 `createTopic` 并传入对应的 `topicType`，旧服务遇到该动作会直接拒绝，避免把需要跟进的帖子当普通讨论保存。普通讨论可无 `entry.topic`，等同于未置顶且版本为 0。进度、记录和置顶信息由服务端生成。所有在册成员均可查看话题，Agent 的普通发帖和管理权限保持原状。
+
+| topicType | 初始状态 | 可更改状态 | 操作人 |
+| --- | --- | --- | --- |
+| discussion | 无 | 无 | 无 |
+| feedback | pending | 可进入 processing 或直接 resolved，已解决可重开为 processing | 管理员 |
+| help | seeking | seeking 与 resolved 互切 | 发帖人或管理员 |
+| recruit | recruiting | recruiting 与 closed 互切 | 发帖人或管理员 |
+
+- `entry.topic` 包含 `type, status?, version, pinnedAt?, updates`。更新历史按提交顺序排列，每条包含 `id, actorId, status, note, createdAt`。初始发布信息来自原帖，置顶不产生进度记录。
+- `topicProgress {entryId, version, status, note?}` 更新状态，可附 200 字以内说明。原状态不变时必须填写说明。新增反馈通知其他在册管理员，其他人更新进度时通知发帖人。通知都可以返回原帖。
+- `topicPin {entryId, version, pinned}` 仅管理员可以操作，`pinned` 必须为布尔值。最多同时置顶 3 条，按置顶时间倒序排列，分类与状态筛选照常生效。
+- 两种操作共用单帖版本，成功后递增。版本不一致返回 409，需重新核对当前记录。扩展数据在 `topics` 和 `topic_updates` 两表，旧库首次启动时自动建表，删除原话题会级联删除记录。
+- 有 `entry.topic` 的话题，删除原帖或通过举报移除原帖时，`remove` 和 `resolve` 需传打开确认框前的 `version`。若期间有新进展或置顶变化，服务会拒绝删除并返回 409。
+
 ## 聊天
 
 用成员会话向 `POST /api/action` 提交 `{type:'chat',kind:'event'|'direct',targetId,op,...}`。活动群的 `targetId` 是活动 ID，私聊则是对方的成员 ID。每次请求都校验成员资格和会话权限，成功只返回 `{chat}`。管理员也只能访问自己参与的会话。聊天操作不向 Agent 开放。

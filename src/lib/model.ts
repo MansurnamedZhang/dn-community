@@ -1,4 +1,20 @@
 export type Kind = 'event' | 'topic' | 'note'
+export type TopicType = 'discussion' | 'feedback' | 'help' | 'recruit'
+export type TopicStatus = 'pending' | 'processing' | 'resolved' | 'seeking' | 'recruiting' | 'closed'
+export interface TopicUpdate {
+  id: number
+  actorId: string
+  status: TopicStatus
+  note: string
+  createdAt: number
+}
+export interface Topic {
+  type: TopicType
+  status?: TopicStatus
+  version: number
+  pinnedAt?: number
+  updates: TopicUpdate[]
+}
 export const listingCategories = ['产品', '服务', '闲置'] as const
 export interface Listing {
   id: string
@@ -37,6 +53,7 @@ export interface Entry {
   authorId: string
   kind: Kind
   category: string
+  topic?: Topic
   title: string
   body: string
   createdAt: number

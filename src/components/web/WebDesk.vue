@@ -86,6 +86,7 @@
         <Account v-else-if="page === 'account'" @events="events()" @navigate="navigate" />
         <CommunityDesk
           v-else
+          ref="feed"
           :channel="channel"
           @filter="pickChannel"
           @events="events"
@@ -145,7 +146,9 @@ function pickChannel(name: string) {
   channel.value = channel.value === name ? '' : name
   emit('navigate', 'community')
 }
+const feed = ref<{ writePath: () => string }>()
 function write() {
+  if (props.page === 'community' && feed.value) return go(feed.value.writePath())
   const selected = channel.value ? '&category=' + encodeURIComponent(channel.value) : ''
   const kind = selectedTab.value === 'showcase' ? 'listing' : props.page === 'events' ? 'event' : 'topic'
   go('/pages/write?kind=' + kind + selected)

@@ -10,10 +10,12 @@
         # {{ item.category }}
       </button>
     </view>
+    <TopicBadges v-if="preview" :topic="preview" />
     <button v-bind="keyboardButton" class="headline" v-if="item.title" @tap.stop="detail(item.id)">
       {{ item.title }}
     </button>
     <view class="copy" v-if="item.body">{{ item.body }}</view>
+    <TopicLatest v-if="preview?.note" :note="preview.note" />
     <PhotoGallery v-if="item.images.length" :urls="item.images" />
     <view class="row actions">
       <button
@@ -84,6 +86,9 @@ import { computed, ref } from 'vue'
 import { state, detail, member, person, act, timeAgo } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import PhotoGallery from '../PhotoGallery.vue'
+import TopicBadges from '../TopicBadges.vue'
+import TopicLatest from '../TopicLatest.vue'
+import { topicPreview } from '../useTopicFeed'
 import type { Entry, Reply } from '@/lib/model'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
 import { commentDrafts } from '@/lib/webReplies'
@@ -102,6 +107,7 @@ const expanded = ref(!!body.value),
   sending = ref(false),
   busy = ref(false)
 const author = computed(() => member(props.item.authorId))
+const preview = computed(() => topicPreview(props.item))
 const liked = computed(() => props.item.likes.includes(state.me.id))
 function targetName(id: string) {
   const target = props.comments.find((c) => c.id === id)

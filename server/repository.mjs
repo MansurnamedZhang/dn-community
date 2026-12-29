@@ -4,6 +4,7 @@ import { imageMirrorSchema } from './image-mirror.mjs'
 import { listingSchema, listingsFor } from './listings.mjs'
 import { feeSchema, attachFees } from './event-fees.mjs'
 import { chatSchema, chatSummaries } from './chat.mjs'
+import { topicSchema, attachTopics, insertTopic } from './topics.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS settings (
@@ -47,6 +48,7 @@ export const schema = `
     createdAt INTEGER NOT NULL, images TEXT NOT NULL,
     startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER
   );
+  ${topicSchema}
   ${listingSchema}
   ${feeSchema}
   CREATE TABLE IF NOT EXISTS images (
@@ -134,6 +136,7 @@ export function insertEntry(sql, entry) {
   for (const userId of entry.likes) sql.run('INSERT INTO likes VALUES(?,?)', entry.id, userId)
   for (const userId of entry.attendees) sql.run('INSERT INTO attendees VALUES(?,?)', entry.id, userId)
   if (entry.kind === 'event') sql.run('INSERT INTO chat_rooms(entryId) VALUES(?)', entry.id)
+  if (entry.kind === 'topic' && entry.topic) insertTopic(sql, entry.id, entry.topic)
 }
 
 export function insertComment(sql, reply) {
@@ -194,6 +197,7 @@ export function snapshot(sql, current, sessionHash) {
   })
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
   attachFees(sql, me, byId)
+  attachTopics(sql, byId)
   for (const { entryId, userId } of sql.all('SELECT * FROM likes ORDER BY rowid')) {
     byId.get(entryId).likes.push(userId)
   }
