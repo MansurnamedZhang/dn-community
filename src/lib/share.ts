@@ -14,6 +14,12 @@ import {
 } from './shareTarget'
 export { shareTitle, shareLabels, type ShareTarget } from './shareTarget'
 
+// An external share may have gone through sign-in and admission. Don't pop
+// back into either transient page. In-app chat cards still use normal back.
+export function returnToCommunity() {
+  uni.reLaunch({ url: '/pages/index' })
+}
+
 let origin = ''
 // #ifdef H5
 origin = window.location.origin

@@ -23,10 +23,21 @@ export const feeSchema = `
     refundUntil INTEGER NOT NULL,
     refundTitle TEXT
   );
+  CREATE TABLE IF NOT EXISTS event_payment_exits (
+    paymentId TEXT PRIMARY KEY REFERENCES event_payments(id) ON DELETE CASCADE,
+    closedAt INTEGER,
+    exitRequestedAt INTEGER
+  );
   INSERT OR IGNORE INTO event_payment_terms(paymentId,refundUntil)
     SELECT p.id,e.startsAt FROM event_payments p JOIN entries e ON e.id=p.entryId
     WHERE p.status!='refunded';
 `
+
+// Preserve the original status CHECK and unique index. The public status also
+// invalidates old "pending" actions even when a client has refreshed its timestamp.
+function paymentStatus(bill) {
+  return bill.status === 'pending' && bill.closedAt != null ? 'cancelled_pending' : bill.status
+}
 
 // Keep the latest start promised to each reservation, even before the transfer is confirmed.
 export function extendRefundDeadlines(sql, entryId, startsAt) {
@@ -76,14 +87,19 @@ export function attachFees(sql, me, byId) {
   }
   if (!fees.length) return
   for (const { entryId, ...bill } of sql.all(
-    `SELECT p.*,COALESCE(t.refundUntil,e.startsAt) AS refundUntil FROM event_payments p JOIN entries e ON e.id=p.entryId
+    `SELECT p.*,x.closedAt,x.exitRequestedAt,COALESCE(t.refundUntil,e.startsAt) AS refundUntil
+      FROM event_payments p JOIN entries e ON e.id=p.entryId
       LEFT JOIN event_payment_terms t ON t.paymentId=p.id
+      LEFT JOIN event_payment_exits x ON x.paymentId=p.id
       WHERE e.authorId=? OR p.memberId=? ORDER BY p.rowid DESC`,
     me.id,
     me.id,
   )) {
     const event = byId.get(entryId)
     if (!event) continue
+    bill.status = paymentStatus(bill)
+    if (bill.closedAt == null) delete bill.closedAt
+    if (bill.exitRequestedAt == null) delete bill.exitRequestedAt
     if (event.authorId === me.id) event.payments.push(bill)
     else if (!event.payments) event.payments = [bill]
   }
@@ -135,8 +151,8 @@ export function releaseUnpaid(sql, event, me, input) {
   sql.run('DELETE FROM event_payments WHERE id=?', bill.id)
 }
 
-// Pending reservations have no transfer to reconcile. Reported transfers remain
-// visible to the host until verified, including after cancellation or suspension.
+// Cancellation can race an offline transfer. Release unreported seats but keep
+// the record for reconciliation. Suspending a member still clears unpaid seats.
 export function closeFees(sql, entryId, now, memberId = null) {
   sql.run(
     `DELETE FROM attendees WHERE entryId=? AND userId IN (
@@ -147,12 +163,25 @@ export function closeFees(sql, entryId, now, memberId = null) {
     memberId,
     memberId,
   )
-  sql.run(
-    `DELETE FROM event_payments WHERE entryId=? AND status='pending' AND (? IS NULL OR memberId=?)`,
-    entryId,
-    memberId,
-    memberId,
-  )
+  if (memberId === null) {
+    sql.run(
+      `INSERT INTO event_payment_exits(paymentId,closedAt)
+       SELECT id,? FROM event_payments WHERE entryId=? AND status='pending'`,
+      now,
+      entryId,
+    )
+    sql.run(
+      "UPDATE event_payments SET updatedAt=max(updatedAt+1,?) WHERE entryId=? AND status='pending'",
+      now,
+      entryId,
+    )
+  } else {
+    sql.run(
+      "DELETE FROM event_payments WHERE entryId=? AND status='pending' AND memberId=?",
+      entryId,
+      memberId,
+    )
+  }
   sql.run(
     `UPDATE event_payments SET status=CASE WHEN status='paid' THEN 'refund_requested' ELSE 'reported_exit' END,
     updatedAt=max(updatedAt+1,?) WHERE entryId=? AND status IN ('paid','reported') AND (? IS NULL OR memberId=?)`,
@@ -164,6 +193,20 @@ export function closeFees(sql, entryId, now, memberId = null) {
 }
 
 export function checkRemoval(sql, entry, now) {
+  // An unreported transfer can still be in transit. Only the host can attest
+  // that another member's reservation was unpaid, including after cancellation.
+  const pending = sql.get(
+    "SELECT 1 FROM event_payments WHERE entryId=? AND memberId<>? AND status='pending' LIMIT 1",
+    entry.id,
+    entry.authorId,
+  )
+  check(
+    !pending,
+    entry.cancelled || now >= entry.startsAt
+      ? '仍有未标记转账的报名，请发起人在收退款管理中逐笔核实后再删除'
+      : '仍有未标记转账的报名，请先取消活动，由发起人在收退款管理中逐笔核实',
+    409,
+  )
   const unresolved = sql.get(
     `SELECT 1 FROM event_payments p LEFT JOIN event_payment_terms t ON t.paymentId=p.id
      WHERE p.entryId=? AND (p.status IN ('reported','reported_exit','refund_requested')
@@ -177,9 +220,10 @@ export function checkRemoval(sql, entry, now) {
 
 export function handlePayment(sql, me, event, input, now, notify) {
   const bill = sql.get(
-    `SELECT p.*,t.refundUntil,f.feeFen,m.name, EXISTS(SELECT 1 FROM attendees a
+    `SELECT p.*,t.refundUntil,x.closedAt,f.feeFen,m.name, EXISTS(SELECT 1 FROM attendees a
     WHERE a.entryId=p.entryId AND a.userId=p.memberId) AS attending FROM event_payments p
     LEFT JOIN event_payment_terms t ON t.paymentId=p.id
+    LEFT JOIN event_payment_exits x ON x.paymentId=p.id
     JOIN event_fees f ON p.entryId=f.entryId JOIN members m ON m.id=p.memberId
     WHERE p.id=? AND p.entryId=?`,
     text(input.paymentId, '报名记录', 80),
@@ -189,37 +233,55 @@ export function handlePayment(sql, me, event, input, now, notify) {
   const self = ['reportPayment', 'requestRefund'].includes(input.type)
   check((self ? bill.memberId : event.authorId) === me.id, '不能代他人处理报名款项', 403)
   check(
-    input.expectedStatus === bill.status && input.expectedUpdatedAt === bill.updatedAt,
+    input.expectedStatus === paymentStatus(bill) && input.expectedUpdatedAt === bill.updatedAt,
     '款项状态已更新，请刷新后核对',
     409,
   )
   const closed = event.cancelled || !bill.attending || bill.status === 'reported_exit'
+  const canReportLate = event.cancelled && !bill.attending && bill.closedAt != null
   const info = '「' + event.title + '」' + priceLabel(bill.feeFen)
   let next, message
   switch (input.type) {
     case 'reportPayment':
-      check(!closed && bill.status === 'pending', '当前无法登记转账', 409)
-      next = 'reported'
-      message = bill.name + ' 已标记转账，请核实 ' + info
+      check((!closed || canReportLate) && bill.status === 'pending', '当前无法登记转账', 409)
+      next = canReportLate ? 'reported_exit' : 'reported'
+      message =
+        bill.name + (canReportLate ? ' 已补报转账，请核实到账后线下退款 ' : ' 已标记转账，请核实 ') + info
       break
     case 'confirmPayment':
       check(['pending', 'reported', 'reported_exit'].includes(bill.status), '这笔报名费已处理', 409)
       next = closed ? 'refund_requested' : 'paid'
       message = '发起人已确认收到 ' + info + (closed ? '，报名已取消，请与发起人联系退款' : '')
       break
+    case 'closeUnpaid':
+      check(
+        bill.status === 'pending' && (canReportLate || (!closed && now >= event.startsAt)),
+        '仅可核实已取消或已开始活动中未标记转账的报名',
+        409,
+      )
+      next = null
+      message = '发起人核实未收到 ' + info + '，该笔报名已关闭。如已付款，请凭转账记录与发起人核对'
+      break
     case 'resetPayment':
       check(['reported', 'reported_exit'].includes(bill.status), '只可退回待核实的转账', 409)
       next = closed ? null : 'pending'
-      message = '发起人暂未查到 ' + info + ' 的款项，请与发起人核对'
+      message = closed
+        ? '发起人核实未收到 ' + info + '，报名已结束。如有异议，请凭转账记录与发起人核对'
+        : '发起人暂未查到 ' + info + ' 的款项，请与发起人核对'
       break
     case 'requestRefund':
       check(
-        !closed && bill.status === 'paid' && now < (bill.refundUntil ?? event.startsAt),
+        !closed && ['reported', 'paid'].includes(bill.status) && now < (bill.refundUntil ?? event.startsAt),
         '当前无法申请退出',
         409,
       )
-      next = 'refund_requested'
-      message = bill.name + ' 申请退出 ' + info + '，请线下退款后确认'
+      sql.run('INSERT INTO event_payment_exits(paymentId,exitRequestedAt) VALUES(?,?)', bill.id, now)
+      next = bill.status === 'reported' ? 'reported_exit' : 'refund_requested'
+      message =
+        bill.name +
+        ' 申请退出 ' +
+        info +
+        (next === 'reported_exit' ? '，请先核实转账，收到后需线下退款' : '，请线下退款后确认')
       break
     case 'confirmRefund':
       check(bill.status === 'refund_requested', '当前没有待退款申请', 409)
@@ -237,6 +299,6 @@ export function handlePayment(sql, me, event, input, now, notify) {
   else sql.run('DELETE FROM event_payments WHERE id=?', bill.id)
   const target = self ? event.authorId : bill.memberId
   // The member may lose permission to open this event in the same transaction.
-  const detached = event.hidden && (!next || next === 'refunded')
+  const detached = event.hidden && !self && (bill.closedAt != null || !next || next === 'refunded')
   if (target !== me.id) notify(sql, target, message, detached ? undefined : event.id)
 }

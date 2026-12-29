@@ -253,6 +253,24 @@ export function snapshot(sql, current, sessionHash) {
           )
           .map(omitNulls)
       : []
+  // A released reservation must not grant access to a hidden event. Keep the
+  // member's own payment reference usable without exposing a link or pay note.
+  const closedPayments = blocked.size
+    ? sql
+        .all(
+          `SELECT p.id,e.title,f.feeFen,p.updatedAt,x.closedAt,m.active AS hostActive,
+          CASE WHEN p.status='pending' THEN 'cancelled_pending' ELSE p.status END AS status
+         FROM event_payments p JOIN event_payment_exits x ON x.paymentId=p.id
+         JOIN event_fees f ON f.entryId=p.entryId JOIN entries e ON e.id=p.entryId
+         JOIN members m ON m.id=e.authorId
+         WHERE p.memberId=? AND x.closedAt IS NOT NULL AND e.cancelled=1
+           AND p.status IN ('pending','reported_exit','refund_requested')
+           AND p.entryId IN (${blockedEvents}) ORDER BY p.updatedAt DESC`,
+          me.id,
+          ...viewerParams(me.role, me.id),
+        )
+        .map(({ hostActive, ...receipt }) => (hostActive ? receipt : { ...receipt, hostInactive: true }))
+    : []
   // A completed refund is still the member's own receipt after group and event access end.
   const eventRefunds = blocked.size
     ? sql.all(
@@ -269,6 +287,7 @@ export function snapshot(sql, current, sessionHash) {
     me,
     members,
     entries,
+    ...(closedPayments.length ? { closedPayments } : {}),
     ...(eventRefunds.length ? { eventRefunds } : {}),
     listings,
     comments,

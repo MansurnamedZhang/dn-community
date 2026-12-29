@@ -8,15 +8,17 @@
       </button>
     </view>
     <view class="panel calendar">
-      <Schedule :selected="day" :personal="mode === 1" @select="selectDay" @month-change="showMonth" />
+      <Schedule :selected="day" :mode="mode" @select="selectDay" @month-change="showMonth" />
     </view>
     <view class="row filters">
       <view
-        v-for="(tab, i) in filters"
+        v-for="tab in filters"
         :key="tab"
         class="filter tap"
-        :class="{ current: mode === i }"
-        @tap="changeMode(i)"
+        :class="{ current: mode === tab }"
+        role="button"
+        :aria-pressed="mode === tab"
+        @tap="changeMode(tab)"
       >
         {{ tab }}
       </view>
@@ -55,12 +57,12 @@
       <view>
         {{
           day !== undefined
-            ? mode === 1
+            ? mode === '我参与的'
               ? '这一天没有我参与的活动'
               : '这一天还没有活动'
-            : mode === 1
+            : mode === '我参与的'
               ? '暂时没有报名或发起的活动'
-              : mode === 2
+              : mode === '往期'
                 ? '暂无往期活动'
                 : '还没有近期活动'
         }}
@@ -78,9 +80,12 @@ import { priceLabel } from '@/lib/money'
 import {
   active,
   attendeeCount,
+  eventFilters as filters,
+  type EventFilter,
   events,
   eventRange,
   lastEventDay,
+  matchesEventDay,
   myEvents,
   upcoming,
   cover,
@@ -93,35 +98,36 @@ import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 import SmartCover from './SmartCover.vue'
 const props = defineProps<{ initialDay?: number }>()
-const filters = ['近期', '我参与的', '往期']
 const day = ref(props.initialDay)
 const month = ref<number>()
-const mode = ref(0)
+const mode = ref<EventFilter>(day.value !== undefined && day.value < dayKey(now.value) ? '往期' : '近期')
 function showMonth(firstDay?: number) {
   month.value = firstDay
-  if (firstDay === undefined || mode.value === 1 || day.value !== undefined) return
+  if (firstDay === undefined || mode.value === '我参与的' || day.value !== undefined) return
   const thisMonth = monthStart(dayKey(now.value))
-  if (firstDay !== thisMonth) mode.value = firstDay < thisMonth ? 2 : 0
+  if (firstDay !== thisMonth) mode.value = firstDay < thisMonth ? '往期' : '近期'
 }
-function changeMode(i: number) {
-  mode.value = i
+function changeMode(tab: EventFilter) {
+  mode.value = tab
   day.value = undefined
 }
 function selectDay(key?: number) {
   day.value = key
-  if (mode.value !== 1 && key !== undefined) mode.value = key < dayKey(now.value) ? 2 : 0
+  const today = dayKey(now.value)
+  if (mode.value !== '我参与的' && key !== undefined && key !== today)
+    mode.value = key < today ? '往期' : '近期'
 }
 const visible = computed(() => {
-  const scope = mode.value === 1 ? myEvents.value : events.value
+  const scope = mode.value === '我参与的' ? myEvents.value : events.value
   const selected = day.value
   if (selected !== undefined)
     return scope
-      .filter((e) => !e.cancelled && dayKey(e.startsAt!) <= selected && lastEventDay(e) >= selected)
+      .filter((e) => matchesEventDay(e, selected, mode.value))
       .sort((a, b) => a.startsAt! - b.startsAt!)
   const list =
-    mode.value === 0
+    mode.value === '近期'
       ? upcoming.value
-      : scope.filter((e) => mode.value === 1 || !active(e)).sort((a, b) => b.startsAt! - a.startsAt!)
+      : scope.filter((e) => mode.value === '我参与的' || !active(e)).sort((a, b) => b.startsAt! - a.startsAt!)
   const start = month.value
   if (start === undefined) return list
   const end = monthStart(start, 1)
@@ -133,7 +139,7 @@ const visible = computed(() => {
   margin-bottom: 28rpx;
 }
 .launch {
-  min-height: 68rpx;
+  min-height: 40px;
   font-size: 26rpx;
   padding: 0 24rpx;
   gap: 6rpx;
@@ -142,15 +148,22 @@ const visible = computed(() => {
   padding: 20rpx 28rpx 0;
 }
 .filters {
-  gap: 38rpx;
-  padding: 32rpx 8rpx 24rpx;
+  gap: 10rpx;
+  padding: 20rpx 0;
 }
 .filter {
-  color: #78837d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 24rpx;
+  border-radius: 40rpx;
+  color: #53695d;
   font-size: 29rpx;
 }
 .current {
-  color: #176c48;
+  background: #e2f2e8;
+  color: #105f42;
   font-weight: 700;
 }
 .event {
@@ -200,13 +213,16 @@ const visible = computed(() => {
 .state {
   flex: none;
 }
+.state.muted {
+  color: #5b7064;
+}
 .section-title {
   margin: 10rpx 0;
   font-size: 30rpx;
 }
 .place,
 .participants {
-  color: #758278;
+  color: #586e62;
   font-size: 24rpx;
   gap: 6rpx;
 }
@@ -229,6 +245,21 @@ const visible = computed(() => {
   margin: 20rpx auto 0;
   color: #167450;
   font-weight: 600;
+}
+@media screen and (max-width: 374px) {
+  .launch,
+  .filter,
+  .section-title {
+    font-size: 14px;
+  }
+  .meta,
+  .place,
+  .participants {
+    font-size: 12px;
+  }
+  .template-label {
+    font-size: 11px;
+  }
 }
 @media screen and (min-width: 700px) {
   .photo {

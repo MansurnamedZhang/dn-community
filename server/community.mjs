@@ -205,7 +205,10 @@ function cancelEvent(sql, event, actor) {
   reconcileEvent(sql, event.id, Date.now())
   const fee = sql.get('SELECT 1 FROM event_fees WHERE entryId=?', event.id)
   const message = `活动「${event.title}」已取消` + (fee ? '，已转账请与发起人核对线下退款' : '')
-  for (const [id, detach] of recipients) notify(sql, id, message, detach ? undefined : event.id)
+  for (const [id, detach] of recipients) {
+    const hint = detach ? '。如已付款但未标记，可在「我的报名」补报' : ''
+    notify(sql, id, message + hint, detach ? undefined : event.id)
+  }
 }
 
 function registration(sql, me, input, event, now) {
@@ -249,6 +252,13 @@ function setMembership(sql, me, input, now, shared) {
   membershipChanged(sql, id, input.active)
   if (input.active) {
     notify(sql, id, '你的成员资格已恢复')
+    for (const event of sql.all(
+      `SELECT DISTINCT e.id,e.title FROM entries e JOIN event_payments p ON p.entryId=e.id
+       WHERE e.authorId=? AND p.status IN ('reported','reported_exit','refund_requested')`,
+      id,
+    )) {
+      notify(sql, id, '「' + event.title + '」仍有报名款项需要你核对，请查看收退款管理', event.id)
+    }
     return
   }
   clearBadge(sql, id)
@@ -460,11 +470,12 @@ function act(sql, me, input, shared) {
     }
     case 'setEventHidden': {
       const event = findEntry(sql, entryId)
-      setEventHidden(sql, me, event, input, notify)
+      setEventHidden(sql, me, event, input, notify, now)
       reconcileEvent(sql, event.id, now)
       return
     }
     case 'applyEvent':
+    case 'reconfirmEvent':
     case 'reviewEvent':
     case 'withdrawEvent':
     case 'confirmSeat':
@@ -474,12 +485,34 @@ function act(sql, me, input, shared) {
     case 'cancel':
       return registration(sql, me, input, findEntry(sql, entryId), now)
     case 'reportPayment':
+    case 'closeUnpaid':
     case 'confirmPayment':
     case 'resetPayment':
     case 'requestRefund':
     case 'confirmRefund': {
-      const event = findEntry(sql, entryId)
+      let target = entryId
+      if (type === 'reportPayment' && entryId === undefined) {
+        // Detached receipts identify the payment, never the hidden event.
+        const receipt = sql.get(
+          `SELECT p.entryId FROM event_payments p JOIN event_payment_exits x ON x.paymentId=p.id
+           WHERE p.id=? AND p.memberId=? AND x.closedAt IS NOT NULL`,
+          text(input.paymentId, '报名记录', 80),
+          me.id,
+        )
+        check(receipt, '报名记录不存在，请刷新', 404)
+        target = receipt.entryId
+      }
+      const event = findEntry(sql, target)
       handlePayment(sql, me, event, input, now, notify)
+      if (
+        ['reportPayment', 'requestRefund'].includes(type) &&
+        !sql.get('SELECT 1 FROM members WHERE id=? AND active=1', event.authorId)
+      ) {
+        // Operators can coordinate offline, but never settle another host's bill.
+        for (const admin of sql.all("SELECT id FROM members WHERE role='admin' AND active=1")) {
+          notify(sql, admin.id, '「' + event.title + '」发起人已停用，请协助联系本人核对待处理款项', event.id)
+        }
+      }
       reconcileEvent(sql, event.id, now)
       return
     }

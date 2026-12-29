@@ -301,6 +301,7 @@ watch([mode, sort, () => props.channel, topicType, topicStatus], () => {
   max-height: 306px;
   border-radius: 18px;
   background: #113d30;
+  box-shadow: 0 6px 18px #12372812;
 }
 .scene,
 .shade,
@@ -313,9 +314,9 @@ watch([mode, sort, () => props.channel, topicType, topicStatus], () => {
 .shade {
   background: linear-gradient(
     95deg,
-    rgba(3, 39, 29, 0.81),
-    rgba(6, 46, 33, 0.49) 30%,
-    rgba(4, 28, 18, 0.04) 70%
+    rgba(3, 39, 29, 0.9),
+    rgba(6, 46, 33, 0.65) 34%,
+    rgba(4, 28, 18, 0.1) 80%
   );
 }
 .hero-body {
@@ -331,7 +332,7 @@ watch([mode, sort, () => props.channel, topicType, topicStatus], () => {
 .kicker {
   font-size: 13px;
   letter-spacing: 0.6px;
-  color: #e0f6ae;
+  color: #def9aa;
   gap: 8px;
   font-weight: 600;
 }
@@ -481,7 +482,7 @@ watch([mode, sort, () => props.channel, topicType, topicStatus], () => {
   position: relative;
   font-size: 16px;
   font-weight: 500;
-  color: #68786f;
+  color: #54695e;
   height: 62px;
   border-radius: 0;
 }

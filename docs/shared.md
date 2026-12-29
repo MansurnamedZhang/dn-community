@@ -19,11 +19,13 @@
 
 ## 修改与下架活动
 
+0.7.1 启动时会创建 `event_payment_exits` 和 `event_reconfirmations` 两张关联表，用来记录退出、取消后的核款及安排变更确认。先备份数据，再更新共享服务和客户端。回退界面时请保留这两张表以及新版服务端的报名和核款逻辑。升级前已删除的账单无法重建。旧申请缺少原安排快照，仅在升级后发生新的安排变更时触发确认。
+
 启动时自动补建 `event_controls`，根据旧库的占位、账单和入群记录补齐费用锁。改期后会重排开始前提醒。下架暂停提醒和新报名，群聊和结算保留。回退服务时请保留下架过滤逻辑，旧服务无法识别下架状态。已导出到设备的海报、日历外部副本不会随活动修改。
 
 服务启动时会创建 `event_payment_terms`，按报名记录保存退款申请截止时间和确认退款时的标题。首次升级时，旧库中尚未退款的报名按照升级时的活动开始时间补齐截止时间。旧版没有记录历次改期前的时间，无法还原更早的约定。已退款的旧账单缺少历史标题时，下架后的退款摘要显示「已退款活动」。升级后请保留该表，回退到旧服务会失去按报名保护退款期限的能力。
 
-运行 `node --test tests/event-management.test.mjs tests/event-fees.test.mjs` 检查编辑权限、报名和费用锁、改期后的退款期限、隐藏图片、提醒和旧库。完成共享网页和联网小程序构建后运行 `npm run test:events` 和 `npm run test:commerce`，用临时 Worker 和编译后的微信组件验证主要流程。
+运行 `node --test tests/event-management.test.mjs tests/event-fees.test.mjs tests/event-program.test.mjs` 检查改期通知、申请人确认、候补、退款时限、补报和旧库兼容。完成共享网页和联网小程序构建后，运行 `npm run test:events`、`npm run test:event-studio` 和 `npm run test:commerce`，验证两个客户端和本地 Worker 的处理结果。
 
 ## 成员头像
 

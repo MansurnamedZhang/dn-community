@@ -13,6 +13,7 @@ const message = ref('')
 const approved = ref(false)
 let active = true
 let visible = true
+let starting = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let resume: (() => void) | undefined
 
@@ -52,7 +53,8 @@ function finish(text: string) {
 }
 
 async function start() {
-  if (!active || resume) return
+  if (!active || starting || resume) return
+  starting = true
   message.value = ''
   try {
     const {
@@ -97,6 +99,8 @@ async function start() {
     if (visible) timer = setTimeout(poll, 2500)
   } catch {
     if (active) finish('暂时无法生成登录二维码')
+  } finally {
+    starting = false
   }
 }
 
@@ -122,7 +126,7 @@ onBeforeUnmount(() => {
       </button>
     </view>
     <view class="pair-hint">
-      在已登录的杭州创营小程序中，点「我的」→「扫码登录电脑」。如果已在微信内登录网页版，也可以直接用微信「扫一扫」。
+      在已登录的小程序中，点「我的」→「扫码登录电脑」。已在微信内登录网页版的成员也可用微信「扫一扫」。
     </view>
     <view v-if="url" class="pair-qr">
       <AccessQr :value="url" />
@@ -135,11 +139,11 @@ onBeforeUnmount(() => {
       </button>
     </view>
     <template v-if="url">
-      <view class="row pair-check">
+      <view class="row pair-check" role="status">
         核对数字
         <text class="pair-pin">{{ pin }}</text>
       </view>
-      <view class="pair-note">请核对手机上的数字，仅在本机登录时确认。</view>
+      <view class="pair-note">请核对手机上的数字，确认是本人操作后再同意登录。</view>
     </template>
   </view>
 </template>
@@ -156,7 +160,7 @@ onBeforeUnmount(() => {
 .pair-hint,
 .pair-note,
 .pair-state {
-  color: #50675c;
+  color: #405e51;
   font-size: 14px;
   line-height: 1.7;
 }
@@ -171,6 +175,11 @@ onBeforeUnmount(() => {
   color: #126b50;
   font-size: 15px;
   font-weight: 600;
+}
+.pair-close {
+  padding: 0 12px;
+  border-radius: 10px;
+  background: #edf5f0;
 }
 .pair-refresh {
   justify-content: center;
@@ -192,7 +201,12 @@ onBeforeUnmount(() => {
 }
 .pair-check {
   justify-content: center;
-  margin: 14px 0 6px;
+  margin: 16px auto 10px;
+  max-width: 222px;
+  padding: 6px 0;
+  background: #edf6f0;
+  color: #104e39;
+  border-radius: 12px;
   gap: 12px;
   font-size: 14px;
 }
@@ -203,6 +217,6 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 .pair-note {
-  font-size: 13px;
+  font-size: 14px;
 }
 </style>

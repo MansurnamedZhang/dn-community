@@ -1,6 +1,6 @@
 <template>
   <!-- #ifdef H5 -->
-  <PageBar title="橱窗详情" />
+  <PageBar title="橱窗详情" :from-share="fromShare" />
   <!-- #endif -->
   <view v-if="item" class="page listing-detail">
     <button
@@ -8,8 +8,9 @@
       class="row share-home"
       role="button"
       tabindex="0"
-      @tap="back()"
-      @keydown.enter.prevent="back()"
+      @tap="returnToCommunity"
+      @keydown.enter.prevent="returnToCommunity"
+      @keydown.space.prevent="returnToCommunity"
     >
       <DnIcon name="house" color="green" :size="30" />
       返回社区
@@ -181,7 +182,7 @@ import PhotoGallery from '@/components/PhotoGallery.vue'
 import type { Listing } from '@/lib/model'
 import ShareSheet from '@/components/ShareSheet.vue'
 import ShareTrigger from '@/components/ShareTrigger.vue'
-import { usePageShare } from '@/lib/share'
+import { returnToCommunity, usePageShare } from '@/lib/share'
 import { priceLabel } from '@/lib/money'
 import { act, back, confirm, go, member, person, phase, refresh, state, timeAgo, toast } from '@/lib/store'
 // #ifdef H5

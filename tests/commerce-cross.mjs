@@ -33,6 +33,7 @@ function componentTap(name, button, props, store, emit, available = true) {
     _export_sfc: identity,
     e: (...items) => Object.assign({}, ...items),
     f: (items, fn) => items.map(fn),
+    n: identity,
     o: identity,
     p: identity,
     t: String,
@@ -148,10 +149,9 @@ try {
   }
   await tapPayment('join', 'join')
   assert.equal(event().payNote, payNote)
-  const paymentId = event().payments[0].id
   const payment = (expectedStatus) => ({
     entryId,
-    paymentId,
+    paymentId: event().payments[0].id,
     expectedStatus,
     expectedUpdatedAt: event().payments[0].updatedAt,
   })
@@ -173,7 +173,10 @@ try {
       (name, type, data) => actions.push([name, type, { ...data }]),
       available,
     )
-    assert.deepEqual(actions, available ? [['payment', 'requestRefund', payment('paid')]] : [])
+    assert.deepEqual(
+      actions,
+      available ? [['payment', 'requestRefund', payment(event().payments[0].status)]] : [],
+    )
   }
   await checkRefundButton(originalStart - 1, originalStart, true)
   await checkRefundButton(originalStart, originalStart, false)
@@ -188,8 +191,33 @@ try {
   await until(() => event().payments[0].status === 'refunded', 'MP sees confirmed refund')
   assert.equal(event().attendees.length, 0)
   assert.ok(!('payNote' in event()))
+  await tapPayment('join', 'join')
+  await tapPayment('report-payment', 'reportPayment')
+  await checkRefundButton(originalStart - 1, originalStart, true)
+  await checkRefundButton(originalStart, originalStart, false)
+  await tapPayment('request-refund', 'requestRefund')
+  assert.equal(event().payments[0].status, 'reported_exit')
+  assert.ok(event().payments[0].exitRequestedAt)
+  assert.deepEqual(event().attendees, [me])
+  await web('confirmPayment', payment('reported_exit'))
+  await until(() => event().payments[0].status === 'refund_requested', 'MP sees verified exit')
+  await web('confirmRefund', payment('refund_requested'))
+  await until(() => event().payments[0].status === 'refunded', 'MP sees verified exit refund')
+  await tapPayment('join', 'join')
+  await web('cancel', { entryId })
+  await until(() => event().payments[0].status === 'cancelled_pending', 'MP sees closed reservation')
+  assert.equal(event().attendees.length, 0)
+  assert.ok(!('payNote' in event()))
+  await tapPayment('report-late', 'reportPayment')
+  assert.equal(event().payments[0].status, 'reported_exit')
+  assert.equal(event().attendees.length, 0)
+  await web('confirmPayment', payment('reported_exit'))
+  await until(() => event().payments[0].status === 'refund_requested', 'MP sees verified late report')
+  await web('confirmRefund', payment('refund_requested'))
+  await until(() => event().payments[0].status === 'refunded', 'MP sees late report refund')
+  assert.equal(event().attendees.length, 0)
   console.log(
-    'PASS Worker and compiled MP buttons for registration, payment, refund, seat and pay-note visibility',
+    'PASS Worker and compiled MP buttons for registration, payment, unverified exit, late report, refunds and seats',
   )
 
   const contact = '测试用的联系信息'

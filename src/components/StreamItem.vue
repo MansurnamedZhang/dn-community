@@ -80,14 +80,14 @@ async function toggleLike() {
   font-size: 28rpx;
 }
 .time {
-  color: #89918c;
-  font-size: 22rpx;
+  color: #64766d;
+  font-size: max(12px, 22rpx);
 }
 .label {
   color: #347457;
   padding: 5rpx 16rpx;
   border-radius: 28rpx;
-  font-size: 23rpx;
+  font-size: max(12px, 23rpx);
   background: #eff6f1;
   gap: 6rpx;
   flex-shrink: 0;
@@ -96,7 +96,7 @@ async function toggleLike() {
   font-weight: 700;
 }
 .subject {
-  font-size: 32rpx;
+  font-size: max(16px, 32rpx);
   line-height: 1.6;
   font-weight: 650;
   margin: 20rpx 0 8rpx;
@@ -106,7 +106,7 @@ async function toggleLike() {
   overflow: hidden;
 }
 .body {
-  font-size: 28rpx;
+  font-size: max(14px, 28rpx);
   line-height: 1.75;
   white-space: pre-line;
   color: #505f57;
@@ -120,13 +120,16 @@ async function toggleLike() {
   color: #324639;
 }
 .post-bottom {
-  gap: 48rpx;
+  gap: 36rpx;
+  flex-wrap: wrap;
+  row-gap: 4px;
   margin-top: 14rpx;
 }
 .action {
   gap: 10rpx;
-  font-size: 25rpx;
-  color: #78837d;
+  min-height: 38px;
+  font-size: max(13px, 25rpx);
+  color: #576d61;
   padding: 9rpx 12rpx 9rpx 0;
 }
 .liked {

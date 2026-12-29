@@ -160,6 +160,99 @@ async function signIn(client, item, code, name) {
   await home(client)
 }
 
+async function resumeAdmission(admin, item, mobile, earlier) {
+  const client = await open(mobile)
+  const { p, layout } = client
+  stage = layout + ' resume admission through a share'
+  const name = mobile ? '手机入驻伙伴' : '网页入驻伙伴'
+  const identity = (op, fields) => act(admin, 'identity', { op, ...fields })
+  const { ticket } = await identity('venueCreate', {
+    label: '分享入驻',
+    mode: 'review',
+    limit: 1,
+    hours: 3,
+  })
+  await visit(p, origin + '/#/pages/access?join=' + ticket)
+  await p.locator('.venue-name input').fill(name)
+  await p.locator('.venue-kind').filter({ hasText: '日常办公' }).click()
+  await tap(p, '.venue-submit')
+  await show(p, '.venue-pending')
+  // A newer explicit share takes precedence over an older saved destination.
+  if (earlier) {
+    await visit(p, link(earlier))
+    await tap(p, '.pending-application')
+    await show(p, '.venue-pending', '自动打开原分享')
+    await tap(p, '.access-home')
+    await show(p, '.pending-application')
+  }
+  await visit(p, link(item))
+  await show(p, '.share-intro')
+  await tap(p, '.pending-application')
+  await show(p, '.venue-pending')
+  assert.equal(await p.locator('.share-intro').count(), 0, 'old share gate must leave the stack')
+  assert.ok(!(await p.locator('body').textContent()).includes(item.label))
+  if (mobile) {
+    await tap(p, '.access-home')
+    await show(p, '.pending-application')
+    await p.reload()
+    await tap(p, '.pending-application')
+    await show(p, '.venue-pending', '自动打开原分享')
+    assert.doesNotMatch(p.url(), /shareKind|shareId/)
+  }
+  const { applications } = await identity('venueList')
+  const application = applications.find((row) => row.name === name)
+  assert.ok(application)
+  const offline = (route) => route.abort('internetdisconnected')
+  if (!mobile) await p.route('**/api/state', offline)
+  await identity('venueReview', { id: application.id, approve: true })
+  if (!mobile) {
+    await show(p, '.share-unavailable', '暂时无法打开分享')
+    await p.unroute('**/api/state', offline)
+    await tap(p, '.share-unavailable .primary')
+  }
+  await arrived(p, item)
+  assert.equal(new URL(p.url()).hash, detail(item) + '&from=share&kind=' + item.kind)
+  assert.equal(await p.locator('.access-page,.share-intro').count(), 0)
+  await home(client)
+  if (mobile) {
+    assert.equal(await p.locator('.share-loading,.gate-code,.access-page').count(), 0)
+    await p.screenshot({ path: '.qa/share-approved-home.png', animations: 'disabled' })
+  }
+  await p.context().close()
+}
+
+async function leaveShare(member, item) {
+  stage = 'return to share after failed admission, leave signed-out gate and loading page'
+  const { p } = await open(true)
+  const failed =
+    origin + '/#/pages/access?join=' + '0'.repeat(32) + '&shareKind=' + item.kind + '&shareId=' + item.id
+  await visit(p, failed)
+  await tap(p, '.access-share')
+  await show(p, '.share-intro')
+  assert.equal(p.url(), link(item))
+  await tap(p, '.gate .share-exit')
+  await show(p, '.gate-submit')
+  await p.waitForURL((url) => !url.hash.includes('pages/share'))
+  assert.equal(await p.locator('.share-intro').count(), 0)
+
+  await visit(p, link(item))
+  const release = Promise.withResolvers()
+  await p.route('**/api/state', async (route) => {
+    await release.promise
+    await route.continue()
+  })
+  await tap(p, '.login-mode')
+  await p.locator('.gate-code input').fill((await act(member, 'deviceCode')).invite)
+  await tap(p, '.gate-submit')
+  await tap(p, '.share-loading .share-exit')
+  await p.waitForURL((url) => !url.hash.includes('pages/share'))
+  release.resolve()
+  await show(p, '.sync-state.live:visible')
+  await show(p, '.nav-item:visible')
+  assert.doesNotMatch(p.url(), /pages\/(share|detail|listing)/)
+  await p.context().close()
+}
+
 async function copy(client, item, secrets) {
   const { p, mobile, layout } = client
   stage = layout + ' external share ' + item.kind
@@ -388,6 +481,12 @@ try {
   await enter(phone, topic, (await act(b, 'deviceCode')).invite)
   await enter(newcomer, listing, await invite(), '山野新伙伴')
   await newcomer.p.context().close()
+  await resumeAdmission(admin, topic, true, listing)
+  await resumeAdmission(admin, listing, false)
+  await leaveShare(a, topic)
+  console.log(
+    'PASS pending admission to original share, offline retry and return to community on both layouts',
+  )
   // A 401 while reloading the final detail route must retain the original target.
   const expiredCode = (await act(a, 'deviceCode')).invite
   await desktop.p.goto('about:blank')

@@ -26,6 +26,17 @@ export function eventRange(e: Entry) {
 }
 export const attendeeCount = (e: Entry) => e.attendeeCount ?? e.attendees.length
 export const lastEventDay = (e: Entry) => dayKey(e.program ? e.program.endsAt - 1 : e.startsAt!)
+export const eventFilters = ['近期', '我参与的', '往期'] as const
+export type EventFilter = (typeof eventFilters)[number]
+
+// Other dates switch tabs on selection. Today can belong to either tab, so
+// its marker and list must both respect the selected range.
+export function matchesEventDay(e: Entry, key: number, mode: EventFilter) {
+  if (e.cancelled || e.startsAt === undefined || dayKey(e.startsAt) > key || lastEventDay(e) < key)
+    return false
+  return mode === '我参与的' || key !== dayKey(now.value) || active(e) === (mode === '近期')
+}
+
 export const advancedSignup = (e: Entry) => !!e.program && requiresApplication(e.program.rules)
 export const canApply = (e: Entry) => ['报名中', '可申请'].includes(status(e))
 export function status(e: Entry) {
@@ -38,6 +49,12 @@ export function status(e: Entry) {
   if (rules?.opensAt && now.value < rules.opensAt) return '即将开放'
   if (rules?.mode === 'invite' && !e.admission?.invited && e.authorId !== state.me.id) return '仅限受邀'
   const req = e.admission?.mine
+  if (
+    req?.needsReconfirm &&
+    ['pending', 'waiting', 'offered'].includes(req.status) &&
+    (req.expiresAt === undefined ? req.status !== 'offered' : req.expiresAt > now.value)
+  )
+    return '待确认安排'
   if (req?.status === 'pending') return '待审核'
   if (req?.status === 'waiting') return '候补中'
   if (req?.status === 'offered' && req.expiresAt! > now.value) return '待确认'

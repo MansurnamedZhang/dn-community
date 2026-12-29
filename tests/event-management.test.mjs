@@ -329,6 +329,41 @@ test('下架后取消活动，待付款人失去活动权限仍收到不带链�
   assert.equal(notices[0].entryId, undefined)
 })
 
+test('已下架活动的发起人停用后仍可补报，管理员协助联系，恢复后仍由本人核款', (t) => {
+  const { host, guest, admin, observer } = fixture(t)
+  const id = host.create(price)
+  guest.call('join', { entryId: id, agreeFeeFen: price.feeFen })
+  admin.hide(id)
+  admin.call('membership', { memberId: host.me.id, active: false })
+  const bill = guest.state().closedPayments[0]
+  assert.equal(bill.hostInactive, true)
+  guest.call('reportPayment', {
+    paymentId: bill.id,
+    expectedStatus: bill.status,
+    expectedUpdatedAt: bill.updatedAt,
+  })
+  assert.equal(guest.get(id), undefined)
+  assert.equal(guest.state().closedPayments[0].status, 'reported_exit')
+  assert.ok(admin.notices(id).some((n) => n.text.includes('协助联系')))
+  assert.deepEqual(observer.notices(id), [])
+  const request = {
+    entryId: id,
+    paymentId: bill.id,
+    expectedStatus: 'reported_exit',
+    expectedUpdatedAt: guest.state().closedPayments[0].updatedAt,
+  }
+  fail(403, () => admin.call('confirmPayment', request))
+  admin.call('membership', { memberId: host.me.id, active: true })
+  assert.ok(host.notices(id).some((n) => n.text.includes('收退款管理')))
+  assert.equal(guest.state().closedPayments[0].hostInactive, undefined)
+  host.call('confirmPayment', request)
+  assert.equal(guest.state().closedPayments[0].status, 'refund_requested')
+  host.call('confirmRefund', payment(host, id))
+  assert.equal(guest.state().closedPayments, undefined)
+  assert.equal(guest.state().eventRefunds[0].id, bill.id)
+  assert.equal(guest.get(id), undefined)
+})
+
 test('旧库补建管理记录，已退报名和移出成员不会解锁费用，重启不重新上架', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dn-events-'))
   const f = fixture(t, join(dir, 'events.sqlite'))

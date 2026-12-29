@@ -1,6 +1,6 @@
 <template>
   <!-- #ifdef H5 -->
-  <PageBar :title="entry ? labels[entry.kind] + '详情' : '社区详情'" />
+  <PageBar :title="entry ? labels[entry.kind] + '详情' : '社区详情'" :from-share="fromShare" />
   <!-- #endif -->
   <view v-if="entry" class="page detail">
     <button
@@ -8,8 +8,8 @@
       class="row share-home"
       role="button"
       tabindex="0"
-      @tap="back()"
-      @keydown.enter.prevent="back()"
+      @tap="returnToCommunity"
+      @keydown="buttonKeydown"
     >
       <DnIcon name="house" color="green" :size="30" />
       返回社区
@@ -130,14 +130,30 @@
       />
       <view class="between actions">
         <view class="row">
-          <view v-if="!hiddenEvent" class="row action" :class="{ liked }" @tap="like">
+          <button
+            v-if="!hiddenEvent"
+            class="row action"
+            :class="{ liked }"
+            role="button"
+            tabindex="0"
+            :aria-pressed="liked"
+            @keydown="buttonKeydown"
+            @tap="like"
+          >
             <DnIcon name="heart" :color="liked ? 'red' : 'muted'" :size="36" />
             <text>{{ liked ? '已赞' : '点赞' }} {{ entry.likes.length }}</text>
-          </view>
-          <view class="row action discuss" :class="{ readonly: hiddenEvent }" @tap="startReply('')">
+          </button>
+          <button
+            class="row action discuss"
+            :class="{ readonly: hiddenEvent }"
+            role="button"
+            tabindex="0"
+            @keydown="buttonKeydown"
+            @tap="startReply('')"
+          >
             <DnIcon name="message-circle" color="green" :size="34" />
             <text>{{ isEvent ? '讨论' : '评论' }} {{ replies.length }}</text>
-          </view>
+          </button>
           <!-- #ifdef H5 -->
           <button
             v-if="!hiddenEvent"
@@ -210,15 +226,15 @@
             删除
           </button>
         </view>
-        <view v-else class="row tools">
-          <text v-if="!mine && !hiddenEvent" @tap="report('')">举报</text>
-          <text v-if="canManage" @tap="removeEntry">删除</text>
+        <view v-else class="row tools" @keydown="eventActionKey" @keyup="eventActionKey">
+          <button v-if="!mine && !hiddenEvent" role="button" tabindex="0" @tap="report('')">举报</button>
+          <button v-if="canManage" role="button" tabindex="0" @tap="removeEntry">删除</button>
         </view>
       </view>
     </view>
 
     <view v-if="isEvent" id="schedule" class="panel schedule" :class="{ detailed: !!entry.program }">
-      <view class="between">
+      <view class="between schedule-heading">
         <text class="section-title">活动安排</text>
         <text class="tag" :class="{ closed: closedLabel }">
           {{ closedLabel || (advanced ? status(entry) : full ? '已满员' : '报名中') }}
@@ -255,11 +271,9 @@
         <text>已报名 {{ attendeeCount(entry) }} / {{ entry.capacity }} 人</text>
         <text v-if="joined && !entry.cancelled" class="tag">我已报名</text>
       </view>
-      <!-- #ifdef H5 -->
-      <view v-if="entry.capacity" class="desktop occupancy">
+      <view v-if="entry.capacity && !entry.cancelled" class="occupancy" aria-hidden="true">
         <view :style="{ width: Math.min(100, (attendeeCount(entry) / entry.capacity) * 100) + '%' }" />
       </view>
-      <!-- #endif -->
       <view v-if="attendees.length" class="attendees">
         <view v-for="user in attendees" :key="user.id" class="attendee" @tap="person(user.id)">
           <Avatar :user="user" :size="76" />
@@ -301,6 +315,9 @@
         报名成功后自动加入活动群
       </view>
       <EventEnrollment v-if="entry.program" :entry="entry" :busy="busy" @submit="submit" />
+      <view v-if="isPaid && !author.active && entry.payments?.length" class="event-hidden" role="status">
+        发起人账号已停用。请保留转账凭证，联系管理员协助核对。发起人恢复账号后可处理账单。
+      </view>
       <PaidEvent
         v-if="isPaid"
         :entry="entry"
@@ -420,10 +437,26 @@
           </view>
           <view class="between">
             <text class="hint">{{ timeAgo(item.createdAt) }}</text>
-            <view class="row tools">
-              <text v-if="!hiddenEvent" class="link" @tap="startReply(item.id)">回复</text>
-              <text v-if="!hiddenEvent && item.authorId !== state.me.id" @tap="report(item.id)">举报</text>
-              <text v-if="item.authorId === state.me.id || admin" @tap="removeComment(item.id)">删除</text>
+            <view class="row tools" @keydown="eventActionKey" @keyup="eventActionKey">
+              <button v-if="!hiddenEvent" class="link" role="button" tabindex="0" @tap="startReply(item.id)">
+                回复
+              </button>
+              <button
+                v-if="!hiddenEvent && item.authorId !== state.me.id"
+                role="button"
+                tabindex="0"
+                @tap="report(item.id)"
+              >
+                举报
+              </button>
+              <button
+                v-if="item.authorId === state.me.id || admin"
+                role="button"
+                tabindex="0"
+                @tap="removeComment(item.id)"
+              >
+                删除
+              </button>
             </view>
           </view>
         </view>
@@ -506,7 +539,7 @@
       </template>
       <template v-else>这条内容已删除或暂时不可见</template>
     </view>
-    <button class="secondary" @tap="back()">返回</button>
+    <button class="secondary" @tap="fromShare ? returnToCommunity() : back()">返回</button>
   </view>
   <ShareSheet v-if="sharing && entry && !hiddenEvent" :target="sharing" @close="closeShare" />
 </template>
@@ -528,7 +561,7 @@ import ShareTrigger from '@/components/ShareTrigger.vue'
 import TopicProgress from '@/components/TopicProgress.vue'
 import type { TopicStatus } from '@/lib/model'
 import { isTopicOpen, topicStatusLabels, topicTypeLabels, topicTypeOf } from '@/lib/topics'
-import { compactPreview, usePageShare } from '@/lib/share'
+import { compactPreview, returnToCommunity, usePageShare } from '@/lib/share'
 // #ifdef H5
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
@@ -804,7 +837,7 @@ async function leave() {
 async function cancelEvent() {
   const version = entry.value?.eventVersion ?? 0
   const message = isPaid.value
-    ? '取消后无法恢复。未付款记录将清除，已收款项需由发起人线下退款。已转账待核实的款项仍需逐笔核对。'
+    ? '取消后无法恢复。待付款名额将释放，成员仍可补报已转账。请逐笔核实收款，已收款的报名需线下退款。'
     : '取消后将通知已报名成员，活动无法恢复。'
   if (!(await confirm('取消活动？', message))) return
   if (await submit('cancel', { entryId: id.value, version })) toast('活动已取消')
@@ -813,7 +846,7 @@ async function removeEntry() {
   if (!entry.value) return
   const version = isEvent.value ? (entry.value.eventVersion ?? 0) : entry.value.topic?.version
   const message = isPaid.value
-    ? '请先核实转账并处理退款。删除后活动、报名、收退款记录和讨论都无法恢复。'
+    ? '请先核实每笔报名款项。已取消活动的待核款记录，可在收退款管理中逐笔核对。删除后活动、账单和讨论都无法恢复。'
     : isEvent.value
       ? '活动、报名记录和讨论都将删除，无法恢复。'
       : entry.value.topic?.status
@@ -1165,8 +1198,19 @@ async function submitReport() {
   font-size: 26rpx;
 }
 .action,
-.tools text {
-  padding: 14rpx 0;
+.tools button {
+  padding: 6px 0;
+  min-height: 40px;
+  border-radius: 10px;
+  line-height: 1.4;
+}
+.tools button {
+  min-width: 44px;
+  font-size: inherit;
+  color: inherit;
+}
+.tools button.link {
+  color: #126b50;
 }
 .liked {
   color: #b7483c;
@@ -1250,9 +1294,37 @@ async function submitReport() {
   overflow-y: auto;
 }
 .tools {
-  gap: 24rpx;
-  color: #78837d;
-  font-size: 24rpx;
+  gap: 3px;
+  color: #53665d;
+  font-size: 13px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.schedule-heading {
+  gap: 8px;
+}
+.schedule-heading .section-title {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.schedule-heading .section-title::before {
+  content: '';
+  width: 4px;
+  height: 1em;
+  border-radius: 3px;
+  background: #238566;
+}
+.occupancy {
+  height: 5px;
+  border-radius: 5px;
+  background: #e9f1ed;
+  margin-top: 12px;
+}
+.occupancy > view {
+  height: 100%;
+  background: #25845f;
+  border-radius: inherit;
 }
 .closed {
   background: #f3f4f2;
@@ -1293,6 +1365,7 @@ async function submitReport() {
 }
 .location {
   flex: 1;
+  min-width: 0;
 }
 .group-chat {
   margin-top: 26rpx;
@@ -1458,10 +1531,122 @@ async function submitReport() {
 .buttons button {
   flex: 1;
 }
+@media screen and (max-width: 959px) {
+  .detail {
+    font-size: clamp(14px, 28rpx, 17px);
+  }
+  .detail .hint,
+  .detail .tag,
+  .nickname,
+  .topic-meta,
+  .group-hint,
+  .group-count,
+  .art-label,
+  .art-mark,
+  .art-foot {
+    font-size: clamp(12px, 24rpx, 15px);
+  }
+  .detail .hint,
+  .group-hint,
+  .group-count {
+    color: #526b60;
+  }
+  .detail .tag {
+    padding: 4px 8px;
+  }
+  .detail .section-title {
+    font-size: clamp(16px, 32rpx, 20px);
+  }
+  .copy {
+    font-size: clamp(15px, 30rpx, 18px);
+    line-height: 1.75;
+  }
+  .fact {
+    gap: 9px;
+    margin-top: 14px;
+    font-size: clamp(14px, 28rpx, 16px);
+    color: #253f34;
+  }
+  .fact .deadline {
+    display: block;
+  }
+  .group-join-hint {
+    margin-top: 15px;
+  }
+  .group-link,
+  .actions,
+  .jump-schedule,
+  .share-home,
+  .toggle,
+  .cancel,
+  .repeat-event,
+  .copy-location {
+    font-size: clamp(13px, 26rpx, 16px);
+  }
+  .actions {
+    flex-wrap: wrap;
+    padding-top: 9px;
+    gap: 6px;
+  }
+  .actions > .row:first-child {
+    flex-wrap: wrap;
+  }
+  .action {
+    font-size: inherit;
+    min-width: 42px;
+    gap: 5px;
+  }
+  .copy-location {
+    min-height: 40px;
+    min-width: 58px;
+    justify-content: center;
+    background: #eef7f1;
+    border-radius: 12px;
+    padding-inline: 6px;
+  }
+  .group-chat {
+    padding: 13px 11px;
+    border: 1px solid #d7ebdf;
+    border-radius: 14px;
+    background: #f0f8f3;
+  }
+  .group-title {
+    font-size: clamp(14px, 28rpx, 16px);
+  }
+  .group-copy {
+    margin: 0 7px;
+  }
+  .jump-schedule {
+    padding: 12px;
+    border-radius: 13px;
+  }
+  .send {
+    min-height: 40px;
+    line-height: 40px;
+    min-width: 78px;
+    font-size: 14px;
+  }
+}
+@media screen and (max-width: 374px) {
+  .header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .header .author {
+    flex: 1 1 112px;
+  }
+  .share-tools {
+    margin-left: auto;
+    gap: 6px;
+  }
+  .fact {
+    flex-wrap: wrap;
+  }
+}
 /* #ifdef H5 */
 .author,
 .action,
-.tools text,
+.tools button,
 .attendee,
 .toggle,
 .cancel,
@@ -1674,7 +1859,7 @@ async function submitReport() {
   .suggestion:hover,
   .author:hover .name,
   .attendee:hover,
-  .tools text:hover {
+  .tools button:hover {
     color: #126b50;
   }
   .action:hover,
@@ -1742,17 +1927,6 @@ async function submitReport() {
   }
   .fact .hint {
     font-size: 12px;
-  }
-  .occupancy {
-    height: 5px;
-    border-radius: 5px;
-    background: #edf2ef;
-    margin-top: 12px;
-  }
-  .occupancy > view {
-    height: 100%;
-    background: #31966f;
-    border-radius: inherit;
   }
   .attendees {
     max-height: 230px;

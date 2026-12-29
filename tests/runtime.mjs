@@ -1,5 +1,5 @@
 import { Miniflare } from 'miniflare'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -37,19 +37,23 @@ export async function runtimeSite({ imageCos, outboundService, wechatLogin = fal
   }
   const dev = { rootPath: root }
   if (outboundService) dev.outboundService = { type: 'fetcher', handler: outboundService }
-  const mf = new Miniflare({
-    host: '127.0.0.1',
-    port: 0,
-    cf: false,
-    enableDevRegistry: false,
-    logRequests: false,
-    workers: [{ config: worker, dev }],
-  })
-  try {
-    const origin = (await mf.ready).origin
-    return { origin, code, appid, close: () => mf.dispose() }
-  } catch (error) {
-    await mf.dispose()
-    throw error
+  // Some OS ephemeral ranges include ports blocked by browsers (e.g. 2049).
+  // Bind the Worker directly in the high range, without a separate free-port probe.
+  for (let attempt = 0; ; attempt++) {
+    const mf = new Miniflare({
+      host: '127.0.0.1',
+      port: randomInt(49152, 65536),
+      cf: false,
+      enableDevRegistry: false,
+      logRequests: false,
+      workers: [{ config: worker, dev }],
+    })
+    try {
+      const origin = (await mf.ready).origin
+      return { origin, code, appid, close: () => mf.dispose() }
+    } catch (error) {
+      await mf.dispose()
+      if (attempt >= 7 || !['EADDRINUSE', 'EACCES'].includes(error.code)) throw error
+    }
   }
 }

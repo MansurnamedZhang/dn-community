@@ -9,14 +9,20 @@ import {
   isWeixinClient,
   parseAccessQuery,
   pendingClaim,
+  pendingShare,
   type IdentityReply,
 } from '@/lib/identity'
 import { isShared, phase, state } from '@/lib/store'
+import { parseTarget, sharePath, type ShareTarget } from '@/lib/shareTarget'
 // #ifdef H5
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
 
 const entry = ref<ReturnType<typeof parseAccessQuery>>()
+const shareTarget = ref<ShareTarget>()
+const shareReturn = computed(() => (shareTarget.value ? sharePath(shareTarget.value) : ''))
+const shareFailed = ref(false)
+let returning = false
 const ready = ref(false)
 const pairing = computed(() => entry.value?.kind === 'pair')
 const member = computed(() => (phase.value === 'ready' && state.me.active ? state.me.id : ''))
@@ -24,7 +30,8 @@ const recovering = ref(false)
 const busy = ref(false)
 const error = ref('')
 const kinds = ['常驻', '日常办公', '短期体验', '特邀嘉宾']
-const form = reactive({ name: '', kind: '', bio: '', tags: '' })
+const emptyForm = () => ({ name: '', kind: '', bio: '', tags: '' })
+const form = reactive(emptyForm())
 watch(form, () => {
   error.value = ''
 })
@@ -59,6 +66,8 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 onLoad((query) => {
   entry.value = parseAccessQuery(query)
+  const target = parseTarget(query?.shareKind, query?.shareId)
+  if (entry.value?.kind === 'join') shareTarget.value = target
 })
 onReady(() => {
   ready.value = true
@@ -88,11 +97,30 @@ function press(event: KeyboardEvent) {
   // #endif
 }
 
+// A different tab can log in and out before its snapshot reaches this page.
+// Clear the guest draft at the session transition, even when sync fails.
+watch(
+  phase,
+  (next, previous) => {
+    if (previous === 'login') {
+      Object.assign(form, emptyForm())
+      recovering.value = false
+      checkingSince = 0
+      slow.value = false
+    }
+    if ((previous === 'login' && next === 'init') || previous === 'ready') {
+      shareTarget.value = undefined
+      shareFailed.value = false
+    }
+  },
+  { flush: 'sync' },
+)
+
 watch([ready, phase, member], () => {
   if (!ready.value) return
   clearTimeout(timer)
   // venueJoin and venuePoll install the session before their promise resolves.
-  if (entry.value?.kind === 'join' && member.value) return
+  if (entry.value?.kind === 'join' && member.value) return returnToShare()
   generation++
   busy.value = false
   error.value = ''
@@ -101,8 +129,24 @@ watch([ready, phase, member], () => {
   resume()
 })
 
+function returnToShare() {
+  if (!visible || !ready.value || !shareReturn.value || returning) return
+  returning = true
+  shareFailed.value = false
+  // Resolve the target through the share page, including its fresh membership
+  // and content checks. Never take a destination URL from the query string.
+  uni.redirectTo({
+    url: shareReturn.value,
+    fail() {
+      returning = false
+      shareFailed.value = true
+    },
+  })
+}
 function resume() {
-  if (!ready.value || !visible || busy.value) return
+  if (!ready.value || !visible) return
+  if (member.value && shareReturn.value) return returnToShare()
+  if (busy.value) return
   if (!entry.value || !isShared.value) {
     step.value = 'invalid'
     return
@@ -110,8 +154,10 @@ function resume() {
   if (pairing.value ? !member.value : phase.value !== 'login') return
   if (step.value === 'loading') {
     claim = pairing.value ? '' : pendingClaim(entry.value.ticket)
-    if (claim) step.value = 'pending'
-    else return void request(pairing.value ? 'pairInspect' : 'venueInspect', { ticket: entry.value.ticket })
+    if (claim) {
+      shareTarget.value = pendingShare(claim, shareTarget.value) ?? shareTarget.value
+      step.value = 'pending'
+    } else return void request(pairing.value ? 'pairInspect' : 'venueInspect', { ticket: entry.value.ticket })
   }
   if (step.value === 'pending' || step.value === 'processing') void request('venuePoll', { claim })
   else if (step.value === 'pair' || step.value === 'form') checkExpiry()
@@ -119,6 +165,9 @@ function resume() {
 
 function checkExpiry() {
   clearTimeout(timer)
+  // The venue timer only governs the admission form. Existing members
+  // authenticate with a separate code whose expiry is checked by the server.
+  if (step.value === 'form' && recovering.value) return false
   const left = Number(info.value?.expiresAt) - Date.now()
   if (!(left > 0)) {
     step.value = 'invalid'
@@ -126,6 +175,15 @@ function checkExpiry() {
   }
   if (visible) timer = setTimeout(checkExpiry, Math.min(left, 2_000_000_000))
   return true
+}
+function recoverAccount() {
+  if (busy.value || step.value !== 'form') return
+  clearTimeout(timer)
+  recovering.value = true
+}
+function returnToForm() {
+  recovering.value = false
+  checkExpiry()
 }
 
 async function request(op: string, fields: Record<string, unknown>) {
@@ -136,7 +194,12 @@ async function request(op: string, fields: Record<string, unknown>) {
   error.value = ''
   clearTimeout(timer)
   try {
-    const data = await identityRequest(op, fields, current)
+    const data = await identityRequest(
+      op,
+      fields,
+      current,
+      op === 'venueJoin' ? shareTarget.value : undefined,
+    )
     if (!current()) return
     if (op === 'pairDecision') {
       if (data.status !== 'approved' && data.status !== 'denied') throw new Error('请重新核对登录状态')
@@ -220,7 +283,7 @@ function reviewForm() {
       <image class="lake" mode="aspectFill" src="/static/art/lake.png" />
       <view class="content">
         <template v-if="!ready || phase === 'init'">
-          <view class="empty">正在核对身份…</view>
+          <view class="empty" role="status">正在核对身份…</view>
         </template>
         <template v-else-if="!entry || !isShared">
           <view class="title">二维码无法使用</view>
@@ -243,11 +306,24 @@ function reviewForm() {
             tabindex="0"
             class="secondary access-back"
             @keydown="press"
-            @tap="recovering = false"
+            @tap="returnToForm"
           >
             返回填写入驻资料
           </button>
         </template>
+        <view v-else-if="member && shareReturn" class="share-return" role="status">
+          <view class="title">{{ shareFailed ? '暂时无法打开分享' : '正在打开分享…' }}</view>
+          <button
+            v-if="shareFailed"
+            role="button"
+            tabindex="0"
+            class="primary"
+            @keydown="press"
+            @tap="returnToShare"
+          >
+            重新打开分享
+          </button>
+        </view>
         <view v-else-if="member && !pairing" class="venue-joined" role="status">
           <DnIcon name="circle-check" color="green" :size="68" />
           <view class="title">{{ step === 'joined' ? '入驻成功' : '你已是创营成员' }}</view>
@@ -260,7 +336,7 @@ function reviewForm() {
             在另一台设备登录」生成登录码，在小程序点「已有账号」登录，再到「我的」绑定微信。
           </view>
         </view>
-        <view v-else-if="step === 'loading'" class="empty">正在核验二维码…</view>
+        <view v-else-if="step === 'loading'" class="empty" role="status">正在核验二维码…</view>
         <view v-else-if="step === 'form'" class="venue-form" @keydown="press">
           <view class="title">{{ info?.label || '加入杭州创营' }}</view>
           <view class="copy">
@@ -275,7 +351,7 @@ function reviewForm() {
             tabindex="0"
             class="row access-recover"
             :disabled="busy"
-            @tap="recovering = true"
+            @tap="recoverAccount"
           >
             <DnIcon name="user-round" color="green" :size="32" />
             {{ isWeixinClient ? '已有账号？先用微信登录原账号' : '已有账号？直接登录，无需重复入驻' }}
@@ -360,7 +436,8 @@ function reviewForm() {
           <DnIcon name="clock-3" color="green" :size="68" />
           <view class="title">申请已提交，等待审核</view>
           <view class="copy">
-            审核通过后本页会自动登录。离开后请用同一浏览器打开社区，点「查看入驻申请」继续。无需重复提交。
+            {{ shareReturn ? '审核通过后会自动打开原分享。' : '审核通过后本页会自动登录。' }}
+            离开后请用同一设备打开社区，点「查看入驻申请」继续。无需重复提交。
           </view>
           <view v-if="error" class="access-error">{{ error }}，稍后自动重试。</view>
         </view>
@@ -403,12 +480,21 @@ function reviewForm() {
           <view class="copy">{{ outcome[1] }}</view>
         </view>
         <button
+          v-if="!member && shareReturn && (outcome || step === 'failed')"
+          role="button"
+          tabindex="0"
+          class="primary access-share"
+          @keydown="press"
+          @tap="returnToShare"
+        >
+          {{ shareFailed ? '重新打开分享' : '返回分享' }}
+        </button>
+        <button
           v-if="
             outcome ||
-            (member && !pairing) ||
+            (member && !pairing && (!shareReturn || shareFailed)) ||
             step === 'failed' ||
-            step === 'pending' ||
-            step === 'processing'
+            (!member && (step === 'pending' || step === 'processing'))
           "
           role="button"
           tabindex="0"
@@ -451,13 +537,26 @@ function reviewForm() {
 .content {
   padding: 36rpx;
 }
+.empty {
+  color: #405e51;
+}
+.primary,
+.secondary,
+.venue-kind,
+.access-recover {
+  min-height: 44px;
+}
+.primary,
+.secondary {
+  border-radius: 20rpx;
+}
 .copy,
 .caution,
 .access-error {
   font-size: 27rpx;
   line-height: 1.65;
   margin: 14rpx 0 26rpx;
-  color: #53695e;
+  color: #405e51;
 }
 .access-recover,
 .note {
@@ -481,11 +580,13 @@ function reviewForm() {
 }
 .label .hint {
   font-weight: 400;
-  color: #61766b;
+  color: #496356;
   margin-left: 16rpx;
 }
 .field {
   font-size: 16px;
+  border: 1px solid #c9d8cf;
+  min-height: 46px;
 }
 .venue-bio {
   height: 150rpx;
@@ -496,7 +597,10 @@ function reviewForm() {
   gap: 14rpx;
 }
 .venue-kind {
-  border: 1px solid #dce6df;
+  border: 1px solid #c9d8cf;
+  display: flex;
+  justify-content: center;
+  align-items: center;
   line-height: 78rpx;
   border-radius: 16rpx;
 }
@@ -518,7 +622,10 @@ function reviewForm() {
   color: #865414;
 }
 .access-error {
-  color: #ac3b2e;
+  color: #952f24;
+  padding: 16rpx 20rpx;
+  background: #fff2ef;
+  border-radius: 14rpx;
 }
 .pair-pin {
   font-size: 76rpx;
@@ -530,4 +637,31 @@ function reviewForm() {
   border-bottom: 1px solid #d5e7dc;
   margin-bottom: 20rpx;
 }
+/* #ifdef H5 */
+.access-page .field:focus-within {
+  border-color: #167450;
+  background: #fff;
+  box-shadow: 0 0 0 3px #16745018;
+}
+.access-page [role='button']:focus-visible {
+  outline: 2px solid #167450;
+  outline-offset: 2px;
+}
+@media screen and (max-width: 360px) {
+  .access-page {
+    padding: 14px 12px calc(24px + env(safe-area-inset-bottom));
+  }
+  .content {
+    padding: 16px;
+  }
+  .copy,
+  .access-recover,
+  .note,
+  .hint,
+  .venue-kind,
+  .access-error {
+    font-size: 14px;
+  }
+}
+/* #endif */
 </style>

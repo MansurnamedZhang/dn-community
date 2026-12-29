@@ -84,7 +84,7 @@ function fixture(t) {
   const member = (name) => as({ invite: admin.call('invite').invite, name })
   const other = member('同读者')
   const create = (rules, patch) => host.call('createEvent', draft(rules, patch)).entryId
-  return { admin, host, guest, other, member, create, advance }
+  return { admin, host, guest, other, member, create, advance, sql }
 }
 
 test('活动专题支持真实图片、成员、议程和链接，单改专题也更新版本，旧稿与越权修改无效', (t) => {
@@ -486,6 +486,223 @@ test('先到期再下架不会让超时者插队，隐藏后修改的标题不�
   host.act('editEventProgram', id, { ...data, title })
   advance(120 * minute)
   assert.ok(!JSON.stringify(other.call().state).includes(title))
+})
+
+test('下架期间多次改期只在恢复时通知最终安排，待审本人确认后才允许获批、成单、入群', (t) => {
+  const { host, guest, other, admin, create } = fixture(t)
+  const data = draft({ mode: 'review', questions }, price)
+  const id = host.call('createEvent', data).entryId
+  guest.apply(id, { answers, agreeFeeFen: price.feeFen })
+  const before = guest.mine(id)
+  const requestId = before.id
+  const approve = () => host.act('reviewEvent', id, { requestId, approve: true })
+  const reason = '仅供复核的原因'
+  admin.act('setEventHidden', id, { hidden: true, reason })
+  const internal = '未公开的中间地点'
+  host.act('editEventProgram', id, { ...data, location: internal })
+  const { program, ...legacy } = data
+  const location = '新馆二楼'
+  host.act('editEvent', id, { ...legacy, location, startsAt: data.startsAt + 10 * minute })
+  const hidden = guest.call().state
+  assert.ok(!hidden.entries.some((e) => e.id === id))
+  assert.ok(!hidden.notices.some((n) => n.entryId === id))
+  for (const value of [internal, location, reason, requestId])
+    assert.ok(!JSON.stringify(hidden).includes(value))
+  denied(() => guest.act('reconfirmEvent', id, { requestId, version: host.get(id).eventVersion }))
+  denied(approve)
+  admin.act('setEventHidden', id, { hidden: false })
+  const restored = guest.call().state
+  const alerts = restored.notices.filter((n) => n.entryId === id)
+  assert.equal(alerts.length, 1)
+  assert.match(alerts[0].text, /恢复展示.*新馆二楼.*重新确认/)
+  for (const value of [reason, internal, price.payNote]) assert.ok(!JSON.stringify(restored).includes(value))
+  assert.equal(guest.get(id).program.endsAt, program.endsAt + 10 * minute)
+  assert.deepEqual(guest.mine(id), { ...before, needsReconfirm: true })
+  assert.deepEqual(host.get(id).admission.requests, [guest.mine(id)])
+  for (const user of [other, admin]) {
+    const view = JSON.stringify(user.get(id))
+    for (const value of [requestId, 'needsReconfirm', answers[2][0]]) assert.ok(!view.includes(value))
+  }
+  denied(approve)
+  denied(() => host.act('reviewEvent', id, { requestId, approve: true, version: 0 }))
+  denied(() => host.call('reviewEvent', { requestId, approve: true, entryId: id }))
+  denied(() => guest.act('join', id, { agreeFeeFen: price.feeFen }))
+  denied(() => guest.apply(id, { answers, agreeFeeFen: price.feeFen }))
+  denied(() => guest.act('confirmSeat', id, { requestId, agreeFeeFen: price.feeFen }))
+  for (const user of [host, other, admin]) denied(() => user.act('reconfirmEvent', id, { requestId }))
+  const another = create({ mode: 'review' })
+  denied(() => guest.act('reconfirmEvent', another, { requestId }))
+  denied(() => guest.act('reconfirmEvent', id, { requestId, version: 0 }))
+  denied(() => guest.call('reconfirmEvent', { entryId: id, requestId }))
+  guest.act('reconfirmEvent', id, { requestId })
+  denied(() => guest.act('reconfirmEvent', id, { requestId }))
+  assert.deepEqual(guest.mine(id), before)
+  assert.deepEqual(host.get(id).payments, [])
+  assert.deepEqual(host.get(id).attendees, [])
+  denied(() => guest.chat(id))
+  assert.match(host.call().state.notices.find((n) => n.entryId === id).text, /已确认新安排/)
+  approve()
+  assert.deepEqual(host.get(id).attendees, [guest.id])
+  assert.equal(host.get(id).payments.length, 1)
+  assert.ok(guest.chat(id))
+})
+
+test('公开修改结束时间或集合点须重新确认，重复修改拦截旧表单，普通编辑不重置确认', (t) => {
+  const { host, guest, other, admin, sql } = fixture(t)
+  const data = draft({ mode: 'review', questions }, price)
+  const id = host.call('createEvent', data).entryId
+  const edit = () => host.act('editEventProgram', id, data)
+  for (const user of [other, guest]) user.apply(id, { answers, agreeFeeFen: price.feeFen })
+  host.act('reviewEvent', id, { requestId: other.mine(id).id, approve: true })
+  const joined = other.mine(id)
+  const bill = other.get(id).payments[0]
+  const requestId = guest.mine(id).id
+  data.program.endsAt += minute
+  edit()
+  assert.match(guest.call().state.notices[0].text, /结束时间.*重新确认/)
+  const version = guest.get(id).eventVersion
+  data.program.blocks = [{ type: 'place', text: '改到东门集合', point: '120,30' }]
+  edit()
+  assert.match(guest.call().state.notices[0].text, /集合点.*重新确认/)
+  denied(() => guest.act('reconfirmEvent', id, { requestId, version }))
+  guest.act('reconfirmEvent', id, { requestId })
+  data.title = '分享读书心得'
+  data.capacity++
+  data.program.blocks.push({ type: 'text', text: '请自带水杯' })
+  edit()
+  assert.ok(!guest.mine(id).needsReconfirm)
+  data.startsAt += minute
+  edit()
+  assert.ok(guest.mine(id).needsReconfirm)
+  admin.act('setEventHidden', id, { hidden: true })
+  admin.act('setEventHidden', id, { hidden: false })
+  assert.ok(guest.mine(id).needsReconfirm)
+  denied(() => host.act('reviewEvent', id, { requestId, approve: true }))
+  assert.deepEqual(other.mine(id), joined)
+  assert.deepEqual(other.get(id).payments, [{ ...bill, refundUntil: data.startsAt }])
+  assert.ok(other.chat(id))
+  guest.act('withdrawEvent', id, { requestId })
+  assert.equal(guest.mine(id), undefined)
+  assert.equal(sql.get('SELECT 1 FROM event_reconfirmations WHERE requestId=?', requestId), undefined)
+  guest.apply(id, { answers, agreeFeeFen: price.feeFen })
+  assert.notEqual(guest.mine(id).id, requestId)
+  denied(() => guest.act('reconfirmEvent', id, { requestId }))
+  host.act('reviewEvent', id, { requestId: guest.mine(id).id, approve: true })
+  assert.equal(host.get(id).payments.length, 2)
+})
+
+test('地点变更释放旧留位，跳过未确认者，恢复后按原顺序留位并单独确认费用', (t) => {
+  const { host, guest, other, member, advance } = fixture(t)
+  const data = draft({ waitlist: true, questions }, { ...price, capacity: 1 })
+  const id = host.call('createEvent', data).entryId
+  const next = member('下一位')
+  const last = member('末位')
+  const agree = { agreeFeeFen: price.feeFen }
+  guest.apply(id, { answers, ...agree })
+  for (const user of [other, next, last]) user.apply(id, { answers, ...agree, waitlist: true })
+  const bill = guest.get(id).payments[0]
+  guest.act('leave', id, { paymentId: bill.id, expectedUpdatedAt: bill.updatedAt })
+  const offer = other.mine(id)
+  assert.equal(offer.status, 'offered')
+  advance(minute)
+  host.act('editEventProgram', id, { ...data, location: '分馆' })
+  for (const user of [other, next, last]) {
+    const mine = user.mine(id)
+    assert.equal(mine.status, 'waiting')
+    assert.equal(mine.needsReconfirm, true)
+    assert.equal(mine.expiresAt, undefined)
+    assert.deepEqual(mine.answers, answers)
+    denied(() => user.act('confirmSeat', id, { requestId: mine.id, ...agree }))
+  }
+  assert.equal(host.get(id).admission.offered, 0)
+  const reconfirm = (user) => user.act('reconfirmEvent', id, { requestId: user.mine(id).id })
+  reconfirm(next)
+  assert.equal(next.mine(id).status, 'offered')
+  assert.equal(next.mine(id).expiresAt, Date.now() + 15 * minute)
+  reconfirm(last)
+  reconfirm(other)
+  assert.equal(other.mine(id).createdAt, offer.createdAt)
+  assert.equal(other.mine(id).position, 1)
+  assert.equal(last.mine(id).position, 2)
+  assert.equal(next.mine(id).status, 'offered')
+  next.act('withdrawEvent', id, { requestId: next.mine(id).id })
+  assert.equal(other.mine(id).status, 'offered')
+  assert.equal(last.mine(id).status, 'waiting')
+  assert.deepEqual(host.get(id).payments, [])
+  assert.deepEqual(host.get(id).attendees, [])
+  denied(() => other.chat(id))
+  denied(() => other.act('confirmSeat', id, { requestId: offer.id, version: 0, ...agree }))
+  denied(() => other.act('confirmSeat', id, { requestId: offer.id }))
+  other.act('confirmSeat', id, { requestId: offer.id, ...agree })
+  assert.equal(host.get(id).payments.length, 1)
+})
+
+test('付费候补申请跨两次改期仍需审核和单独确认留位，原报价和候补意向不能被替换', (t) => {
+  const { host, guest, other, admin } = fixture(t)
+  const data = draft({ mode: 'review', waitlist: true }, { ...price, capacity: 1 })
+  const id = host.call('createEvent', data).entryId
+  const agree = { agreeFeeFen: price.feeFen }
+  guest.apply(id, agree)
+  host.act('reviewEvent', id, { requestId: guest.mine(id).id, approve: true })
+  other.apply(id, { ...agree, waitlist: true })
+  const requestId = other.mine(id).id
+  data.startsAt += minute
+  host.act('editEventProgram', id, data)
+  other.act('reconfirmEvent', id, { requestId, waitlist: false })
+  assert.equal(other.mine(id).waitIntent, true)
+  host.act('reviewEvent', id, { requestId, approve: true })
+  assert.equal(other.mine(id).status, 'waiting')
+  admin.act('setEventHidden', id, { hidden: true })
+  const bill = guest.get(id).payments[0]
+  guest.act('leave', id, { paymentId: bill.id, expectedUpdatedAt: bill.updatedAt })
+  data.startsAt += minute
+  denied(() => host.act('editEventProgram', id, { ...data, feeFen: price.feeFen + 1 }))
+  assert.ok(!host.get(id).admission.requests[0].needsReconfirm)
+  host.act('editEventProgram', id, data)
+  admin.act('setEventHidden', id, { hidden: false })
+  assert.equal(other.mine(id).status, 'waiting')
+  assert.equal(other.mine(id).needsReconfirm, true)
+  assert.equal(host.get(id).admission.offered, 0)
+  denied(() => other.act('reconfirmEvent', id, { requestId, version: 1 }))
+  other.act('reconfirmEvent', id, { requestId })
+  assert.equal(other.mine(id).status, 'offered')
+  assert.deepEqual(host.get(id).payments, [])
+  denied(() => other.act('confirmSeat', id, { requestId, agreeFeeFen: price.feeFen + 1 }))
+  other.act('confirmSeat', id, { requestId, ...agree })
+  assert.equal(host.get(id).payments.length, 1)
+})
+
+test('超时留位不因改期重生，待确认者截止或取消后清空答卷和确认标记', (t) => {
+  const { host, guest, other, admin, advance, sql } = fixture(t)
+  const data = draft({ waitlist: true, questions }, { capacity: 1 })
+  const id = host.call('createEvent', data).entryId
+  guest.apply(id, { answers })
+  other.apply(id, { answers, waitlist: true })
+  admin.apply(id, { answers, waitlist: true })
+  guest.act('leave', id)
+  advance(15 * minute, false)
+  host.act('editEventProgram', id, { ...data, location: '新址' })
+  assert.equal(other.mine(id).status, 'expired')
+  assert.ok(!other.mine(id).needsReconfirm)
+  assert.ok(admin.mine(id).needsReconfirm)
+  host.act('cancel', id)
+  assert.equal(admin.mine(id).status, 'expired')
+  assert.ok(!admin.mine(id).needsReconfirm)
+  assert.deepEqual(admin.mine(id).answers, [])
+  const pending = draft({ mode: 'review', questions })
+  const another = host.call('createEvent', pending).entryId
+  guest.apply(another, { answers })
+  admin.act('setEventHidden', another, { hidden: true })
+  host.act('editEventProgram', another, { ...pending, location: '未公开的地址' })
+  advance(pending.deadline - Date.now(), false)
+  admin.act('setEventHidden', another, { hidden: false })
+  const expired = guest.mine(another)
+  assert.equal(expired.status, 'expired')
+  assert.ok(!expired.needsReconfirm)
+  assert.deepEqual(expired.answers, [])
+  assert.ok(!guest.call().state.notices.some((n) => n.entryId === another && n.text.includes('重新确认')))
+  denied(() => guest.act('reconfirmEvent', another, { requestId: expired.id }))
+  assert.equal(sql.get('SELECT COUNT(*) AS n FROM event_reconfirmations').n, 0)
 })
 
 test('旧客户端重排图片会保持原正文引用，删除所引用图片须回到新版修改', (t) => {

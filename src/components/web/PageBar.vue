@@ -1,9 +1,14 @@
 <template>
   <view class="web-page-bar">
     <view class="bar-inner">
-      <button v-bind="keyboardButton" class="back" aria-label="返回上一页" @tap="back()">
+      <button
+        v-bind="keyboardButton"
+        class="back"
+        :aria-label="fromShare ? '返回社区' : '返回上一页'"
+        @tap="fromShare ? home() : back()"
+      >
         <WebIcon name="arrow-left" :size="19" />
-        返回
+        {{ fromShare ? '返回社区' : '返回' }}
       </button>
       <view class="divider" />
       <text class="section-title">{{ title }}</text>
@@ -18,7 +23,7 @@
 import { keyboardButton } from '@/lib/webLayout'
 import { back } from '@/lib/store'
 import WebIcon from './WebIcon.vue'
-defineProps<{ title: string }>()
+defineProps<{ title: string; fromShare?: boolean }>()
 function home() {
   uni.reLaunch({ url: '/pages/index' })
 }

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
 import { listenLoopback } from './loopback.mjs'
 import test from 'node:test'
 import { createServer } from '../server/app.mjs'
 import { blankSeed, openDatabase } from '../server/database.mjs'
+import { closeFees, feeSchema } from '../server/event-fees.mjs'
 import { bootstrap } from '../server/access.mjs'
 import { authenticated, login } from '../server/community.mjs'
 import { executeAgent } from '../server/agent.mjs'
@@ -31,6 +33,7 @@ const paymentActions = new Set([
   'leave',
   'reportPayment',
   'resetPayment',
+  'closeUnpaid',
   'confirmPayment',
   'requestRefund',
   'confirmRefund',
@@ -277,6 +280,65 @@ test('申请退出保留已付名额，退款确认后可重新报名，旧记�
   )
 })
 
+test('待核实期间按报名时承诺的期限登记退出，迟到的确认只转待退款，结清后才释放名额', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { host, guest, admin } = await start(t)
+  const original = event({ capacity: 1 })
+  const entryId = await host.create(original)
+  const id = await guest.join(entryId)
+  const pending = payment(entryId, id)
+  await guest.act('requestRefund', pending, 409)
+  await guest.act('reportPayment', pending)
+  await host.act('editEvent', { ...original, entryId, version: 0, startsAt: original.startsAt - 3600000 })
+  const reported = payment(entryId, id, 'reported')
+  assert.equal((await guest.read(entryId)).payments[0].refundUntil, original.startsAt)
+  await admin.act('requestRefund', reported, 403)
+  await guest.act('requestRefund', { ...reported, expectedUpdatedAt: undefined }, 409)
+  t.mock.timers.tick(original.startsAt - Date.now() - 1)
+  await guest.act('requestRefund', reported)
+  const [exiting] = (await host.read(entryId)).payments
+  assert.equal(exiting.status, 'reported_exit')
+  assert.equal(exiting.exitRequestedAt, original.startsAt - 1)
+  assert.equal(exiting.closedAt, undefined)
+  await guest.act('requestRefund', reported, 409)
+  await host.act('confirmPayment', reported, 409)
+  const exit = payment(entryId, id, 'reported_exit')
+  await guest.act('requestRefund', exit, 409)
+  await host.act('confirmRefund', exit, 409)
+  t.mock.timers.tick(3600000)
+  await host.act('remove', { entryId, version: 1 }, 409)
+  await host.act('confirmPayment', exit)
+  await host.act('confirmPayment', exit, 409)
+  const entry = await guest.read(entryId)
+  assert.equal(entry.payments[0].status, 'refund_requested')
+  assert.equal(entry.payments[0].exitRequestedAt, exiting.exitRequestedAt)
+  assert.deepEqual(entry.attendees, [guest.id])
+  const refund = payment(entryId, id, 'refund_requested')
+  await host.act('confirmRefund', refund)
+  await host.act('confirmRefund', refund, 409)
+  assert.deepEqual((await guest.read(entryId)).attendees, [])
+})
+
+test('待核实退出保留最后一个名额，发起人核实未收后释放，截止时刻不能补申请退出', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { host, guest, admin } = await start(t)
+  const entryId = await host.create({ capacity: 1 })
+  const id = await guest.join(entryId)
+  await guest.act('reportPayment', payment(entryId, id))
+  await guest.act('requestRefund', payment(entryId, id, 'reported'))
+  assert.deepEqual((await host.read(entryId)).attendees, [guest.id])
+  await admin.act('join', signup(entryId), 409)
+  await guest.act('leave', payment(entryId, id, 'reported_exit'), 409)
+  await host.act('resetPayment', payment(entryId, id, 'reported_exit'))
+  assert.deepEqual((await host.read(entryId)).payments, [])
+  const fresh = await admin.join(entryId)
+  await admin.act('reportPayment', payment(entryId, fresh))
+  t.mock.timers.tick(86400000)
+  await admin.act('requestRefund', payment(entryId, fresh, 'reported'), 409)
+  assert.equal((await host.read(entryId)).payments[0].status, 'reported')
+  assert.equal((await host.read(entryId)).payments[0].exitRequestedAt, undefined)
+})
+
 test('取消后已收款转待退款，已报转账仍需核实，直接删除和举报移除均须等结清', async (t) => {
   const { host, guest, admin } = await start(t)
   const entryId = await host.create({ capacity: 3 })
@@ -296,8 +358,9 @@ test('取消后已收款转待退款，已报转账仍需核实，直接删除�
   assert.deepEqual(Object.fromEntries(cancelled.payments.map((p) => [p.id, p.status])), {
     [reported]: 'reported_exit',
     [paid]: 'refund_requested',
+    [pending]: 'cancelled_pending',
   })
-  await host.act('confirmPayment', payment(entryId, pending), 404)
+  await host.act('confirmPayment', payment(entryId, pending), 409)
   await host.act('confirmRefund', payment(entryId, paid, 'refund_requested'))
   assert.deepEqual((await host.read(entryId)).attendees, [guest.id])
   await host.act('remove', { entryId }, 409)
@@ -310,6 +373,197 @@ test('取消后已收款转待退款，已报转账仍需核实，直接删除�
   assert.deepEqual((await host.read(entryId)).attendees, [])
   await admin.act('resolve', { reportId, remove: true })
   assert.equal(await guest.read(entryId), undefined)
+})
+
+test('旧库新增退出记录表后保留原状态约束和唯一索引，重启不丢关闭记录，删除按外键级联', (t) => {
+  const db = new DatabaseSync(':memory:', { enableForeignKeyConstraints: true })
+  t.after(() => db.close())
+  db.exec(`
+    CREATE TABLE entries(id TEXT PRIMARY KEY, startsAt INTEGER);
+    CREATE TABLE members(id TEXT PRIMARY KEY);
+    CREATE TABLE attendees(entryId TEXT, userId TEXT);
+    ${feeSchema}
+    DROP TABLE event_payment_exits;
+    INSERT INTO entries VALUES('e',100);
+    INSERT INTO members VALUES('m');
+    INSERT INTO attendees VALUES('e','m');
+    INSERT INTO event_fees VALUES('e',100,'测试收款说明');
+    INSERT INTO event_payments VALUES('p','e','m','pending',1,1);
+    INSERT INTO event_payment_terms VALUES('p',120,NULL);
+  `)
+  db.exec(feeSchema)
+  closeFees({ run: (query, ...args) => db.prepare(query).run(...args) }, 'e', 10)
+  db.exec(feeSchema)
+  const query = db.prepare(`SELECT p.status,x.closedAt,t.refundUntil FROM event_payments p
+    JOIN event_payment_exits x ON x.paymentId=p.id JOIN event_payment_terms t ON t.paymentId=p.id`)
+  assert.deepEqual({ ...query.get() }, { status: 'pending', closedAt: 10, refundUntil: 120 })
+  assert.throws(() => db.exec("UPDATE event_payments SET status='cancelled_pending'"), /CHECK/)
+  assert.throws(() => db.exec("INSERT INTO event_payments VALUES('b','e','m','pending',2,2)"), /UNIQUE/)
+  db.exec("DELETE FROM entries WHERE id='e'")
+  assert.deepEqual(db.prepare('SELECT * FROM event_payment_exits').all(), [])
+})
+
+test('他人未标记转账前后均不能直接删活动或通过举报移除，取消后只有发起人能逐笔核实未收款', async (t) => {
+  const { host, guest, admin } = await start(t)
+  const entryId = await host.create()
+  const id = await guest.join(entryId)
+  const pending = payment(entryId, id)
+  const old = (await guest.read(entryId)).payments[0]
+  await guest.act('report', { entryId, reason: '示例举报' })
+  const reportId = (await admin.state()).reports.find((r) => r.entryId === entryId).id
+  async function blocked() {
+    await host.act('remove', { entryId }, 409)
+    await admin.act('remove', { entryId }, 409)
+    await admin.act('resolve', { reportId, remove: true }, 409)
+  }
+  await blocked()
+  await host.act('closeUnpaid', pending, 409)
+  assert.deepEqual((await guest.read(entryId)).attendees, [guest.id])
+  await host.act('cancel', { entryId })
+  await blocked()
+  const closed = payment(entryId, id, 'cancelled_pending')
+  await admin.act('closeUnpaid', closed, 403)
+  await guest.act('closeUnpaid', closed, 403)
+  await host.act('closeUnpaid', pending, 409)
+  await host.act('closeUnpaid', { ...closed, expectedUpdatedAt: old.updatedAt }, 409)
+  await host.act('closeUnpaid', { ...closed, expectedUpdatedAt: undefined }, 409)
+  await host.act('closeUnpaid', closed)
+  await guest.act('reportPayment', closed, 404)
+  await host.act('closeUnpaid', closed, 404)
+  assert.deepEqual((await host.read(entryId)).payments, [])
+  assert.ok((await guest.state()).notices.some((n) => n.entryId === entryId && n.text.includes('未收到')))
+  await admin.act('resolve', { reportId, remove: true })
+  assert.equal(await guest.read(entryId), undefined)
+})
+
+test('开场后发起人可核实未收款并移除未付款名额，不能移除待核实或已收款的报名', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { host, guest, admin } = await start(t)
+  const entryId = await host.create()
+  const first = payment(entryId, await guest.join(entryId))
+  const second = payment(entryId, await admin.join(entryId))
+  t.mock.timers.tick(86400000)
+  await host.act('remove', { entryId }, 409)
+  await host.act('closeUnpaid', first)
+  const entry = await host.read(entryId)
+  assert.ok(!entry.cancelled)
+  assert.deepEqual(entry.attendees, [admin.id])
+  await admin.act('reportPayment', second)
+  await host.act('closeUnpaid', second, 409)
+  await host.act('closeUnpaid', { ...second, expectedStatus: 'reported' }, 409)
+  await host.act('confirmPayment', { ...second, expectedStatus: 'reported' })
+  await host.act('closeUnpaid', { ...second, expectedStatus: 'paid' }, 409)
+  assert.deepEqual((await host.read(entryId)).attendees, [admin.id])
+  await host.act('remove', { entryId })
+})
+
+test('取消释放未标记名额，旧版本不可补报或确认，只有本人可补报且全程不再占位', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { host, guest, admin } = await start(t)
+  const entryId = await host.create({ capacity: 1 })
+  const id = await guest.join(entryId)
+  const [original] = (await guest.read(entryId)).payments
+  await host.act('cancel', { entryId })
+  const closed = payment(entryId, id, 'cancelled_pending')
+  const entry = await guest.read(entryId)
+  assert.deepEqual(entry.attendees, [])
+  assert.equal(entry.payNote, undefined)
+  assert.equal(entry.payments[0].status, closed.expectedStatus)
+  assert.equal(entry.payments[0].closedAt, Date.now())
+  assert.ok(entry.payments[0].updatedAt > original.updatedAt)
+  assert.equal((await admin.read(entryId)).payments, undefined)
+  for (const secret of [id, payNote]) assert.ok(!JSON.stringify(await admin.state()).includes(secret))
+  for (const [actor, action] of [
+    [guest, 'reportPayment'],
+    [host, 'confirmPayment'],
+  ]) {
+    await actor.act(action, payment(entryId, id), 409)
+    await actor.act(action, { ...closed, expectedUpdatedAt: original.updatedAt }, 409)
+    await actor.act(action, { ...closed, expectedUpdatedAt: undefined }, 409)
+  }
+  await admin.act('reportPayment', closed, 403)
+  await admin.act('confirmPayment', closed, 403)
+  await host.act('resetPayment', closed, 409)
+  await guest.act('requestRefund', closed, 409)
+  await guest.act('leave', closed, 409)
+  t.mock.timers.tick(86400000)
+  await guest.act('reportPayment', closed)
+  await guest.act('reportPayment', closed, 409)
+  await host.act('confirmPayment', closed, 409)
+  const exit = payment(entryId, id, 'reported_exit')
+  const checking = await guest.read(entryId)
+  await host.act('closeUnpaid', closed, 409)
+  await host.act('closeUnpaid', exit, 409)
+  assert.equal(checking.payments[0].status, exit.expectedStatus)
+  assert.equal(checking.payments[0].exitRequestedAt, undefined)
+  assert.deepEqual(checking.attendees, [])
+  await host.act('remove', { entryId }, 409)
+  await host.act('confirmPayment', exit)
+  await admin.act('remove', { entryId }, 409)
+  const billed = await guest.read(entryId)
+  assert.equal(billed.payments[0].status, 'refund_requested')
+  assert.deepEqual(billed.attendees, [])
+  await host.act('confirmRefund', payment(entryId, id, 'refund_requested'))
+  const settled = await guest.read(entryId)
+  assert.equal(settled.payments[0].status, 'refunded')
+  assert.equal(settled.payments[0].closedAt, entry.payments[0].closedAt)
+  assert.deepEqual(settled.attendees, [])
+  await host.act('remove', { entryId })
+})
+
+test('取消后发起人可直接核实到账，补报未收到款时结束该笔，不能反复补报', async (t) => {
+  const { host, guest, admin } = await start(t)
+  const entryId = await host.create()
+  const first = payment(entryId, await guest.join(entryId), 'cancelled_pending')
+  const second = payment(entryId, await admin.join(entryId), 'cancelled_pending')
+  await host.act('cancel', { entryId })
+  await host.act('confirmPayment', first)
+  await guest.act('reportPayment', first, 409)
+  assert.equal((await guest.read(entryId)).payments[0].status, 'refund_requested')
+  await admin.act('reportPayment', second)
+  await host.act('resetPayment', { ...second, expectedStatus: 'reported_exit' })
+  await admin.act('reportPayment', second, 404)
+  assert.ok((await admin.state()).notices.some((n) => n.entryId === entryId && n.text.includes('未收到')))
+  assert.deepEqual((await host.read(entryId)).attendees, [])
+  await host.act('confirmRefund', { ...first, expectedStatus: 'refund_requested' })
+  await host.act('remove', { entryId })
+})
+
+test('下架后取消只保留本人脱敏账单，可不带活动编号补报，核实和退款均不恢复详情权限', async (t) => {
+  const { host, guest, admin } = await start(t)
+  const entryId = await host.create({ body: '仅原活动详情可见的说明' })
+  const id = await guest.join(entryId)
+  await admin.act('setEventHidden', { entryId, hidden: true, version: 0, reason: '下架私密原因' })
+  await host.act('cancel', { entryId, version: 1 })
+  async function verify(status) {
+    const state = await guest.state()
+    assert.equal(find(state, entryId), undefined)
+    for (const secret of [entryId, payNote, '仅原活动详情可见的说明', '下架私密原因'])
+      assert.ok(!JSON.stringify(state).includes(secret))
+    assert.equal(state.closedPayments?.length, 1)
+    const [bill] = state.closedPayments
+    assert.deepEqual(Object.keys(bill).sort(), ['closedAt', 'feeFen', 'id', 'status', 'title', 'updatedAt'])
+    assert.equal(bill.status, status)
+    assert.equal(bill.id, id)
+    assert.equal(bill.feeFen, feeFen)
+    return { paymentId: id, expectedUpdatedAt: bill.updatedAt, expectedStatus: bill.status }
+  }
+  const closed = await verify('cancelled_pending')
+  assert.equal((await admin.state()).closedPayments, undefined)
+  assert.ok(!JSON.stringify(await admin.state()).includes(id))
+  await admin.act('reportPayment', closed, 404)
+  await guest.act('reportPayment', { ...closed, expectedStatus: 'pending' }, 409)
+  await guest.act('reportPayment', closed)
+  await guest.act('reportPayment', closed, 409)
+  await verify('reported_exit')
+  await host.act('confirmPayment', payment(entryId, id, 'reported_exit'))
+  await verify('refund_requested')
+  await host.act('confirmRefund', payment(entryId, id, 'refund_requested'))
+  const final = await guest.state()
+  assert.equal(final.closedPayments, undefined)
+  assert.equal(final.eventRefunds[0].id, id)
+  assert.ok(!JSON.stringify(final).includes(entryId))
+  assert.ok(final.notices.some((n) => n.text.includes('已登记线下退款') && !n.entryId))
 })
 
 test('停用只释放未付款名额，已收款和已申请退款者在停用及恢复后都须等退款确认', async (t) => {

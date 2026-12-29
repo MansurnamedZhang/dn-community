@@ -96,9 +96,9 @@ import { computed, ref, watch } from 'vue'
 import DnIcon from './Icon.vue'
 import { calendarDays, calendarTitle, monthStart, pageStep, weekdays, weekFor } from '@/lib/calendar'
 import { now, dayKey } from '@/lib/store'
-import { events, lastEventDay, myEvents } from '@/lib/events'
+import { type EventFilter, events, lastEventDay, matchesEventDay, myEvents } from '@/lib/events'
 
-const props = defineProps<{ compact?: boolean; selected?: number; personal?: boolean }>()
+const props = defineProps<{ compact?: boolean; selected?: number; mode?: EventFilter }>()
 const emit = defineEmits<{ select: [day?: number]; monthChange: [firstDay?: number] }>()
 const today = computed(() => dayKey(now.value))
 const week = ref<number>()
@@ -111,10 +111,13 @@ const away = computed(() => first.value !== (expanded.value ? monthStart(today.v
 const current = ref(0)
 const eventDays = computed(() => {
   const keys = new Set<number>()
-  for (const e of props.personal ? myEvents.value : events.value) {
+  const mode = props.mode ?? '近期'
+  for (const e of mode === '我参与的' ? myEvents.value : events.value) {
     if (e.cancelled || e.startsAt === undefined) continue
     const last = lastEventDay(e)
-    for (let key = dayKey(e.startsAt); key <= last; key++) keys.add(key)
+    for (let key = dayKey(e.startsAt); key <= last; key++) {
+      if (matchesEventDay(e, key, mode)) keys.add(key)
+    }
   }
   return keys
 })
@@ -247,6 +250,8 @@ function choose(key: number) {
   justify-content: center;
   width: 68rpx;
   height: 68rpx;
+  min-width: 40px;
+  min-height: 40px;
 }
 .previous {
   transform: rotate(180deg);
@@ -254,6 +259,7 @@ function choose(key: number) {
 .clear,
 .today-link {
   color: #167450;
+  min-height: 40px;
   padding: 12rpx;
   font-size: 24rpx;
 }
@@ -261,7 +267,7 @@ function choose(key: number) {
   font-weight: 600;
 }
 .all {
-  color: #728278;
+  color: #586e62;
   font-size: 24rpx;
   gap: 2rpx;
 }
@@ -309,7 +315,7 @@ function choose(key: number) {
 }
 .weekday {
   font-size: 23rpx;
-  color: #78887f;
+  color: #586e62;
 }
 .num {
   font-weight: 650;
@@ -343,5 +349,16 @@ function choose(key: number) {
 }
 .chosen .pin.has {
   background: #c6f89a;
+}
+@media screen and (max-width: 374px) {
+  .clear,
+  .today-link,
+  .all,
+  .weekday {
+    font-size: 12px;
+  }
+  .num {
+    font-size: 14px;
+  }
 }
 </style>

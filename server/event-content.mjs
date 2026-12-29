@@ -18,6 +18,9 @@ export const programSchema = `
     UNIQUE(entryId,memberId)
   );
   CREATE INDEX IF NOT EXISTS requests_by_member ON event_requests(memberId,status);
+  CREATE TABLE IF NOT EXISTS event_reconfirmations (
+    requestId TEXT PRIMARY KEY REFERENCES event_requests(id) ON DELETE CASCADE
+  );
 `
 
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -212,21 +215,36 @@ function compatibleEdit(sql, event, old, rules, now) {
     )
 }
 
+// Keep the request and its original FIFO key. An elapsed offer must still expire
+// under its old terms when the edit beats the alarm.
+function requireReconfirmation(sql, id, now) {
+  sql.run(
+    "UPDATE event_requests SET status='waiting',expiresAt=NULL WHERE entryId=? AND status='offered' AND expiresAt>?",
+    id,
+    now,
+  )
+  sql.run(
+    `INSERT OR IGNORE INTO event_reconfirmations(requestId)
+     SELECT id FROM event_requests WHERE entryId=? AND status IN ('pending','waiting')`,
+    id,
+  )
+}
+
 // Call only after authenticating the author and checking the event version.
-export function saveProgram(sql, event, input, now, previousStart) {
+export function saveProgram(sql, event, input, now, previous) {
   const old = readProgram(sql, event.id)
   let value = input.program
   if (value === undefined) {
     check(!['createEvent', 'editEventProgram'].includes(input.type), '请填写活动设置')
     if (!old) return false
-    value = { ...old, endsAt: old.endsAt + (event.startsAt - previousStart) }
+    value = { ...old, endsAt: old.endsAt + (event.startsAt - previous.startsAt) }
     if (input.images !== undefined && old.blocks.some((b) => b.type === 'image')) {
       // Older editors know only the flat photo list. Keep inline media tied to its
       // original file, even when the first image is replaced or moved.
-      const previous = JSON.parse(sql.get('SELECT images FROM entries WHERE id=?', event.id).images)
+      const previousImages = JSON.parse(previous.images)
       value.blocks = old.blocks.map((block) => {
         if (block.type !== 'image') return block
-        const image = event.images.indexOf(previous[block.image])
+        const image = event.images.indexOf(previousImages[block.image])
         check(image !== -1, '该图片已用于活动正文，请在新版编辑器中调整图文模块', 409)
         return { ...block, image }
       })
@@ -234,7 +252,20 @@ export function saveProgram(sql, event, input, now, previousStart) {
   }
   check(event.kind === 'event', '只有活动支持这些设置')
   const program = normalizeProgram(sql, event, value, old)
-  if (previousStart !== undefined) compatibleEdit(sql, event, old, program.rules, now)
+  const places = (p) => JSON.stringify(p.blocks.filter((b) => b.type === 'place'))
+  const endChanged = old && old.endsAt !== program.endsAt
+  const placeChanged = old && places(old) !== places(program)
+  if (previous) {
+    if (
+      old &&
+      (previous.startsAt !== event.startsAt ||
+        previous.location !== event.location ||
+        endChanged ||
+        placeChanged)
+    )
+      requireReconfirmation(sql, event.id, now)
+    compatibleEdit(sql, event, old, program.rules, now)
+  }
   const data = JSON.stringify(program)
   if (old && JSON.stringify(old) === data) return false
   sql.run(
@@ -242,5 +273,5 @@ export function saveProgram(sql, event, input, now, previousStart) {
     event.id,
     data,
   )
-  return true
+  return { newEnd: endChanged ? program.endsAt : null, placeChanged }
 }

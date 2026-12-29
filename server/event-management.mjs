@@ -2,7 +2,7 @@ import { categories } from '../src/lib/model.ts'
 import { check, eventFields, text } from './input.mjs'
 import { replacementImages } from './image-access.mjs'
 import { extendRefundDeadlines, saveFee } from './event-fees.mjs'
-import { hasApplicants, saveProgram } from './event-content.mjs'
+import { hasApplicants, readProgram, saveProgram } from './event-content.mjs'
 
 // Old events are public at version zero. All mutations run in the caller's write transaction.
 export const eventControlSchema = `
@@ -52,6 +52,21 @@ function when(ms) {
   return new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ')
 }
 
+function notifyApplicants(sql, event, summary, now, notify) {
+  if (event.deadline <= now) return
+  for (const { memberId, required } of sql.all(
+    `SELECT r.memberId,c.requestId IS NOT NULL AS required FROM event_requests r
+     LEFT JOIN event_reconfirmations c ON c.requestId=r.id
+     WHERE r.entryId=? AND (r.status IN ('pending','waiting') OR (r.status='offered' AND r.expiresAt>?))`,
+    event.id,
+    now,
+  )) {
+    if (memberId === event.authorId && !required) continue
+    const prompt = required ? '。请在报名截止前重新确认安排，确认前暂停审核和递补' : ''
+    notify(sql, memberId, summary + prompt, event.id)
+  }
+}
+
 function updateFee(sql, event, input, occupied) {
   const current = sql.get('SELECT feeFen,payNote FROM event_fees WHERE entryId=?', event.id)
   const { feeFen = current?.feeFen ?? 0 } = input
@@ -88,17 +103,19 @@ export function editEvent(sql, actor, event, input, now, notify) {
       ? { paths: event.images, uploads: [], removed: [] }
       : replacementImages(sql, actor.id, now, input.images, JSON.parse(event.images))
   const changes = []
-  if (
-    saveProgram(
-      sql,
-      { ...event, startsAt, deadline, capacity, images: JSON.parse(photos.paths) },
-      input,
-      now,
-      event.startsAt,
-    )
+  const program = saveProgram(
+    sql,
+    { ...event, startsAt, deadline, location, capacity, images: JSON.parse(photos.paths) },
+    input,
+    now,
+    event,
   )
-    changes.push('活动安排或报名设置已更新')
   if (startsAt !== event.startsAt) changes.push('时间改为 ' + when(startsAt))
+  if (program) {
+    if (program.newEnd) changes.push('结束时间改为 ' + when(program.newEnd))
+    if (program.placeChanged) changes.push('集合点已更新')
+    if (!program.newEnd && !program.placeChanged) changes.push('活动安排或报名设置已更新')
+  }
   if (location !== event.location) changes.push('地点改为' + location)
   if (deadline !== event.deadline) changes.push('报名截止改为 ' + when(deadline))
   if (capacity !== event.capacity) changes.push('名额改为 ' + capacity + ' 人')
@@ -138,12 +155,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
     sql.run("DELETE FROM notices WHERE entryId=? AND id LIKE 'reminder:%'", event.id)
   const summary = '活动「' + title + '」已修改，' + changes.join('，')
   for (const id of users) if (id !== actor.id) notify(sql, id, summary, event.id)
-  for (const { memberId } of sql.all(
-    "SELECT memberId FROM event_requests WHERE entryId=? AND status IN ('pending','waiting','offered')",
-    event.id,
-  )) {
-    if (memberId !== actor.id && !event.hidden) notify(sql, memberId, summary, event.id)
-  }
+  if (!event.hidden) notifyApplicants(sql, { ...event, deadline }, summary, now, notify)
   if (event.hidden) {
     for (const { id } of sql.all(
       "SELECT id FROM members WHERE role='admin' AND active=1 AND id<>?",
@@ -153,7 +165,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
   }
 }
 
-export function setEventHidden(sql, actor, event, input, notify) {
+export function setEventHidden(sql, actor, event, input, notify, now) {
   check(actor.role === 'admin', '仅管理员可下架或恢复活动', 403)
   check(event.kind === 'event', '请选择活动')
   check(!event.cancelled, '活动已取消', 409)
@@ -175,5 +187,19 @@ export function setEventHidden(sql, actor, event, input, notify) {
   for (const id of recipients) {
     const suffix = id === event.authorId && reason ? '。下架说明：' + reason : ''
     notify(sql, id, message + suffix, event.id)
+  }
+  // Only publish the final arrangement. Intermediate edits and the moderation
+  // reason must never be copied into an applicant's notices.
+  if (!input.hidden && event.deadline > now && hasApplicants(sql, event.id)) {
+    const program = readProgram(sql, event.id)
+    const summary =
+      message +
+      '，当前安排为 ' +
+      when(event.startsAt) +
+      ' 至 ' +
+      when(program.endsAt) +
+      '，地点为' +
+      event.location
+    notifyApplicants(sql, event, summary, now, notify)
   }
 }

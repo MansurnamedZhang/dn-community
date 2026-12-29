@@ -32,8 +32,17 @@ export interface Listing {
 export interface EventPayment {
   id: string
   memberId: string
-  status: 'pending' | 'reported' | 'reported_exit' | 'paid' | 'refund_requested' | 'refunded'
+  status:
+    | 'pending'
+    | 'cancelled_pending'
+    | 'reported'
+    | 'reported_exit'
+    | 'paid'
+    | 'refund_requested'
+    | 'refunded'
   refundUntil?: number
+  exitRequestedAt?: number
+  closedAt?: number
   createdAt: number
   updatedAt: number
 }
@@ -124,6 +133,7 @@ export function meetingPoint(raw?: string) {
   return { longitude, latitude }
 }
 export interface EventRequest {
+  needsReconfirm?: boolean
   waitIntent?: boolean
   id: string
   memberId: string
@@ -253,7 +263,18 @@ export interface ChatCommand {
   requestId?: string
   wechat?: string
 }
+// Only a member's own payment receipt survives loss of access to a hidden event.
+export interface ClosedPayment {
+  hostInactive?: boolean
+  id: string
+  title: string
+  feeFen: number
+  status: 'cancelled_pending' | 'reported_exit' | 'refund_requested'
+  updatedAt: number
+  closedAt: number
+}
 export interface Snapshot {
+  closedPayments?: ClosedPayment[]
   eventRefunds?: { id: string; title: string; feeFen: number; updatedAt: number }[]
   chats: ChatSummary[]
   imageMeta?: Record<string, PhotoMeta>

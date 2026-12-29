@@ -31,7 +31,7 @@ onHide(() => {
 </script>
 <style>
 page {
-  background: #f6f7f4;
+  background: #f4f7f4;
   color: #172923;
   font-size: 28rpx;
   line-height: 1.55;
@@ -60,6 +60,12 @@ button::after {
 button[disabled] {
   opacity: 0.48;
 }
+button.primary[disabled],
+button.secondary[disabled] {
+  background: #e9efeb;
+  color: #617469;
+  opacity: 1;
+}
 input,
 textarea {
   font-size: 28rpx;
@@ -74,6 +80,7 @@ textarea {
   background: #fff;
   padding: 32rpx;
   border-radius: 24rpx;
+  box-shadow: 0 2px 9px rgba(18, 60, 42, 0.035);
 }
 .row,
 .between {
@@ -85,10 +92,10 @@ textarea {
   justify-content: space-between;
 }
 .muted {
-  color: #78837d;
+  color: #60736a;
 }
 .hint {
-  color: #79847e;
+  color: #617169;
   font-size: 24rpx;
   line-height: 1.55;
 }
@@ -168,9 +175,44 @@ textarea {
   opacity: 0.72;
 }
 .bottom-space {
-  height: calc(130rpx + env(safe-area-inset-bottom));
+  height: calc(max(76px, 130rpx) + env(safe-area-inset-bottom));
+}
+/* Maintain readable type and touch targets when rpx shrinks on compact screens. */
+@media screen and (max-width: 414px) {
+  page,
+  input,
+  textarea,
+  .field {
+    font-size: max(14px, 28rpx);
+  }
+  .tag,
+  .hint {
+    font-size: max(12px, 24rpx);
+  }
+  .section-title {
+    font-size: max(16px, 32rpx);
+  }
+  .title {
+    font-size: max(19px, 40rpx);
+  }
+  .primary,
+  .secondary {
+    min-height: max(44px, 88rpx);
+    font-size: max(14px, 29rpx);
+  }
+  .field {
+    min-height: 44px;
+  }
 }
 /* #ifdef H5 */
+uni-button:focus-visible,
+[tabindex='0']:focus-visible {
+  outline: 3px solid #338361;
+  outline-offset: 2px;
+}
+uni-button::after {
+  pointer-events: none;
+}
 @media screen and (min-width: 960px) {
   body,
   uni-page,
@@ -184,14 +226,6 @@ textarea {
   }
   uni-page-head {
     display: none;
-  }
-  uni-button:focus-visible,
-  [tabindex='0']:focus-visible {
-    outline: 3px solid #78bb9d;
-    outline-offset: 2px;
-  }
-  uni-button::after {
-    pointer-events: none;
   }
   .web-desk .panel,
   .page .panel {

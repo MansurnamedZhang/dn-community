@@ -13,7 +13,9 @@ const props = defineProps<{ entry: Entry; canJoin: boolean; started: boolean; bu
 const emit = defineEmits<{ payment: [type: string, params: Record<string, unknown>, success: string] }>()
 const owner = computed(() => props.entry.authorId === state.me.id)
 const joined = computed(() => props.entry.attendees.includes(state.me.id))
-const note = computed(() => (owner.value || joined.value ? props.entry.payNote : ''))
+const note = computed(() =>
+  !props.entry.cancelled && (owner.value || joined.value) ? props.entry.payNote : '',
+)
 const price = computed(() => priceLabel(props.entry.feeFen || 0))
 const payments = computed(() => props.entry.payments || [])
 const mine = computed(
@@ -29,7 +31,15 @@ const refundUntil = computed(() => mine.value?.refundUntil ?? props.entry.starts
 const refundOpen = computed(() => now.value < refundUntil.value)
 
 const expanded = ref(false)
-const priority = { refund_requested: 0, reported_exit: 1, reported: 1, pending: 2, paid: 3, refunded: 4 }
+const priority = {
+  refund_requested: 0,
+  reported_exit: 1,
+  reported: 1,
+  pending: 2,
+  cancelled_pending: 3,
+  paid: 4,
+  refunded: 5,
+}
 const records = computed(() =>
   owner.value && expanded.value
     ? [...payments.value].sort((a, b) => priority[a.status] - priority[b.status] || b.updatedAt - a.updatedAt)
@@ -37,7 +47,11 @@ const records = computed(() =>
 )
 const summary = computed(() => {
   const count = (status: EventPayment['status']) => payments.value.filter((p) => p.status === status).length
-  return `待核实 ${count('reported') + count('reported_exit')} · 待退款 ${count('refund_requested')} · 已收款 ${count('paid')}`
+  const closed = count('cancelled_pending')
+  return (
+    `待核实 ${count('reported') + count('reported_exit')} · 待退款 ${count('refund_requested')} · 已收款 ${count('paid')}` +
+    (closed ? ` · 已关闭 ${closed}` : '')
+  )
 })
 
 function copyNote() {
@@ -84,6 +98,7 @@ type PaymentAction =
   | 'reportPayment'
   | 'requestRefund'
   | 'resetPayment'
+  | 'closeUnpaid'
   | 'confirmPayment'
   | 'confirmRefund'
 function update(action: PaymentAction, payment?: EventPayment) {
@@ -96,6 +111,8 @@ function update(action: PaymentAction, payment?: EventPayment) {
     payment.status === 'reported_exit'
   const name = member(payment.memberId).name
   const amount = price.value
+  const lateReport = payment.status === 'cancelled_pending'
+  const unverified = payment.status === 'reported'
   const prompts = {
     leave: [
       '确认未付款并退出？',
@@ -105,19 +122,28 @@ function update(action: PaymentAction, payment?: EventPayment) {
       '已退出报名',
     ],
     reportPayment: [
-      '已完成转账？',
-      `请确认已向发起人支付 ${amount}。提交后会提醒发起人核实到账，请勿重复付款。`,
+      lateReport ? '补报已完成的转账？' : '已完成转账？',
+      lateReport
+        ? `仅在已支付 ${amount} 时补报。活动已取消，请勿再付款。发起人核实到账后将线下退款。`
+        : `请确认已向发起人支付 ${amount}。提交后会提醒发起人核实到账，请勿重复付款。`,
       '已提醒发起人核实',
     ],
     requestRefund: [
-      '申请退出并退款？',
-      `发起人需线下退还 ${amount}，确认退款后才会释放名额。平台不会自动退款。`,
-      '已申请退出，等待退款',
+      unverified ? '登记退出申请？' : '申请退出并退款？',
+      unverified
+        ? `先记录申请时间，保留名额。发起人核实未收到 ${amount} 或线下退款后释放名额。平台不会自动退款。`
+        : `发起人需线下退还 ${amount}，确认退款后才会释放名额。平台不会自动退款。`,
+      unverified ? '已登记退出，等待核实' : '已申请退出，等待退款',
     ],
     resetPayment: [
       '核实未收到款项？',
-      `请先与${name}核对。确认未到账后，${closed ? '将清除该笔未付款记录。' : '该笔将恢复为待付款，名额继续保留。'}`,
+      `请先与${name}核对 ${amount} 的转账凭证。确认未到账后，${closed ? '将清除这笔记录，无法再次补报。' : '该笔将恢复为待付款，名额继续保留。'}`,
       closed ? '已清除未付款记录' : '已恢复为待付款',
+    ],
+    closeUnpaid: [
+      '确认未收款并关闭记录？',
+      `请先与${name}核对转账凭证，确认未收到 ${amount}。${lateReport ? '' : '关闭后将移除该报名名额。'}这笔记录一旦关闭，成员将无法再补报转账。`,
+      '已核实未收款，记录已关闭',
     ],
     confirmPayment: [
       '确认收款？',
@@ -126,7 +152,7 @@ function update(action: PaymentAction, payment?: EventPayment) {
     ],
     confirmRefund: [
       '确认已线下退款？',
-      `请核对已向${name}实际退还 ${amount}。确认后将释放名额，平台不会转账。`,
+      `请核对已向${name}实际退还 ${amount}。${payment.closedAt ? '' : '确认后将释放名额。'}平台不会转账。`,
       '已确认退款',
     ],
   } as const
@@ -143,25 +169,35 @@ function update(action: PaymentAction, payment?: EventPayment) {
         <text class="amount">{{ price }}</text>
         / 人
       </view>
-      <text class="payment-status">{{ mine ? labels[mine.status] : '线下收款' }}</text>
+      <text class="payment-status" :class="mine && mine.status">
+        {{ mine ? labels[mine.status] : '线下收款' }}
+      </text>
     </view>
-    <view v-if="entry.cancelled" class="explain">
-      活动已取消，请勿付款。已转账的款项由发起人核实后线下退款。
+    <view v-if="entry.cancelled" class="explain">活动已取消，请勿付款。</view>
+    <view v-if="mine && mine.status === 'cancelled_pending'" class="explain">
+      名额已释放。未付款无需操作。若已转账，请补报，发起人核实到账后将线下退款。
+    </view>
+    <view v-else-if="mine && mine.status === 'refund_requested'" class="explain">
+      发起人已确认收款，等待线下退款。
+      <text v-if="joined">确认退款后释放名额。</text>
+    </view>
+    <view v-else-if="mine && mine.status === 'reported_exit'" class="explain">
+      等待发起人核实转账，到账后将线下退款。
+      <text v-if="joined">核实未收款或退款后释放名额。</text>
+    </view>
+    <view v-else-if="entry.cancelled" class="explain">
+      {{
+        mine && mine.status === 'refunded'
+          ? '发起人已登记线下退款，请核对到账情况。'
+          : '已转账的款项由发起人核实后线下退款。'
+      }}
     </view>
     <view v-else-if="!joined && mine && mine.status !== 'refunded'" class="explain">
       上次报名已取消，请联系发起人核实款项。处理完成后才能重新报名。
     </view>
-    <view v-else-if="mine && mine.status === 'refund_requested'" class="explain">
-      已申请退出。发起人线下退款并确认后释放名额。
-    </view>
-    <view v-else-if="mine && mine.status === 'reported_exit'" class="explain">
-      正在退出，等待发起人核实转账并处理退款。请勿重复付款。
-    </view>
-    <view v-else-if="mine && mine.status === 'reported'" class="explain">
-      名额已保留，等待发起人确认到账。请勿重复付款。
-    </view>
-    <view v-else-if="mine && mine.status === 'paid'" class="explain">
-      发起人已确认收款。
+    <view v-else-if="mine && (mine.status === 'reported' || mine.status === 'paid')" class="explain">
+      <text v-if="mine.status === 'reported'">名额已保留，等待核实。请勿重复付款。</text>
+      <text v-else>发起人已确认收款。</text>
       <text v-if="refundOpen">如需退出，请在北京时间 {{ eventTime(refundUntil) }} 前申请退款。</text>
       <text v-else-if="refundUntil">退款申请已于北京时间 {{ eventTime(refundUntil) }} 截止。</text>
     </view>
@@ -171,6 +207,9 @@ function update(action: PaymentAction, payment?: EventPayment) {
     </view>
     <view v-else-if="!entry.hidden" class="explain">
       报名即保留名额，报名后向发起人转账或线下付款。平台不会扣款。
+    </view>
+    <view v-if="mine && mine.exitRequestedAt" class="exit-time">
+      退出申请已登记 · 北京时间 {{ eventTime(mine.exitRequestedAt) }}
     </view>
     <view v-if="note" class="instructions">
       <view class="between">
@@ -188,6 +227,16 @@ function update(action: PaymentAction, payment?: EventPayment) {
       @tap="join"
     >
       立即报名 · {{ price }}
+    </button>
+    <button
+      v-else-if="entry.cancelled && mine && mine.status === 'cancelled_pending'"
+      class="secondary report-late"
+      role="button"
+      tabindex="0"
+      :disabled="disabled"
+      @tap="update('reportPayment', mine)"
+    >
+      已转账，补报给发起人
     </button>
     <template v-else-if="joined && mine && !entry.cancelled">
       <template v-if="mine.status === 'pending'">
@@ -212,7 +261,7 @@ function update(action: PaymentAction, payment?: EventPayment) {
         </button>
       </template>
       <button
-        v-else-if="mine.status === 'paid' && refundOpen"
+        v-else-if="(mine.status === 'paid' || mine.status === 'reported') && refundOpen"
         class="secondary request-refund"
         role="button"
         tabindex="0"
@@ -241,13 +290,23 @@ function update(action: PaymentAction, payment?: EventPayment) {
             <view class="payer-name"><MemberName :user="member(record.memberId)" /></view>
             <text v-if="record.memberId === state.me.id" class="self">（我）</text>
           </button>
-          <text class="payment-status">{{ labels[record.status] }}</text>
+          <text class="payment-status" :class="record.status">{{ labels[record.status] }}</text>
         </view>
         <view class="explain">{{ price }} · {{ eventTime(record.updatedAt) }} 更新</view>
+        <view v-if="record.exitRequestedAt" class="exit-time">
+          退出申请 · 北京时间 {{ eventTime(record.exitRequestedAt) }}
+        </view>
+        <view v-if="record.status === 'cancelled_pending'" class="explain">
+          名额已释放。请先核实是否到账。收到款后需线下退款，确认未收款后将关闭补报。
+        </view>
+        <view v-else-if="record.status === 'reported_exit'" class="explain">
+          请核对转账凭证。确认收款后需线下退款。
+        </view>
         <view
           v-if="
             record.status === 'reported' ||
             record.status === 'reported_exit' ||
+            record.status === 'cancelled_pending' ||
             (record.status === 'pending' && !entry.cancelled)
           "
           class="row payment-actions"
@@ -261,6 +320,16 @@ function update(action: PaymentAction, payment?: EventPayment) {
             @tap="update('resetPayment', record)"
           >
             未收到款
+          </button>
+          <button
+            v-else-if="record.status === 'cancelled_pending' || (record.status === 'pending' && started)"
+            class="secondary close-unpaid"
+            role="button"
+            tabindex="0"
+            :disabled="disabled"
+            @tap="update('closeUnpaid', record)"
+          >
+            核实未收款
           </button>
           <button
             class="primary confirm-payment"
@@ -303,6 +372,33 @@ function update(action: PaymentAction, payment?: EventPayment) {
 .amount {
   font-size: 1.45em;
   color: #126b50;
+}
+.payment-status {
+  padding: 0.27em 0.68em;
+  border-radius: 12px;
+  font-size: 0.9em;
+  background: #e9f5ee;
+}
+.payment-status.pending,
+.payment-status.reported,
+.payment-status.reported_exit,
+.payment-status.refund_requested {
+  color: #844905;
+  background: #fff2d9;
+}
+.payment-status.cancelled_pending,
+.payment-status.refunded {
+  color: #4a6258;
+  background: #edf1ef;
+}
+.exit-time {
+  margin-top: 0.65em;
+  padding: 0.55em 0.75em;
+  border-radius: 10px;
+  line-height: 1.5;
+  font-size: 0.92em;
+  color: #155c45;
+  background: #eef6f1;
 }
 .payment-status,
 .copy-note,
@@ -352,8 +448,10 @@ function update(action: PaymentAction, payment?: EventPayment) {
 .secondary {
   margin-top: 0.8em;
   padding: 0 0.75em;
+  min-height: 44px;
 }
 .payer {
+  min-height: 44px;
   min-width: 0;
   max-width: 100%;
   text-align: left;
@@ -366,10 +464,13 @@ function update(action: PaymentAction, payment?: EventPayment) {
 }
 .payment-actions {
   gap: 0.6em;
+  flex-wrap: wrap;
 }
 .payment-actions .reset-payment,
+.payment-actions .close-unpaid,
 .payment-actions .confirm-payment {
-  flex: 1;
+  flex: 1 1 7em;
+  min-width: 0;
 }
 /* #ifdef H5 */
 @media screen and (min-width: 960px) {

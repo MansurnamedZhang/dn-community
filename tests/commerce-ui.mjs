@@ -34,8 +34,12 @@ async function invites(site) {
   const { token } = await post('login', { invite: site.code, name: '示例管理员' })
   const first = await post('action', { type: 'invite' }, token)
   const second = await post('action', { type: 'invite' }, token)
-  await post('logout', {}, token)
-  return [first.invite, second.invite]
+  return {
+    first: first.invite,
+    second: second.invite,
+    hide: (entryId) => post('action', { type: 'setEventHidden', entryId, hidden: true, version: 0 }, token),
+    logout: () => post('logout', {}, token),
+  }
 }
 
 async function register(site, mobile, code, name) {
@@ -145,7 +149,7 @@ async function confirm(actor, selector, type, recipient) {
   return submit(actor, '.uni-modal__btn_primary', type, recipient)
 }
 
-async function eventFlow(host, guest, mobile) {
+async function eventFlow(host, guest, mobile, admin, closeOnly) {
   const a = host.page
   const b = guest.page
   stage = 'paid event composer'
@@ -191,6 +195,22 @@ async function eventFlow(host, guest, mobile) {
   await a.locator('.toggle-payments').click()
   await visible(a, '.payment-row .payer', buyer)
   await visible(a, '.payment-row .payment-status', '待付款')
+  if (closeOnly) {
+    await a.locator('.schedule .cancel').click()
+    await visible(a, '.uni-modal', '取消活动')
+    await submit(host, '.uni-modal__btn_primary', 'cancel', guest)
+    await visible(b, '.payment-status', '报名已关闭')
+    await a.locator('.close-unpaid').click()
+    await visible(a, '.uni-modal', '无法再补报')
+    await a.locator('.uni-modal').getByText('取消', { exact: true }).click()
+    await visible(b, '.report-late', '补报')
+    const closed = await confirm(host, '.close-unpaid', 'closeUnpaid', guest)
+    assert.equal(closed.entries.find((entry) => entry.id === event.id).payments?.length ?? 0, 0)
+    await b.locator('.report-late').waitFor({ state: 'detached' })
+    assert.equal(await a.locator('.close-unpaid').count(), 0)
+    console.log('PASS canceling the dialog keeps the receipt, explicit no-payment confirmation closes it')
+    return
+  }
   await confirm(guest, '.report-payment', 'reportPayment', host)
   await visible(a, '.payment-row .payment-status', '已转账，待核实')
   await capture(a, 'reported', '.payment-row')
@@ -213,7 +233,71 @@ async function eventFlow(host, guest, mobile) {
   await visible(b, '.paid-event .join', '立即报名')
   assert.equal(await b.locator('.paid-event .pay-note, .paid-event .copy-note').count(), 0)
   await capture(b, 'released', '.paid-event')
-  console.log('PASS', layout, 'paid RSVP, copy instructions, report, confirm, refund and release seat')
+
+  await confirm(guest, '.paid-event .join', 'join', host)
+  await confirm(guest, '.report-payment', 'reportPayment', host)
+  await visible(b, '.paid-event .explain', new RegExp('北京时间 .+ ' + startTime + ' 前申请退款'))
+  await capture(b, 'verify-member', '.request-refund')
+  await confirm(guest, '.request-refund', 'requestRefund', host)
+  await visible(b, '.paid-event .exit-time', '退出申请已登记')
+  await visible(a, '.payment-row .payment-status', '退出中，待核实')
+  await visible(a, '.schedule .fact', '已报名 1 / 1 人')
+  await capture(b, 'unverified-exit', '.paid-event')
+  await confirm(host, '.confirm-payment', 'confirmPayment', guest)
+  await visible(b, '.payment-status', '待退款')
+  await confirm(host, '.confirm-refund', 'confirmRefund', guest)
+  await visible(b, '.paid-event .join', '立即报名')
+
+  await confirm(guest, '.paid-event .join', 'join', host)
+  if (mobile) {
+    // Check the detached account receipt on a phone and the public detail flow on desktop.
+    await b.goBack()
+    await b.locator('.nav-item').filter({ hasText: '我的' }).click()
+    await visible(b, '.history .entry', title)
+    await admin.hide(event.id)
+    await visible(a, '.event-hidden', '活动已下架')
+  }
+  await a.locator('.schedule .cancel').click()
+  await visible(a, '.uni-modal', '取消活动')
+  const cancelled = await submit(host, '.uni-modal__btn_primary', 'cancel', guest)
+  await visible(a, '.close-unpaid', '核实未收款')
+  await capture(a, 'reconcile-unpaid', '.payment-actions')
+  assert.ok(
+    await a
+      .locator('.payment-actions button, .payment-actions uni-button')
+      .evaluateAll(
+        (buttons) =>
+          buttons.length >= 2 && buttons.every((button) => button.scrollWidth <= button.clientWidth + 1),
+      ),
+  )
+  if (mobile) {
+    assert.ok(!cancelled.entries.some((entry) => entry.id === event.id))
+    await visible(b, '.closed-receipt', '报名已关闭')
+    await capture(b, 'closed-receipt', '.closed-receipt')
+    await confirm(guest, '.closed-receipt .receipt-action', 'reportPayment', host)
+    await visible(b, '.closed-receipt', '退出中，待核实')
+    assert.equal(await b.locator('.closed-receipt .receipt-action').count(), 0)
+  } else {
+    await visible(b, '.payment-status', '报名已关闭')
+    assert.equal(await b.locator('.paid-event .pay-note, .paid-event .copy-note').count(), 0)
+    await capture(b, 'report-late', '.paid-event')
+    await confirm(guest, '.report-late', 'reportPayment', host)
+  }
+  await visible(a, '.payment-row .payment-status', '退出中，待核实')
+  assert.equal(await a.locator('.close-unpaid').count(), 0)
+  await visible(a, '.schedule .fact', '已报名 0 / 1 人')
+  await confirm(host, '.confirm-payment', 'confirmPayment', guest)
+  await visible(b, mobile ? '.closed-receipt' : '.payment-status', '待退款')
+  await confirm(host, '.confirm-refund', 'confirmRefund', guest)
+  if (mobile) {
+    await b.locator('.refund-record').filter({ hasText: title }).first().waitFor()
+    await b.locator('.closed-receipt').waitFor({ state: 'detached' })
+  } else {
+    await visible(b, '.payment-status', '已退款')
+    await b.goBack()
+  }
+  await a.goBack()
+  console.log('PASS', layout, 'paid RSVP, unverified exit, late report, refunds and seat release')
 }
 
 async function showcaseFlow(host, guest, mobile) {
@@ -221,7 +305,6 @@ async function showcaseFlow(host, guest, mobile) {
   const b = guest.page
   stage = 'showcase navigation'
   for (const page of [a, b]) {
-    await page.goBack()
     if (mobile) await page.locator('.showcase-link').click()
     else await page.locator('.nav-item').filter({ hasText: '小橱窗' }).click()
     await page.locator('.showcase-all.current').waitFor()
@@ -330,17 +413,18 @@ async function showcaseFlow(host, guest, mobile) {
   )
 }
 
-async function exercise(mobile) {
+async function exercise(mobile, closeOnly = false) {
   layout = mobile ? 'mobile' : 'desktop'
   stage = 'local registration'
   const site = await runtimeSite()
   try {
     assert.equal(new URL(site.origin).hostname, '127.0.0.1')
-    const [first, second] = await invites(site)
-    const host = await register(site, mobile, first, '手作阿禾')
-    const guest = await register(site, mobile, second, buyer)
-    await eventFlow(host, guest, mobile)
-    await showcaseFlow(host, guest, mobile)
+    const admin = await invites(site)
+    const host = await register(site, mobile, admin.first, '手作阿禾')
+    const guest = await register(site, mobile, admin.second, buyer)
+    await eventFlow(host, guest, mobile, admin, closeOnly)
+    await admin.logout()
+    if (!closeOnly) await showcaseFlow(host, guest, mobile)
     assert.equal(host.errors + guest.errors, 0)
   } finally {
     for (const context of browser.contexts()) await context.close()
@@ -358,9 +442,13 @@ try {
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     ],
   })
-  for (const mobile of [false, true]) {
+  for (const [mobile, closeOnly] of [
+    [false, false],
+    [true, false],
+    [true, true],
+  ]) {
     try {
-      await exercise(mobile)
+      await exercise(mobile, closeOnly)
     } catch (error) {
       // Playwright exceptions can contain credentials or rendered DOM.
       console.error(

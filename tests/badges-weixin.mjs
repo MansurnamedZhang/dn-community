@@ -27,6 +27,9 @@ function key(el, attr) {
   return value.split('||')[0].split('.').at(-1)
 }
 const vendor = {
+  // Admin also registers page visibility hooks for the admission desk.
+  onShow: () => {},
+  onHide: () => {},
   computed,
   watch,
   nextTickMP: nextTick,

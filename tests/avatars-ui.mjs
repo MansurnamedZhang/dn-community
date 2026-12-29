@@ -97,6 +97,51 @@ async function exercise(mobile, fromMP) {
   const name = mobile ? '湖畔小伙伴' : '桂花小伙伴'
   const edit = page.locator('.account .edit').filter({ hasText: '编辑资料' })
   const nickname = page.locator('.editor input').first()
+  let saves = 0
+  page.on('request', (req) => {
+    if (req.url() === site.origin + '/api/action' && req.postDataJSON()?.type === 'profile') saves++
+  })
+  async function keyboardAction(action, key) {
+    const before = saves
+    const actions = page.locator('.editor .actions')
+    await actions.evaluate((row) => {
+      document.documentElement.dataset.actionClicks = '0'
+      row.addEventListener(
+        'click',
+        () => {
+          const data = document.documentElement.dataset
+          data.actionClicks = String(Number(data.actionClicks) + 1)
+        },
+        true,
+      )
+    })
+    await page.locator('.editor .seek textarea').focus()
+    for (const button of ['secondary', 'save']) {
+      await page.keyboard.press('Tab')
+      const target = actions.locator('.' + button)
+      assert.ok(
+        await target.evaluate((el) => {
+          const style = getComputedStyle(el)
+          return (
+            el === document.activeElement &&
+            style.outlineStyle !== 'none' &&
+            parseFloat(style.outlineWidth) >= 2
+          )
+        }),
+        button + ' keyboard focus',
+      )
+      if (button === action) break
+    }
+    await page.keyboard.press(key)
+    await actions.waitFor({ state: 'hidden' })
+    await edit.waitFor()
+    assert.equal(
+      await page.evaluate(() => document.documentElement.dataset.actionClicks),
+      '1',
+      action + ' ' + key,
+    )
+    assert.equal(saves - before, Number(action === 'save'), action + ' profile writes')
+  }
   const pick = (id) => page.locator(`.editor .option[data-avatar="${id}"]`).click()
   // uni-image appends its internal img only after loading the displayed background.
   const picture = (selector, id) =>
@@ -114,6 +159,14 @@ async function exercise(mobile, fromMP) {
   }
 
   let current = store.state.me.avatar
+  if (!mobile) {
+    for (const key of ['Enter', 'Space']) {
+      await edit.click()
+      await selected(current)
+      await nickname.fill('取消时不保存')
+      await keyboardAction('secondary', key)
+    }
+  }
   await edit.click()
   await selected(current)
   await nickname.fill(name)
@@ -154,7 +207,8 @@ async function exercise(mobile, fromMP) {
   await selected(40)
   assert.equal(await nickname.inputValue(), name)
   await page.screenshot({ path: '.qa/avatars-' + label + '.png', animations: 'disabled' })
-  await page.locator('.editor .save').click()
+  if (mobile) await page.locator('.editor .save').click()
+  else await keyboardAction('save', 'Enter')
   await edit.waitFor()
   await picture('.account .profile .picture', 40)
   const deadline = Date.now() + timeout
@@ -179,7 +233,7 @@ async function exercise(mobile, fromMP) {
   await selected(40)
   assert.equal(await nickname.inputValue(), '尚未保存的昵称')
   if (mobile) await page.goBack()
-  else await page.locator('.editor .save').click()
+  else await keyboardAction('save', 'Space')
   await edit.waitFor()
   await picture('.account .profile .picture', fromMP)
   await edit.click()

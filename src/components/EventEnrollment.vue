@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Entry, EventRequest } from '@/lib/model'
-import { advancedSignup, attendeeCount } from '@/lib/events'
+import { advancedSignup, attendeeCount, eventRange } from '@/lib/events'
 import { priceLabel } from '@/lib/money'
 import { confirm, eventTime, member, now, person, refresh, state, toast } from '@/lib/store'
 import MemberName from '@/components/MemberName.vue'
@@ -17,6 +17,7 @@ const count = computed(() => attendeeCount(props.entry))
 const needed = computed(() => Math.max(0, rules.value.minimum - count.value))
 const advanced = computed(() => advancedSignup(props.entry))
 const mine = computed(() => props.entry.admission?.mine)
+const hasMeetingPoint = computed(() => props.entry.program?.blocks?.some((block) => block.type === 'place'))
 const joined = computed(() => props.entry.attendees.includes(state.me.id) || mine.value?.status === 'joined')
 const closed = computed(
   () =>
@@ -124,15 +125,15 @@ const statuses = {
   rejected: '未通过',
   expired: '已过期',
 }
+const reviewable = (request: EventRequest) => request.status === 'pending' && !request.needsReconfirm
 const records = computed(() =>
   owner.value
     ? [...(props.entry.admission?.requests || [])].sort(
-        (a, b) =>
-          Number(b.status === 'pending') - Number(a.status === 'pending') || a.createdAt - b.createdAt,
+        (a, b) => Number(reviewable(b)) - Number(reviewable(a)) || a.createdAt - b.createdAt,
       )
     : [],
 )
-const pending = computed(() => records.value.filter((item) => item.status === 'pending').length)
+const pending = computed(() => records.value.filter(reviewable).length)
 const visible = computed(() => (expanded.value ? records.value.slice(0, limit.value) : []))
 const confirming = ref(false)
 const disabled = computed(() => props.busy || confirming.value)
@@ -206,8 +207,26 @@ function apply(waitlist: boolean) {
 }
 
 function confirmSeat() {
-  if (!offered.value || closed.value || paymentOpen.value) return
+  if (!offered.value || mine.value?.needsReconfirm || closed.value || paymentOpen.value) return
   return register('confirmSeat', { requestId: mine.value!.id }, '报名成功')
+}
+
+function reconfirm() {
+  if (!mine.value?.needsReconfirm || !activeRequest.value || closed.value) return
+  const pending = mine.value.status === 'pending'
+  const terms = fee.value ? '费用仍为每人 ' + priceLabel(fee.value) + '，平台不会扣款。' : ''
+  const next = pending
+    ? mine.value.waitIntent
+      ? '确认后继续等待审核，通过后进入候补。'
+      : '确认后继续等待审核。'
+    : '确认后继续候补，收到留位通知后还需确认名额。'
+  return submit(
+    'reconfirmEvent',
+    { requestId: mine.value.id },
+    pending ? '已确认，等待审核' : '已确认，恢复候补',
+    '确认新安排？',
+    eventRange(props.entry) + ' · ' + props.entry.location + '。' + terms + next,
+  )
 }
 
 function withdraw() {
@@ -223,7 +242,7 @@ function withdraw() {
 }
 
 function review(request: EventRequest, approve: boolean) {
-  if (!owner.value || request.status !== 'pending' || closed.value) return
+  if (!owner.value || !reviewable(request) || closed.value) return
   return submit(
     'reviewEvent',
     { requestId: request.id, approve },
@@ -311,10 +330,31 @@ function review(request: EventRequest, approve: boolean) {
       <button v-else-if="expiredOffer" class="refresh-offer" @tap="refresh()">留位已到期，刷新名额</button>
       <view v-else-if="activeRequest && mine" class="my-request">
         <view class="state-label">
-          {{ statuses[mine.status] }}{{ mine.role ? ' · ' + mine.role : ''
+          {{ mine.needsReconfirm ? '待确认新安排' : statuses[mine.status]
+          }}{{ mine.role ? ' · ' + mine.role : ''
           }}{{ mine.position ? ' · 第 ' + mine.position + ' 位' : '' }}
         </view>
         <view v-if="closed" class="sub">{{ entry.hidden ? '活动已下架' : '报名已截止' }}</view>
+        <view v-else-if="mine.needsReconfirm" class="reconfirm-panel">
+          <view class="strong">{{ eventRange(entry) }}</view>
+          <view>{{ entry.location }}</view>
+          <view v-if="hasMeetingPoint" class="sub">请同时核对上方的集合点说明。</view>
+          <view class="sub">
+            {{
+              mine.status === 'pending' ? '确认后继续等待审核。' : '确认前暂停递补，确认后按原顺序继续候补。'
+            }}
+            请在 {{ eventTime(entry.deadline || 0) }} 前确认。
+          </view>
+          <button
+            class="primary reconfirm-event"
+            role="button"
+            tabindex="0"
+            :disabled="disabled"
+            @tap="reconfirm"
+          >
+            确认新安排{{ fee ? ' · ' + priceLabel(fee) : '' }}
+          </button>
+        </view>
         <template v-else>
           <view v-if="mine.status === 'pending'" class="sub">
             审核通过前不占名额。{{ rules.waitlist ? '通过时若已满员，将进入候补。' : '' }}
@@ -435,7 +475,9 @@ function review(request: EventRequest, approve: boolean) {
           <button class="request-member" role="button" tabindex="0" @tap="person(record.memberId)">
             <MemberName :user="member(record.memberId)" />
           </button>
-          <text class="state-label">{{ statuses[record.status] }}</text>
+          <text class="state-label">
+            {{ record.needsReconfirm ? '待本人确认' : statuses[record.status] }}
+          </text>
         </view>
         <view class="line">
           <text class="sub">
@@ -459,13 +501,22 @@ function review(request: EventRequest, approve: boolean) {
             <text user-select>{{ record.answers[i]?.join('、') || '未填写' }}</text>
           </view>
         </view>
+        <view v-if="record.needsReconfirm && !closed" class="sub">
+          {{ record.status === 'pending' ? '本人确认新安排后可审核。' : '本人确认新安排后恢复候补。' }}
+        </view>
         <view
-          v-if="record.status === 'pending' && !closed && noSeat(record.role) && !rules.waitlist"
+          v-if="
+            record.status === 'pending' &&
+            !record.needsReconfirm &&
+            !closed &&
+            noSeat(record.role) &&
+            !rules.waitlist
+          "
           class="sub"
         >
           名额已满，请先增加名额或开启候补。
         </view>
-        <view v-if="record.status === 'pending' && !closed" class="line review">
+        <view v-if="record.status === 'pending' && !record.needsReconfirm && !closed" class="line review">
           <button
             class="secondary review-reject"
             role="button"
@@ -545,6 +596,19 @@ function review(request: EventRequest, approve: boolean) {
   border-radius: 9px;
   margin-top: 10px;
   padding: 9px 12px;
+}
+.reconfirm-panel {
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #edf7f0;
+  color: #17583f;
+}
+.reconfirm-panel .sub {
+  color: #446553;
+}
+.reconfirm-event {
+  margin-top: 8px;
 }
 .formation,
 .signup,

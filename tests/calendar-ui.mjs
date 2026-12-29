@@ -11,7 +11,7 @@ const origin = await listenLoopback(server)
 const errors = []
 let browser
 
-async function home(mobile) {
+async function home(mobile, scenario) {
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1360, height: 930 },
     isMobile: mobile,
@@ -26,6 +26,49 @@ async function home(mobile) {
     return route.abort()
   })
   const page = await context.newPage()
+  if (scenario) {
+    // A fixed Beijing noon makes the exact end and midnight boundaries deterministic.
+    const midnight = Date.parse('2027-01-01T00:00:00+08:00')
+    const hour = (n) => midnight + n * 3600000
+    await page.clock.setFixedTime(hour(12))
+    await page.route(
+      (url) => url.origin === origin && /^\/api\/(login|state)$/.test(url.pathname),
+      async (route) => {
+        const response = await route.fetch({ maxRedirects: 0 })
+        const json = await response.json()
+        const state = json.state
+        const base = state.entries.find((e) => e.kind === 'event' && e.authorId !== state.me.id)
+        const event = (title, start, end, extra = {}) => ({
+          ...base,
+          title,
+          id: 'test-' + start,
+          attendees: [],
+          startsAt: hour(start),
+          deadline: hour(start),
+          program: {
+            endsAt: hour(end),
+            template: '自由活动',
+            blocks: [],
+            rules: { mode: 'direct', roles: [], questions: [] },
+          },
+          ...extra,
+        })
+        state.entries = [
+          ...state.entries.filter((e) => e.kind !== 'event'),
+          event('零点结束', -4, 0),
+          event('刚好结束', 9, 12, { attendees: [state.me.id] }),
+          event('取消活动', 13, 14, { cancelled: true }),
+        ]
+        if (scenario === 'mixed') {
+          state.entries.push(
+            event('跨年进行中', -2, 14),
+            event('下午活动', 15, 18, { admission: { mine: { status: 'waiting', needsReconfirm: true } } }),
+          )
+        }
+        await route.fulfill({ response, json })
+      },
+    )
+  }
   page.setDefaultTimeout(5500)
   page.on('pageerror', (err) => errors.push(err.message))
   page.on('response', (r) => {
@@ -45,6 +88,42 @@ const week = (offset) =>
   Array.from({ length: 7 }, (_, i) => date(0, today.getUTCDate() + offset * 7 + i).getUTCDate())
 const numbers = async (days) => (await days.allTextContents()).map((s) => Number(s.match(/\d+/)?.[0]))
 const lake = '西湖落日骑行计划'
+
+async function checkSmallDetail() {
+  const page = await home(true)
+  try {
+    await page.setViewportSize({ width: 320, height: 716 })
+    await page.locator('.nav-item').filter({ hasText: '活动' }).tap()
+    await page.locator('.board .event').filter({ hasText: lake }).tap()
+    await page.locator('.detail .schedule .join').waitFor()
+    for (const [selector, width, height] of [
+      ['.story .tools uni-button', 44, 40],
+      ['.copy-location', 44, 40],
+      ['.schedule .join', 120, 44],
+    ]) {
+      const box = await page.locator(selector).first().boundingBox()
+      assert.ok(box && box.width >= width && box.height >= height, 'small touch area ' + selector)
+    }
+    const issues = await page.evaluate(() => {
+      const nodes = [
+        ...document.querySelectorAll('.schedule .hint, .schedule .tag, .actions uni-button, .copy-location'),
+      ]
+      return nodes
+        .filter((e) => {
+          const box = e.getBoundingClientRect()
+          return (
+            box.width &&
+            (parseFloat(getComputedStyle(e).fontSize) < 12 || box.left < -1 || box.right > innerWidth + 1)
+          )
+        })
+        .map((e) => e.className)
+    })
+    assert.deepEqual(issues, [], 'small detail type and bounds')
+    await shot(page, 'detail-320')
+  } finally {
+    await page.context().close()
+  }
+}
 
 // The active slot changes before uni-swiper and the calendar's height transition finish.
 async function settledGrid(calendar) {
@@ -126,6 +205,30 @@ async function checkCompact() {
   await agenda.locator('.day').nth(1).click()
   await page.locator('.board .day.chosen').waitFor()
   assert.deepEqual(await page.locator('.board .event .section-title').allInnerTexts(), [lake])
+  await page.context().close()
+}
+
+async function checkToday(mobile, scenario) {
+  const page = await home(mobile, scenario)
+  const mixed = scenario === 'mixed'
+  if (!mobile) assert.equal(await page.locator('.agenda .day.today .pin.has').count(), Number(mixed))
+  await page.locator('.nav-item').filter({ hasText: '活动' }).click()
+  const today = page.locator('.board .day.today')
+  const titles = page.locator('.board .event .section-title')
+  async function select(mode, expected) {
+    await page.locator('.board .filter').filter({ hasText: mode }).click()
+    await today.waitFor()
+    assert.equal(await today.locator('.pin.has').count(), Number(expected.length > 0), mode + ' marker')
+    await today.click()
+    await page.locator('.board .day.today.chosen').waitFor()
+    assert.equal(await page.locator('.board .filter.current').innerText(), mode)
+    assert.deepEqual(await titles.allInnerTexts(), expected, mode + ' today')
+  }
+  await select('近期', mixed ? ['跨年进行中', '下午活动'] : [])
+  if (mixed)
+    assert.deepEqual(await page.locator('.board .event .state').allInnerTexts(), ['进行中', '待确认安排'])
+  await select('往期', ['刚好结束'])
+  await select('我参与的', mixed ? ['刚好结束', '下午活动'] : ['刚好结束'])
   await page.context().close()
 }
 
@@ -286,6 +389,13 @@ try {
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
   await checkCompact()
+  await checkSmallDetail()
+  console.log('PASS 320px detail actions, type size and touch bounds')
+  for (const mobile of [true, false]) {
+    await checkToday(mobile, 'mixed')
+    await checkToday(mobile, 'ended')
+  }
+  console.log('PASS mobile and desktop today filters, calendar markers, midnight and reconfirmation')
   page = await home(true)
   await checkMobile(page)
   assert.deepEqual(errors, [])

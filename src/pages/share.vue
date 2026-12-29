@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { onLoad, onReady, onUnload } from '@dcloudio/uni-app'
+import { onHide, onLoad, onReady, onShow, onUnload } from '@dcloudio/uni-app'
 import Gate from '@/components/Gate.vue'
 import DnIcon from '@/components/Icon.vue'
 import { state, phase, refresh } from '@/lib/store'
@@ -12,7 +12,8 @@ const ready = ref(false)
 const failed = ref(false)
 const unavailable = ref(false)
 const checking = ref(false)
-let disposed = false
+let visible = true
+let generation = 0
 let opening = false
 
 onLoad((query) => {
@@ -22,19 +23,34 @@ onLoad((query) => {
 onReady(() => {
   ready.value = true
 })
-onUnload(() => {
-  disposed = true
+function pause() {
+  visible = false
+  generation++
+  checking.value = false
+  opening = false
+}
+onHide(pause)
+onUnload(pause)
+onShow(() => {
+  visible = true
+  void enter()
 })
 function home() {
-  disposed = true
-  uni.reLaunch({ url: '/pages/index' })
+  pause()
+  uni.reLaunch({
+    url: '/pages/index',
+    fail: () => {
+      visible = true
+    },
+  })
 }
 async function enter() {
-  const ref = target.value
+  const item = target.value
   if (
     !ready.value ||
-    disposed ||
-    !ref ||
+    !visible ||
+    unavailable.value ||
+    !item ||
     checking.value ||
     opening ||
     !state.me.active ||
@@ -42,12 +58,14 @@ async function enter() {
   )
     return
   const owner = state.me.id
+  const version = generation
   checking.value = true
   failed.value = false
   // A warm WeChat scene may still hold a prior snapshot. Recheck before opening.
   const ok = await refresh(true)
+  if (!visible || version !== generation) return
   checking.value = false
-  if (disposed || !state.me.active || phase.value !== 'ready') return
+  if (!state.me.active || phase.value !== 'ready') return
   if (state.me.id !== owner) {
     void enter()
     return
@@ -56,14 +74,15 @@ async function enter() {
     failed.value = true
     return
   }
-  if (!canShare(ref)) {
+  if (!canShare(item)) {
     unavailable.value = true
     return
   }
   opening = true
   uni.redirectTo({
-    url: sharedDetailPath(ref),
+    url: sharedDetailPath(item),
     fail() {
+      if (version !== generation) return
       opening = false
       failed.value = true
     },
@@ -91,15 +110,33 @@ watch([ready, phase, () => state.me.id, () => state.me.active], () => {
     >
       重新加载
     </button>
-    <button class="secondary" role="button" tabindex="0" @tap="home" @keydown.enter.prevent="home">
+    <button class="secondary share-exit" role="button" tabindex="0" @tap="home" @keydown.enter.prevent="home">
       返回社区
     </button>
   </view>
-  <Gate v-else-if="phase !== 'ready' || !state.me.active" :share-label="target && shareLabels[target.kind]" />
-  <view v-else class="empty">正在打开分享…</view>
+  <Gate
+    v-else-if="phase !== 'ready' || !state.me.active"
+    :share-label="target && shareLabels[target.kind]"
+    :share-target="target"
+    @leave-share="home"
+  />
+  <view v-else class="share-loading panel">
+    <view role="status">正在打开分享…</view>
+    <button
+      class="secondary share-exit"
+      role="button"
+      tabindex="0"
+      @tap="home"
+      @keydown.enter.prevent="home"
+      @keydown.space.prevent="home"
+    >
+      返回社区
+    </button>
+  </view>
 </template>
 <style scoped>
-.share-unavailable {
+.share-unavailable,
+.share-loading {
   margin: 15vh auto 0;
   max-width: 440px;
   width: 90%;
@@ -117,5 +154,6 @@ watch([ready, phase, () => state.me.id, () => state.me.active], () => {
 .primary,
 .secondary {
   width: 100%;
+  min-height: 44px;
 }
 </style>

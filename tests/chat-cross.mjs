@@ -50,6 +50,60 @@ const send = async (p, body) => {
   await p.locator('.chat-send').click()
   await bubble(p, body)
 }
+async function checkCounter(page, width) {
+  await page.setViewportSize({ width, height: 590 })
+  const input = page.locator('.chat-compose textarea')
+  const log = page.locator('.chat-log .uni-scroll-view-content')
+  const counter = page.locator('.compose-help.counting')
+  const draft = '行'.repeat(899)
+  async function measure(position) {
+    return log.evaluate(async (content, position) => {
+      const scroller = content.parentElement
+      if (position === 'bottom') scroller.scrollTop = scroller.scrollHeight
+      if (position === 'history') scroller.scrollTop = 100
+      // Allow the scroll event and the subsequent uni-app scroll-into-view update to settle.
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)
+      const box = scroller.getBoundingClientRect()
+      const bubble = [...content.querySelectorAll('.chat-bubble')].at(-1).getBoundingClientRect()
+      return {
+        top: scroller.scrollTop,
+        gap:
+          Math.min(box.bottom, document.querySelector('.chat-compose').getBoundingClientRect().top) -
+          bubble.bottom,
+      }
+    }, position)
+  }
+  await input.fill(draft)
+  await counter.waitFor({ state: 'hidden' })
+  const start = await measure('bottom')
+  assert.ok(start.top > 200 && start.gap >= 0, width + ' px: scrollable group at bottom')
+  await input.fill(draft + '程')
+  await counter.waitFor()
+  assert.match(await counter.innerText(), /900\s*\/\s*1000/)
+  const bottom = await measure()
+  assert.ok(bottom.gap >= 0, width + ' px: counter clipped the last bubble')
+  console.log('PASS', width, 'px: bottom gap at 900 characters', Math.round(bottom.gap), 'px')
+  await page.screenshot({ path: '.qa/chat-' + width + '-counter.png', animations: 'disabled' })
+  const history = await measure('history')
+  assert.ok(history.gap < -100, width + ' px: reading older messages')
+  await input.fill(draft)
+  await counter.waitFor({ state: 'hidden' })
+  assert.equal((await measure()).top, history.top, width + ' px: hiding counter jumped out of history')
+  await input.fill(draft + '程')
+  await counter.waitFor()
+  assert.equal((await measure()).top, history.top, width + ' px: showing counter jumped out of history')
+  await input.fill('🌿'.repeat(450))
+  await counter.waitFor({ state: 'hidden' })
+  await input.fill('🌿'.repeat(1000))
+  await counter.waitFor()
+  assert.match(await counter.innerText(), /1000\s*\/\s*1000/)
+  assert.equal(await page.locator('.chat-send').getAttribute('disabled'), null)
+  await input.fill('行'.repeat(1001))
+  assert.match(await counter.innerText(), /请删减 1 字/)
+  assert.notEqual(await page.locator('.chat-send').getAttribute('disabled'), null)
+  await input.fill('')
+  await measure('bottom')
+}
 const shot = async (p, label) => {
   await p.evaluate(() => document.fonts.ready)
   const width = await p.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth])
@@ -390,6 +444,10 @@ try {
   await send(phone, '我也会到南门集合。')
   assert.equal((await rejoinedSend).postDataJSON().joinVersion, rejoinedVersion)
   console.log('PASS paged history stops at current signup and new sends carry the rejoin version')
+  stage = 'mobile group counter'
+  for (const width of [320, 390]) await checkCounter(phone, width)
+  await phone.setViewportSize({ width: 390, height: 844 })
+  console.log('PASS mobile group chat follows bottom and preserves history across 899/900 characters')
   stage = 'change identity with a live page'
   let immediate
   const stop = watch(

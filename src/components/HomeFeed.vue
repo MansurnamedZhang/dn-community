@@ -20,10 +20,10 @@
                   近期活动
                   <text v-if="activity.feeFen">· {{ priceLabel(activity.feeFen) }}/人</text>
                 </view>
-                <view class="event-title cut">{{ activity.title }}</view>
+                <view class="event-title">{{ activity.title }}</view>
                 <view class="row time">
                   <DnIcon name="calendar-days" color="white" :size="26" />
-                  {{ eventRange(activity) }}
+                  <text class="cut">{{ eventRange(activity) }}</text>
                 </view>
                 <view class="row time">
                   <DnIcon name="map-pin" color="white" :size="26" />
@@ -227,12 +227,13 @@ const ranked = computed(() => {
 }
 .feature,
 .slides {
-  height: 352rpx;
+  height: max(211px, 401rpx);
 }
 .feature {
   position: relative;
   background: #194a39;
-  border-radius: 30rpx;
+  border-radius: 34rpx;
+  box-shadow: 0 5px 16px rgba(21, 74, 55, 0.1);
   overflow: hidden;
   transform: translateZ(0);
 }
@@ -253,23 +254,29 @@ const ranked = computed(() => {
 .veil {
   background: linear-gradient(
     90deg,
-    rgba(10, 49, 38, 0.94),
-    rgba(12, 53, 41, 0.76) 33%,
-    rgba(12, 53, 41, 0.05) 75%
+    rgba(8, 46, 35, 0.96),
+    rgba(8, 48, 37, 0.78) 37%,
+    rgba(8, 48, 37, 0.33) 72%,
+    rgba(8, 48, 37, 0.05)
   );
 }
 .intro {
   position: relative;
   z-index: 1;
   color: white;
-  padding: 32rpx 0 0 36rpx;
-  width: 71%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  height: 100%;
+  padding: 20rpx 0 20rpx 36rpx;
+  width: 74%;
 }
 .eyebrow {
   color: #d9f9ad;
-  font-size: 22rpx;
+  font-size: max(12px, 22rpx);
   font-weight: 600;
-  letter-spacing: 2rpx;
+  letter-spacing: 0.4px;
   gap: 10rpx;
 }
 .dot {
@@ -279,25 +286,33 @@ const ranked = computed(() => {
   background: #d4f59a;
 }
 .event-title {
-  font-size: 40rpx;
-  line-height: 1.45;
+  font-size: clamp(19px, 39rpx, 28px);
+  line-height: 1.32;
   font-weight: 750;
-  margin: 13rpx 0 11rpx;
+  margin: 12rpx 0;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 4px #082e2359;
 }
 .time {
-  font-size: 24rpx;
+  max-width: 100%;
+  font-size: max(13px, 24rpx);
   gap: 11rpx;
   margin-top: 3rpx;
   color: #f4f6ed;
 }
 .cta {
   display: inline-flex;
-  margin-top: 28rpx;
+  margin-top: 18rpx;
   padding: 10rpx 22rpx;
   border-radius: 30rpx;
   background: #d7f6a3;
   color: #153629;
-  font-size: 24rpx;
+  font-size: max(13px, 24rpx);
   font-weight: 650;
   gap: 12rpx;
 }
@@ -306,7 +321,7 @@ const ranked = computed(() => {
   top: 20rpx;
   right: 20rpx;
   z-index: 2;
-  padding: 0 16rpx;
+  padding: 0 8rpx;
   border-radius: 40rpx;
   background: rgba(10, 38, 29, 0.62);
 }
@@ -332,10 +347,10 @@ const ranked = computed(() => {
 }
 .notice {
   margin-top: 18rpx;
-  background: #e9f0e7;
+  background: #e6f2e9;
   padding: 19rpx 22rpx;
   color: #365d4b;
-  font-size: 25rpx;
+  font-size: max(13px, 25rpx);
   gap: 16rpx;
   border-radius: 18rpx;
 }
@@ -349,15 +364,15 @@ const ranked = computed(() => {
   gap: 28rpx;
 }
 .mode {
-  font-size: 27rpx;
+  font-size: max(13px, 27rpx);
   font-weight: 500;
-  color: #7c877f;
+  color: #576c61;
   position: relative;
   padding: 6rpx 0 12rpx;
 }
 .mode.active {
   font-weight: 700;
-  font-size: 33rpx;
+  font-size: max(15px, 33rpx);
   color: #172923;
 }
 .active::after {
@@ -372,7 +387,7 @@ const ranked = computed(() => {
   border-radius: 5rpx;
 }
 .quick {
-  font-size: 25rpx;
+  font-size: max(13px, 25rpx);
   font-weight: 600;
   gap: 5rpx;
   color: #17724f;
@@ -391,7 +406,7 @@ const ranked = computed(() => {
   padding: 10rpx 22rpx;
   background: #e9ede9;
   color: #58665e;
-  font-size: 24rpx;
+  font-size: max(13px, 24rpx);
   border-radius: 32rpx;
 }
 .chip.current {
@@ -403,6 +418,24 @@ const ranked = computed(() => {
   background: #fff;
   border-radius: 24rpx;
   overflow: hidden;
+  box-shadow: 0 2px 9px rgba(18, 60, 42, 0.04);
+}
+@media screen and (max-width: 374px) {
+  .modes {
+    gap: 10px;
+  }
+  .feature .intro {
+    width: calc(100% - 74px);
+    padding-left: 14px;
+  }
+  .eyebrow {
+    gap: 4px;
+    letter-spacing: 0;
+  }
+  .feature-share {
+    right: 8px;
+    padding: 0;
+  }
 }
 .empty-action {
   font-size: 26rpx;

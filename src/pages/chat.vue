@@ -38,7 +38,14 @@ const {
 } = useChat()
 const group = computed(() => kind.value === 'event')
 const available = computed(() => mayRead.value && !denied.value)
-const canSend = computed(() => available.value && !!draft.value.trim() && !sending.value && !loading.value)
+// Match the server's trimmed Unicode code-point count. One emoji can occupy
+// two UTF-16 code units in a native textarea.
+const draftLength = computed(() => [...draft.value.trim()].length)
+const canSend = computed(
+  () =>
+    available.value && draftLength.value > 0 && draftLength.value <= 1000 && !sending.value && !loading.value,
+)
+const counting = computed(() => draftLength.value >= 900)
 const expanded = ref(false)
 const lines = ref(1)
 const keyboard = ref(0)
@@ -122,7 +129,9 @@ function latest() {
 }
 onShow(resizeLog)
 onResize(resizeLog)
-watch([available, keyboard, expanded, lines, error], resizeLog)
+// On narrow screens the counter takes a new line even after the textarea
+// reaches its maximum height. Only follow the end if the reader was there.
+watch([available, keyboard, expanded, lines, counting, error], resizeLog)
 watch(
   () => messages.value[messages.value.length - 1]?.id,
   (id, previous) => {
@@ -379,7 +388,7 @@ onUnmounted(() => {
                   v-model="draft"
                   class="compose-input"
                   :style="{ height: lines * 24 + 'px' }"
-                  :maxlength="1000"
+                  :maxlength="2000"
                   placeholder="输入消息…"
                   aria-label="输入消息"
                   fixed
@@ -398,9 +407,11 @@ onUnmounted(() => {
               {{ sending ? '发送中' : '发送' }}
             </button>
           </view>
-          <view class="compose-help" :class="{ counting: draft.length >= 900 }">
+          <view class="compose-help" :class="{ counting }">
             <text class="desktop-label">Enter 发送，Shift + Enter 换行</text>
-            <text>{{ draft.length }} / 1000</text>
+            <text :class="{ 'over-limit': draftLength > 1000 }">
+              {{ draftLength > 1000 ? '请删减 ' + (draftLength - 1000) + ' 字' : draftLength + ' / 1000' }}
+            </text>
           </view>
         </view>
       </view>
@@ -475,6 +486,7 @@ onUnmounted(() => {
 }
 .members-toggle {
   flex-shrink: 0;
+  min-height: 40px;
   gap: 8rpx;
   margin-left: 18rpx;
   padding: 16rpx;
@@ -558,6 +570,7 @@ onUnmounted(() => {
 }
 .earlier {
   line-height: 72rpx;
+  min-height: 40px;
 }
 .chat-items {
   padding: 0 26rpx;
@@ -569,7 +582,7 @@ onUnmounted(() => {
 .chat-time,
 .chat-system {
   text-align: center;
-  color: #6b7c72;
+  color: #576c60;
   font-size: 23rpx;
 }
 .chat-time {
@@ -686,14 +699,37 @@ onUnmounted(() => {
   opacity: 1;
 }
 .compose-help {
-  color: #728077;
+  color: #586e62;
   font-size: 12px;
   justify-content: flex-end;
   margin-top: 7px;
 }
 .compose-help.counting {
   display: flex;
-  color: #a75a20;
+  color: #954c17;
+}
+.compose-help .over-limit {
+  color: #ad362e;
+  font-weight: 600;
+}
+@media screen and (max-width: 374px) {
+  .room-title,
+  .chat-bubble,
+  .chat-send {
+    font-size: 14px;
+  }
+  .room-text .hint,
+  .members-toggle,
+  .sender,
+  .history,
+  .chat-time,
+  .chat-system,
+  .chat-jump {
+    font-size: 12px;
+  }
+  .host {
+    font-size: 11px;
+  }
 }
 /* #ifdef H5 */
 .chat-room {
@@ -781,7 +817,7 @@ onUnmounted(() => {
     justify-content: space-between;
   }
   .compose-help .desktop-label {
-    color: #728077;
+    color: #586e62;
     font-size: inherit;
   }
 }

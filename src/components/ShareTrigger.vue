@@ -57,6 +57,19 @@ function press(event: KeyboardEvent) {
 .share-trigger.green {
   color: #126844;
 }
+@media screen and (max-width: 480px) {
+  .share-trigger {
+    font-size: 13px;
+    min-height: 38px;
+    min-width: 44px;
+    padding-inline: 6px;
+  }
+  .share-trigger.green {
+    background: #eff7f2;
+    padding-inline: 10px;
+    border-radius: 20px;
+  }
+}
 .share-trigger.white {
   color: white;
 }

@@ -175,9 +175,12 @@ import {
   attendeeCount,
   canApply,
   cover,
+  eventFilters as filters,
+  type EventFilter,
   eventRange,
   events,
   lastEventDay,
+  matchesEventDay,
   myEvents,
   status,
 } from '@/lib/events'
@@ -192,9 +195,7 @@ import WebIcon from './WebIcon.vue'
 import SmartCover from '../SmartCover.vue'
 
 const props = defineProps<{ initialDay?: number }>()
-const filters = ['近期', '我参与的', '往期'] as const
-type Mode = (typeof filters)[number]
-const mode = ref<Mode>('近期')
+const mode = ref<EventFilter>('近期')
 const day = ref<number>()
 const monthFilter = ref<number>()
 const category = ref('')
@@ -216,7 +217,7 @@ function clearDate() {
   monthFilter.value = undefined
 }
 
-function changeMode(tab: Mode) {
+function changeMode(tab: EventFilter) {
   mode.value = tab
   openOnly.value = false
   clearDate()
@@ -256,22 +257,12 @@ const candidates = computed(() =>
     (e) => (!category.value || e.category === category.value) && (!openOnly.value || canApply(e)),
   ),
 )
-// A date and its activity count must use the same set of items. Past and
-// upcoming events can coexist today, so respect the current tab for today.
-function matchesDay(e: Entry, key: number) {
-  return (
-    !e.cancelled &&
-    dayKey(e.startsAt!) <= key &&
-    key <= lastEventDay(e) &&
-    (mode.value === '我参与的' || key !== today.value || (mode.value === '近期' ? active(e) : !active(e)))
-  )
-}
 const marks = computed(() => {
   const days = new Map<number, { count: number; mine: boolean }>()
   for (const e of candidates.value) {
     const last = lastEventDay(e)
     for (let key = dayKey(e.startsAt!); key <= last; key++) {
-      if (!matchesDay(e, key)) continue
+      if (!matchesEventDay(e, key, mode.value)) continue
       const mark = days.get(key) ?? { count: 0, mine: false }
       mark.count++
       mark.mine ||= mine(e)
@@ -284,7 +275,9 @@ const visible = computed(() => {
   const list = candidates.value
   const selected = day.value
   if (selected !== undefined) {
-    return list.filter((e) => matchesDay(e, selected)).sort((a, b) => a.startsAt! - b.startsAt!)
+    return list
+      .filter((e) => matchesEventDay(e, selected, mode.value))
+      .sort((a, b) => a.startsAt! - b.startsAt!)
   }
   const start = monthFilter.value
   const end = start === undefined ? Infinity : monthStart(start, 1)
@@ -592,6 +585,7 @@ function exportSchedule() {
 }
 .state[data-status='已报名'],
 .state[data-status='待确认'],
+.state[data-status='待确认安排'],
 .state[data-status='可候补'] {
   background: #fcf2df;
   color: #946228;

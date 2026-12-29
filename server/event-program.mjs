@@ -63,13 +63,14 @@ export function attachPrograms(sql, me, byId) {
     positions.set(entryId, new Map())
   }
   const rows = sql.all(
-    `SELECT r.entryId,r.id,r.memberId,r.status,r.role,r.createdAt,r.expiresAt,r.waitIntent,
+    `SELECT r.entryId,r.id,r.memberId,r.status,r.role,r.createdAt,r.expiresAt,r.waitIntent,c.requestId AS required,
     CASE WHEN r.memberId=? OR e.authorId=? THEN r.answers END AS answers
-    FROM event_requests r JOIN entries e ON e.id=r.entryId ORDER BY r.createdAt,r.rowid`,
+    FROM event_requests r JOIN entries e ON e.id=r.entryId
+    LEFT JOIN event_reconfirmations c ON c.requestId=r.id ORDER BY r.createdAt,r.rowid`,
     me.id,
     me.id,
   )
-  for (const { entryId, role, expiresAt, answers, ...row } of rows) {
+  for (const { entryId, role, expiresAt, answers, required, ...row } of rows) {
     const event = byId.get(entryId)
     if (!event?.admission) continue
     const a = event.admission
@@ -83,6 +84,7 @@ export function attachPrograms(sql, me, byId) {
       queue.set(role, row.position)
     }
     if (answers === null) continue
+    if (required) row.needsReconfirm = true
     row.waitIntent = !!row.waitIntent
     if (role) row.role = role
     if (expiresAt !== null) row.expiresAt = expiresAt
@@ -227,15 +229,23 @@ export function handleEnrollment(sql, actor, event, input, now) {
   if (type === 'applyEvent') apply(sql, actor, event, rules, input, now)
   else {
     const request = sql.get(
-      'SELECT * FROM event_requests WHERE entryId=? AND id=?',
+      `SELECT r.*,c.requestId AS required FROM event_requests r
+       LEFT JOIN event_reconfirmations c ON c.requestId=r.id WHERE r.entryId=? AND r.id=?`,
       event.id,
       text(input.requestId, '申请编号', 80),
     )
     check(request, '申请不存在', 404)
-    if (type === 'reviewEvent') {
+    if (type === 'reconfirmEvent') {
+      check(request.memberId === actor.id, '只能确认自己的报名安排', 403)
+      check(request.required && pending.includes(request.status), '申请状态已更新，请刷新', 409)
+      sql.run('DELETE FROM event_reconfirmations WHERE requestId=?', request.id)
+      if (request.status === 'pending')
+        notice(sql, event.authorId, event, actor.name + ' 已确认新安排，请审核报名申请', now)
+    } else if (type === 'reviewEvent') {
       check(actor.id === event.authorId, '仅发起人可以审核', 403)
       check(typeof input.approve === 'boolean', '请选择审核结果')
       check(rules.mode === 'review' && request.status === 'pending', '该申请已处理', 409)
+      check(!request.required, '请等待申请人重新确认活动安排', 409)
       if (!input.approve) {
         sql.run("UPDATE event_requests SET status='rejected',answers='[]' WHERE id=?", request.id)
         notice(sql, request.memberId, event, '本次报名申请未通过', now)
@@ -247,7 +257,9 @@ export function handleEnrollment(sql, actor, event, input, now) {
         notice(sql, request.memberId, event, '审核通过，已加入候补队列', now)
       }
     } else {
+      check(type === 'confirmSeat', '无效的报名操作')
       check(request.memberId === actor.id, '只能确认自己的候补席位', 403)
+      check(!request.required, '请先重新确认活动安排', 409)
       check(request.status === 'offered' && request.expiresAt > now, '候补席位已失效', 409)
       checkFeeConsent(sql, event, actor, input)
       reserve(sql, event, request, now)
@@ -285,6 +297,7 @@ export function reconcileEvent(sql, id, now) {
     now,
   )
   for (const row of expiry) {
+    sql.run('DELETE FROM event_reconfirmations WHERE requestId=?', row.id)
     sql.run("UPDATE event_requests SET status='expired',expiresAt=NULL,answers='[]' WHERE id=?", row.id)
     const reason = event.cancelled
       ? '活动取消，申请已结束'
@@ -306,7 +319,8 @@ export function reconcileEvent(sql, id, now) {
     const available = availability(sql, event, rules)
     const until = Math.min(event.deadline, now + holdTime)
     const waiting = sql.all(
-      "SELECT id,memberId,role FROM event_requests WHERE entryId=? AND status='waiting' ORDER BY createdAt,rowid",
+      `SELECT id,memberId,role FROM event_requests r WHERE entryId=? AND status='waiting'
+       AND NOT EXISTS (SELECT 1 FROM event_reconfirmations WHERE requestId=r.id) ORDER BY createdAt,rowid`,
       id,
     )
     for (const request of waiting) {

@@ -29,8 +29,14 @@
             v-for="tab in tabs"
             :key="tab.key"
             class="nav-item tap"
+            role="button"
+            tabindex="0"
+            :aria-label="tab.key === 'write' ? '发布' : tab.name"
+            :aria-pressed="page === tab.key"
             :class="{ selected: page === tab.key, create: tab.key === 'write' }"
             @tap="switchTab(tab.key)"
+            @keydown.enter.prevent="switchTab(tab.key)"
+            @keydown.space.prevent="switchTab(tab.key)"
           >
             <view class="nav-symbol">
               <DnIcon
@@ -44,10 +50,26 @@
           </view>
         </view>
         <view class="row tools">
-          <button class="showcase-link" :class="{ current: inShowcase }" @tap="switchTab('showcase')">
+          <button
+            class="showcase-link"
+            role="button"
+            tabindex="0"
+            :class="{ current: inShowcase }"
+            @tap="switchTab('showcase')"
+            @keydown.enter.prevent="switchTab('showcase')"
+            @keydown.space.prevent="switchTab('showcase')"
+          >
             小橱窗
           </button>
-          <button class="icon-button" aria-label="搜索社区" @tap="toggleSearch">
+          <button
+            class="icon-button"
+            aria-label="搜索社区"
+            role="button"
+            tabindex="0"
+            @tap="toggleSearch"
+            @keydown.enter.prevent="toggleSearch"
+            @keydown.space.prevent="toggleSearch"
+          >
             <DnIcon :name="searching ? 'x' : 'search'" :size="40" />
           </button>
           <button class="primary desktop-publish" @tap="publish()">
@@ -299,7 +321,9 @@ onShow(() => {
   right: 0;
   z-index: 12;
   background: #fff;
-  box-shadow: 0 -1px 0 rgba(19, 47, 33, 0.07);
+  box-shadow:
+    0 -1px 0 rgba(19, 47, 33, 0.06),
+    0 -5px 16px rgba(22, 62, 43, 0.035);
   padding: 12rpx 0 calc(9rpx + env(safe-area-inset-bottom));
 }
 .nav-item {
@@ -309,8 +333,9 @@ onShow(() => {
   flex-direction: column;
   justify-content: center;
   gap: 5rpx;
-  font-size: 22rpx;
-  color: #77837e;
+  font-size: max(12px, 22rpx);
+  min-height: 44px;
+  color: #5d6e66;
 }
 .nav-symbol {
   display: flex;
@@ -321,8 +346,11 @@ onShow(() => {
 .create .nav-symbol {
   width: 88rpx;
   height: 76rpx;
+  min-width: 44px;
+  min-height: 40px;
   border-radius: 29rpx;
-  background: #177752;
+  background: #116e50;
+  box-shadow: 0 3px 8px #0d5a4124;
 }
 .create .nav-label,
 .desktop-publish,
@@ -376,6 +404,17 @@ onShow(() => {
 .hit .hint {
   margin-top: 7rpx;
 }
+@media screen and (max-width: 414px) {
+  .showcase-link {
+    min-height: 32px;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+  }
+  .header .icon-button {
+    height: 40px;
+  }
+}
 /* #ifdef MP-WEIXIN */
 .header {
   height: 46px;
@@ -401,6 +440,24 @@ onShow(() => {
 @media (max-width: 395px) {
   .opc {
     display: none;
+  }
+}
+@media (max-width: 350px) {
+  .header {
+    padding-left: 10px;
+  }
+  .brand {
+    font-size: 16px;
+  }
+  .wordmark {
+    gap: 4px;
+  }
+  .brand-img {
+    width: 28px;
+    height: 28px;
+  }
+  .showcase-link {
+    padding-inline: 6px;
   }
 }
 /* #endif */

@@ -16,7 +16,7 @@ const name = '动态入驻示例'
 const applicant = '固定码入驻示例'
 let browser
 
-async function open(url = origin, mobile = true, existing) {
+async function open(url = origin, mobile = true, existing, useClock = false) {
   assert.equal(new URL(url).origin, origin)
   const context =
     existing ||
@@ -27,6 +27,7 @@ async function open(url = origin, mobile = true, existing) {
       serviceWorkers: 'block',
     }))
   const p = await context.newPage()
+  if (useClock) await p.clock.install()
   p.setDefaultTimeout(12000)
   p.on('pageerror', (e) => errors.push(e.message))
   p.on('console', (message) => {
@@ -245,9 +246,89 @@ async function reviewJoin(admin, url) {
   console.log('PASS review QR, pending recovery by reload and gate, approval, automatic login and stop')
 }
 
-async function simultaneousTabs(code, legacy = false) {
+async function recoverAfterVenueExpiry(url, { phone, id }) {
+  await phone.locator('.device-generate').click()
+  const code = (await phone.locator('.device-code').innerText()).trim()
+  const guest = await open(url, true, undefined, true)
+  await guest.locator('.access-recover').click()
+  const input = guest.locator('.gate.embedded .gate-code input')
+  await input.fill(code.slice(0, 6))
+  // Advance only the browser's clock. The original device code is still
+  // valid on the Worker and must be redeemed there, independently of admission.
+  await guest.clock.fastForward('03:00:00')
+  assert.equal(await input.inputValue(), code.slice(0, 6))
+  await input.fill(code)
+  await guest.locator('.gate-submit').click()
+  await guest.locator('.venue-joined').filter({ hasText: name }).waitFor()
+  await guest.locator('.access-home').click()
+  assert.equal((await profile(guest, name)).id, id)
+  await guest.context().close()
+  const back = await open(url, true, undefined, true)
+  await back.locator('.access-recover').click()
+  await back.clock.fastForward('03:00:00')
+  await back.locator('.access-back').click()
+  await show(back, '.access-result')
+  assert.equal(await back.locator('.venue-submit').count(), 0)
+  await back.context().close()
+  console.log('PASS venue expiry preserves device login but blocks returning to the expired form')
+}
+
+async function clearDraftAfterSync(url, { phone }) {
+  const guest = await open(url)
+  const draft = [
+    ['.venue-name input', '前一位申请人'],
+    ['.venue-bio textarea', '本次填写的简介'],
+    ['.venue-tags input', '设计，创作'],
+  ]
+  for (const [selector, value] of draft) await guest.locator(selector).fill(value)
+  await tap(guest, '日常办公')
+  await guest.locator('.access-recover').click()
+  await guest.locator('.access-back').click()
+  for (const [selector, value] of draft) assert.equal(await guest.locator(selector).inputValue(), value)
+  assert.equal(await guest.locator('.venue-kind.chosen').count(), 1)
+  await guest.route('**/api/state', (route) => route.abort('internetdisconnected'))
+  const sibling = await open(origin, true, guest.context())
+  const previous = await phone.locator('.device-code').textContent()
+  await phone.locator('.device-generate').click()
+  await phone.waitForFunction((old) => {
+    const code = document.querySelector('.device-code')?.textContent
+    return code && code !== old
+  }, previous)
+  await sibling.locator('.login-mode').click()
+  await sibling.locator('.gate-code input').fill((await phone.locator('.device-code').innerText()).trim())
+  await sibling.locator('.gate-submit').click()
+  await show(guest, '.gate-offline')
+  await account(sibling)
+  await sibling.locator('.sign-out').click()
+  await sibling.locator('.uni-modal__btn_primary').click()
+  await guest.locator('.access-back').click()
+  for (const [selector] of draft) assert.equal(await guest.locator(selector).inputValue(), '')
+  assert.equal(await guest.locator('.venue-kind.chosen').count(), 0)
+  await guest.context().close()
+  console.log('PASS guest draft survives recovery mode but is cleared on cross-tab login and failed sync')
+}
+
+async function simultaneousTabs(code, legacy = false, otherCode = code) {
   const first = await open(origin, false)
   const second = await open(origin, false, first.context())
+  const lagging = !legacy && (await open(origin, false, first.context()))
+  const release = Promise.withResolvers()
+  const snapshot = Promise.withResolvers()
+  if (lagging) {
+    await show(lagging, '.gate-submit')
+    await lagging.route(
+      '**/api/state',
+      async (route) => {
+        // Deliver an actual authenticated snapshot only after a newer logout.
+        const response = await route.fetch({ maxRedirects: 0 })
+        snapshot.resolve(response.status())
+        await release.promise
+        await route.fulfill({ response })
+        await response.dispose()
+      },
+      { times: 1 },
+    )
+  }
   const pause = Promise.withResolvers()
   const sent = Promise.withResolvers()
   const sync = Promise.withResolvers()
@@ -258,7 +339,7 @@ async function simultaneousTabs(code, legacy = false) {
     [second, '登录测试乙'],
   ]) {
     if (legacy) await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
-    await page.locator('.gate-code input').fill(code)
+    await page.locator('.gate-code input').fill(page === first ? code : otherCode)
     await page.locator('.gate-name input').fill(nickname)
     await page.route('**/api/login', async (route) => {
       exchanges++
@@ -269,11 +350,16 @@ async function simultaneousTabs(code, legacy = false) {
       await route.continue()
     })
   }
-  await second.route('**/api/state', async (route) => {
-    sync.resolve()
-    await finishSync.promise
-    await route.continue()
-  })
+  await second.route(
+    '**/api/state',
+    async (route) => {
+      sync.resolve()
+      await finishSync.promise
+      if (legacy) await route.continue()
+      else await route.abort('internetdisconnected')
+    },
+    { times: 1 },
+  )
   await first.locator('.gate-submit').click()
   await Promise.race([
     sent.promise,
@@ -290,8 +376,15 @@ async function simultaneousTabs(code, legacy = false) {
       throw Error('missing cross-tab refresh')
     }),
   ])
-  await second.locator('.gate-submit:not([disabled])').click()
+  await show(second, '.gate-sync')
+  assert.equal(await second.locator('.gate-submit,.gate-code,.pair-start').count(), 0)
   finishSync.resolve()
+  if (!legacy) {
+    await show(second, '.gate-offline')
+    assert.equal(await second.locator('.gate-submit,.gate-code,.pair-start,.nav-item').count(), 0)
+    await capture(second, 'tab-retry')
+    await second.locator('.gate-retry').filter({ hasText: '使用当前账号' }).click()
+  }
   await show(second, '.nav-item')
   await show(first, '.nav-item')
   assert.equal(exchanges, 1, 'only one tab may spend an invitation')
@@ -299,11 +392,27 @@ async function simultaneousTabs(code, legacy = false) {
     await account(page)
     await page.locator('.profile .identity').filter({ hasText: '登录测试甲' }).waitFor()
   }
+  if (lagging) {
+    await show(lagging, '.gate-sync')
+    assert.equal(await Promise.race([snapshot.promise, lagging.waitForTimeout(3000)]), 200)
+  }
   await second.locator('.sign-out').click()
   await second.locator('.uni-modal__btn_primary').click()
   await show(first, '.gate-submit')
   await show(second, '.gate-submit')
   assert.equal(await first.locator('.profile').count(), 0)
+  if (lagging) {
+    await show(lagging, '.gate-submit')
+    const finished = lagging.waitForEvent('requestfinished', (r) => r.url() === origin + '/api/state')
+    release.resolve()
+    await finished
+    await lagging.bringToFront()
+    await lagging.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+    assert.equal(await lagging.locator('.nav-item,.profile,.gate-offline').count(), 0)
+    assert.ok(await lagging.locator('.gate-submit').isVisible())
+  }
   await first.context().close()
   console.log(
     'PASS simultaneous login, slow state and logout synchronization',
@@ -372,22 +481,26 @@ try {
   await admin.locator('.management').click()
   await tap(admin, '生成邀请码')
   const invite = (await admin.locator('.invitation .code').innerText()).trim()
-  await simultaneousTabs(invite)
-  await admin.bringToFront()
   await tap(admin, '生成邀请码')
   await admin.locator('.uni-modal__btn_primary').click()
   await admin.waitForFunction(
     (old) => document.querySelector('.invitation .code')?.innerText?.trim() !== old,
     invite,
   )
-  await simultaneousTabs((await admin.locator('.invitation .code').innerText()).trim(), true)
+  const otherInvite = (await admin.locator('.invitation .code').innerText()).trim()
+  await simultaneousTabs(invite, false, otherInvite)
+  // The second, valid invite was never submitted or consumed during recovery.
+  await simultaneousTabs(otherInvite, true)
   await admin.bringToFront()
   await admin.locator('.admin .tab').filter({ hasText: '现场入驻' }).click()
   await show(admin, '.venue-create')
   await capture(admin, 'admin-create')
   const member = await directJoin(await create(admin, 'dynamic', '周末开放日', 1))
   await tap(admin, '新建入驻码')
-  await reviewJoin(admin, await create(admin, 'review', '前台申请登记', 2))
+  const paper = await create(admin, 'review', '前台申请登记', 2)
+  await recoverAfterVenueExpiry(paper, member)
+  await clearDraftAfterSync(paper, member)
+  await reviewJoin(admin, paper)
   await pair(member)
   assert.deepEqual(errors, [])
   console.log('PASS local identity UI, rendered QR decoding and 375px / desktop layout')

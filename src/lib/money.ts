@@ -2,6 +2,7 @@
 export const maxFen = 99999999
 export const paymentLabels = {
   pending: '待付款',
+  cancelled_pending: '报名已关闭',
   reported: '已转账，待核实',
   reported_exit: '退出中，待核实',
   paid: '已确认收款',

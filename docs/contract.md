@@ -25,6 +25,7 @@
 - `rules.mode` 为 `direct`、`review`、`invite`。可选 `opensAt` 早于报名截止。`roles` 中各身份名额总和等于容量。`roster` 为 `members` 或 `participants`，后者只对发起人和已报名者展示完整名单，其余成员读取 `attendeeCount`。受邀者 ID 列表只下发给发起人。有报名、申请或候补时锁定费用、报名方式、角色名和表单。已锁定的费用不会因成员退出而解锁。
 - `applyEvent {entryId,version,role?,answers,waitlist,agreeFeeFen?}`。每题一个字符串数组，空答案为 `[]`。无问卷时 `answers` 为 `[]`。仅在满额时提交 `waitlist:true`。有高级条件时旧版 `join` 和 Agent 直接报名都会被拒绝。发起人也要报名才占位，免本人邀请和审核。
 - `reviewEvent {entryId,version,requestId,approve}` 仅发起人操作。本人可用 `withdrawEvent` 撤回待审核或候补申请，或用 `confirmSeat` 确认收到的候补名额，两者都要求活动、版本和申请编号，付费确认另需 `agreeFeeFen`。同时校验总名额和分角色余量，已经留位的名额不能被其他报名抢占。退出、取消和收退款仍走原操作。
+- 开始或结束时间、地点或集合点变更时，若 `admission.mine.needsReconfirm` 为真，申请人须核对新安排并提交 `reconfirmEvent {entryId,version,requestId}`。确认前暂停审核、自动留位与席位确认，允许撤回。确认后仍须完成原有审核、候补及付费确认流程。
 - `admission` 包含本人资格、成团情况和角色计数。本人仅查看 `mine`，发起人另有 `requests`。状态为待审核 `pending`、排队 `waiting`、留位 `offered`、已报名 `joined`、未通过 `rejected` 或已过期 `expired`。留位到期时间取 15 分钟和截止时间的较早者。下架暂停补位，恢复后重算。仅正式报名写入成员表、加入群聊和建立付费记录。付款与退款未核实前仍按原规则占位。
 
 ## 活动管理
@@ -81,11 +82,13 @@
 ## 线下收款
 
 - 发布活动可附加 `feeFen`（人民币分，0 或省略为免费，最高 99999999）。收费必填 `payNote`，最多 200 字。仅发起人与尚有报名及有效账单的成员可读。发起人可见全部 `payments`，其他成员仅可见本人最近一笔。
-- 付费报名传 `join {entryId,version,agreeFeeFen}`，金额必须与活动一致。报名产生一笔 `pending` 记录并占位。活动开始前，未付款成员可用 `leave {entryId,paymentId,expectedUpdatedAt}` 解除。下列账务操作都传 `entryId, paymentId, expectedStatus, expectedUpdatedAt`，从最新记录取值。状态或版本冲突返回 409，重新核实后再提交。
+- 付费报名传 `join {entryId,version,agreeFeeFen}`，金额必须与活动一致。报名产生一笔 `pending` 记录并占位。活动开始前，未付款成员可用 `leave {entryId,paymentId,expectedUpdatedAt}` 退出。后续核款操作须从最新记录取得 `paymentId, expectedStatus, expectedUpdatedAt`，通常还需 `entryId`。下架后通过个人凭据补报时可省略 `entryId`。状态或版本冲突返回 409，重新核对后再提交。
 - 成员 `reportPayment` 标记已转账（`reported`），发起人 `confirmPayment` 确认收款（`paid`）或 `resetPayment` 标记未到账。线下收款可直接从待付款确认。
 - 每笔报名的 `payments[].refundUntil` 是退款申请截止时间，单位为毫秒。报名时取该场活动的开始时间。改期时，待付款、已标记转账和已收款记录只延长到更晚的开始时间。退出后重新报名会生成独立的截止时间。
-- 确认收款后，成员可在服务端时间小于 `refundUntil` 时用 `requestRefund` 申请退出（`refund_requested`）。申请期内的已收款记录、待核实和待退款的款项都会阻止删除活动，包括通过举报移除。发起人线下退款并 `confirmRefund` 后释放名额（`refunded`）。资金由双方线下处理，社区只记录状态。
-- 活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。下架后再取消时，失去查看权限的待付款成员收到不带活动链接的通知。已退款成员的 `eventRefunds` 显示确认退款当时的标题，后续改名不会更改这份摘要。
+- 服务端时间小于 `refundUntil` 时，已标记转账或已收款的成员均可用 `requestRefund` 申请退出。系统在 `exitRequestedAt` 记录申请时间。已收款转为 `refund_requested`，待核实转账转为 `reported_exit`。后者即使在截止后确认到账，也会转为待退款。线下退清并 `confirmRefund` 后释放名额（`refunded`）。核实未到账时，发起人可用 `resetPayment` 结束待核实的退出。
+- 活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。下架后再取消时，失去查看权限的待付款成员收到不带活动链接的通知。已退款成员的 `eventRefunds` 显示确认退款当时的标题。
+- 活动取消时，未标记转账的报名不再占位，返回 `cancelled_pending` 和 `closedAt`。成员可用 `reportPayment` 补报并转为 `reported_exit`。已失去下架活动详情权限的成员，可通过 `closedPayments` 中的本人凭据补报，不能据此重新入群或查看活动。
+- 仅发起人可用 `closeUnpaid` 核实未收款，适用于取消后已释放的未标记记录，或活动已开始且仍占位的未标记记录。核实关闭后不能再次补报。其他成员尚有未确认的待付款记录、仍在退款申请期内的已收款记录，或存在待核实、待退款的款项时，直接删除和通过举报移除活动都会被拒绝。
 
 ## 小橱窗
 

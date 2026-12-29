@@ -38,6 +38,8 @@ const modules = {
   '../lib/events.js': {
     advancedSignup: (entry) => requiresApplication(entry.program.rules),
     attendeeCount: (entry) => entry.attendeeCount ?? entry.attendees.length,
+    eventRange: (entry) =>
+      new Date(entry.startsAt).toISOString() + '–' + new Date(entry.program.endsAt).toISOString(),
   },
   '../lib/store.js': {
     state,
@@ -178,6 +180,7 @@ const entry = reactive({
   kind: 'event',
   eventVersion: 7,
   authorId: host.id,
+  location: '西溪阅览室',
   startsAt,
   deadline,
   capacity: editor.capacity,
@@ -246,6 +249,28 @@ try {
   agree = true
   await tap('withdraw-event')
   expectSubmit('withdrawEvent', { requestId: request.id })
+  for (const status of ['pending', 'waiting']) {
+    entry.admission.mine = { ...request, status, needsReconfirm: true }
+    assert.equal(get('confirm-seat'), undefined)
+    assert.equal(get('apply-event'), undefined)
+    agree = false
+    await tap('reconfirm-event')
+    assert.ok(prompts.at(-1).message.includes(priceLabel(entry.feeFen)))
+    assert.ok(prompts.at(-1).message.includes(entry.location))
+    assert.equal(submissions.length, 0)
+    agree = true
+    const confirming = tap('reconfirm-event')
+    entry.eventVersion++
+    await confirming
+    assert.equal(submissions.length, 0)
+    await tap('reconfirm-event')
+    expectSubmit('reconfirmEvent', { requestId: request.id })
+    await tap('withdraw-event')
+    expectSubmit('withdrawEvent', { requestId: request.id })
+    entry.hidden = true
+    assert.equal(get('reconfirm-event'), undefined)
+    entry.hidden = false
+  }
   entry.admission.mine = { ...request, status: 'offered', expiresAt: now.value + 900000 }
   agree = false
   await tap('confirm-seat')
@@ -277,6 +302,11 @@ try {
   await tap('review-reject', rows('record')[0])
   expectSubmit('reviewEvent', { requestId: request.id, approve: false })
   await tap('review-approve', rows('record')[1])
+  expectSubmit('reviewEvent', { requestId: 'request-2', approve: true })
+  entry.admission.requests[0].needsReconfirm = true
+  assert.equal(get('review-approve', 'bindtap', rows('record')[1]), undefined)
+  assert.equal(get('review-reject', 'bindtap', rows('record')[1]), undefined)
+  await tap('review-approve', rows('record')[0])
   expectSubmit('reviewEvent', { requestId: 'request-2', approve: true })
 } finally {
   ui.stop()

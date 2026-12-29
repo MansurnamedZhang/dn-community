@@ -328,8 +328,9 @@ function write() {
 }
 .nav-item.selected,
 .channel.chosen {
-  color: #0f6b4c;
-  background: #dfeee6;
+  color: #105f45;
+  background: #deefe6;
+  box-shadow: inset 3px 0 #168460;
   font-weight: 650;
 }
 .nav-item:hover,

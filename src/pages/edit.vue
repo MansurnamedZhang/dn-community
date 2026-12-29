@@ -212,7 +212,7 @@ async function save() {
           placeholder="希望找到的伙伴或得到的帮助"
         />
       </view>
-      <view class="actions">
+      <view class="actions" @keydown="press">
         <!-- #ifdef H5 -->
         <button
           v-if="desktop"
@@ -220,14 +220,21 @@ async function save() {
           role="button"
           :tabindex="saving ? -1 : 0"
           :disabled="saving"
-          @tap="back()"
-          @keydown.enter.prevent="!saving && back()"
-          @keydown.space.prevent="!saving && back()"
+          @tap="!saving && back()"
         >
           取消
         </button>
         <!-- #endif -->
-        <button class="primary save" :loading="saving" :disabled="saving" @tap="save">保存资料</button>
+        <button
+          class="primary save"
+          role="button"
+          :tabindex="saving ? -1 : 0"
+          :loading="saving"
+          :disabled="saving"
+          @tap="save"
+        >
+          保存资料
+        </button>
       </view>
     </view>
     <!-- #ifdef H5 -->
@@ -354,8 +361,30 @@ async function save() {
 }
 .save {
   margin-top: 32rpx;
+  min-height: 44px;
+}
+@media screen and (max-width: 374px) {
+  .avatar-group,
+  .avatar-shuffle {
+    min-height: 38px;
+    font-size: 12px;
+  }
+  .label,
+  .field,
+  .save {
+    font-size: 14px;
+  }
+  .tip {
+    font-size: 12px;
+    color: #586e62;
+  }
 }
 /* #ifdef H5 */
+.actions .secondary:focus-visible,
+.actions .save:focus-visible {
+  outline: 3px solid #126b50;
+  outline-offset: 3px;
+}
 .avatar-shuffle:focus-visible,
 .avatar-group:focus-visible,
 .option:focus-visible {

@@ -1,7 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { confirm, detail, eventTime, go, isShared, logout, now, state, timeAgo } from '@/lib/store'
-import type { Entry } from '@/lib/model'
+import {
+  act,
+  confirm,
+  detail,
+  eventTime,
+  go,
+  isShared,
+  logout,
+  now,
+  state,
+  timeAgo,
+  toast,
+} from '@/lib/store'
+import type { ClosedPayment, Entry } from '@/lib/model'
 import { attendeeCount, eventRange, status as eventStatus } from '@/lib/events'
 import { paymentLabels, priceLabel } from '@/lib/money'
 import ProfileCard from '@/components/ProfileCard.vue'
@@ -33,6 +45,33 @@ const heading = computed(() => {
 })
 const selected = ref(0)
 const refunds = computed(() => (selected.value === 0 ? (state.eventRefunds ?? []) : []))
+const closed = computed(() => (selected.value === 0 ? (state.closedPayments ?? []) : []))
+const reporting = ref('')
+
+async function reportClosed(bill: ClosedPayment) {
+  if (reporting.value || bill.status !== 'cancelled_pending') return
+  const owner = state.me.id
+  reporting.value = bill.id
+  try {
+    const ok = await confirm(
+      '补报已转账？',
+      '仅在已向「' +
+        bill.title +
+        '」发起人支付 ' +
+        priceLabel(bill.feeFen) +
+        ' 时确认。平台不会扣款，也不会恢复报名。',
+    )
+    if (!ok || owner !== state.me.id) return
+    const result = await act('reportPayment', {
+      paymentId: bill.id,
+      expectedStatus: bill.status,
+      expectedUpdatedAt: bill.updatedAt,
+    })
+    if (result && owner === state.me.id) toast('已补报，等待发起人核实')
+  } finally {
+    reporting.value = ''
+  }
+}
 const groups = computed(() => {
   const id = state.me.id
   const events = state.entries.filter((item) => item.kind === 'event')
@@ -75,6 +114,7 @@ function summary(item: Entry) {
         ? '已开始'
         : attendeeCount(item) + '/' + item.capacity + ' 人报名'
   const parts = [eventRange(item), status]
+  if (item.admission?.mine?.needsReconfirm && !parts.includes('待确认安排')) parts.push('待确认安排')
   if (item.hidden && status !== '已下架') parts.unshift('已下架')
   if (item.program && item.authorId === state.me.id) {
     const count = item.admission?.requests?.filter((r) => r.status === 'pending').length
@@ -158,11 +198,47 @@ async function signOut() {
           >
             {{ group.label }}
             <text class="count">
-              {{ group.items.length + (index === 0 ? (state.eventRefunds?.length ?? 0) : 0) }}
+              {{
+                group.items.length +
+                (index === 0 ? (state.eventRefunds?.length ?? 0) + (state.closedPayments?.length ?? 0) : 0)
+              }}
             </text>
           </view>
         </view>
-        <view v-if="!current.items.length && !refunds.length" class="empty">
+        <view v-for="bill in closed" :key="bill.id" class="closed-receipt">
+          <view class="between receipt-heading">
+            <text class="receipt-state">{{ paymentLabels[bill.status] }}</text>
+            <text>{{ priceLabel(bill.feeFen) }}</text>
+          </view>
+          <view class="receipt-title">{{ bill.title }}</view>
+          <view class="hint">活动已取消 · {{ eventTime(bill.closedAt) }}</view>
+          <view v-if="bill.hostInactive" class="receipt-help">
+            发起人账号已停用。请保留转账凭证，联系管理员协助核对。发起人恢复账号后可处理账单。
+          </view>
+          <view v-if="bill.status === 'cancelled_pending'" class="receipt-help">
+            如已向发起人付款，请补报以便核对。未付款无需操作。
+          </view>
+          <view v-else class="receipt-help">
+            {{
+              bill.status === 'reported_exit'
+                ? '已补报，请等待发起人核实，无需重复付款。'
+                : '发起人已确认收款，请留意线下退款。'
+            }}
+          </view>
+          <button
+            v-if="bill.status === 'cancelled_pending'"
+            class="secondary receipt-action"
+            role="button"
+            tabindex="0"
+            :disabled="!!reporting"
+            @tap="reportClosed(bill)"
+            @keydown.enter.prevent="reportClosed(bill)"
+            @keydown.space.prevent="reportClosed(bill)"
+          >
+            补报已转账
+          </button>
+        </view>
+        <view v-if="!current.items.length && !refunds.length && !closed.length" class="empty">
           <!-- #ifdef H5 -->
           <view v-if="desktop" class="row placeholder">
             <WebIcon :name="selected === 2 ? 'messages-square' : 'calendar-days'" :size="24" />
@@ -216,6 +292,40 @@ async function signOut() {
 </template>
 
 <style scoped>
+.closed-receipt {
+  margin: 14px 0;
+  border-radius: 14px;
+  padding: 14px;
+  background: #f3f8f4;
+  border: 1px solid #dceae1;
+  overflow-wrap: anywhere;
+}
+.receipt-heading {
+  font-weight: 650;
+  color: #155e47;
+  font-size: 16px;
+}
+.receipt-state {
+  font-size: 13px;
+}
+.receipt-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 8px 0 2px;
+}
+.receipt-help {
+  color: #4f655c;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.receipt-action {
+  min-height: 42px;
+  margin-top: 12px;
+  background: white;
+  color: #126448;
+  border: 1px solid #b7d3c2;
+  font-size: 14px;
+}
 .refund-record {
   padding: 16px 0;
   border-top: 1px solid #edf0ed;
@@ -321,6 +431,12 @@ async function signOut() {
   font-weight: 600;
 }
 @media screen and (min-width: 960px) {
+  .closed-receipt {
+    margin: 16px 20px;
+  }
+  .receipt-action {
+    width: max-content;
+  }
   .account {
     display: grid;
     grid-template-columns: clamp(265px, 33%, 348px) minmax(0, 1fr);

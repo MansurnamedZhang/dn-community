@@ -1,4 +1,5 @@
-import { go, identityRpc, isShared, phase, state, pendingKey } from './store'
+import { go, identityRpc, isShared, phase, state, pendingKey, toast } from './store'
+import { parseTarget, type ShareTarget } from './shareTarget'
 
 export interface Venue {
   id: string
@@ -76,7 +77,18 @@ export function parseAccessScan(value: string) {
   return '/pages/access?' + kind + '=' + match[2]
 }
 
-export async function scanAccess() {
+// A share landing is a temporary gate. Replace it so it cannot independently
+// redirect the application page when admission changes the shared session.
+export function openAccess(path: string, target?: ShareTarget) {
+  const share = target && parseTarget(target.kind, target.id)
+  if (!share || !path.startsWith('/pages/access?join=')) return go(path)
+  uni.redirectTo({
+    url: path + '&shareKind=' + share.kind + '&shareId=' + share.id,
+    fail: () => toast('暂时无法打开入驻申请，请重试'),
+  })
+}
+
+export async function scanAccess(target?: ShareTarget) {
   // #ifdef MP-WEIXIN
   return new Promise<void>((resolve, reject) => {
     uni.scanCode({
@@ -85,7 +97,7 @@ export async function scanAccess() {
       success(res) {
         const path = parseAccessScan(res.result)
         if (!path) return reject(new Error('请扫描本社区的现场码或网页登录码'))
-        go(path)
+        openAccess(path, target)
         resolve()
       },
       fail(err) {
@@ -129,6 +141,7 @@ interface Pending {
   claim: string
   label: string
   until: number
+  share?: ShareTarget
 }
 function pending() {
   const items = uni.getStorageSync(pendingKey) as Pending[]
@@ -145,6 +158,24 @@ function pending() {
 }
 export function pendingClaim(ticket: string) {
   return pending().find((item) => item.ticket === ticket)?.claim || ''
+}
+// Bind only validated identifiers to the live receipt. Its normal expiry,
+// rejection and account cleanup also discard the destination.
+export function pendingShare(claim: string, target?: ShareTarget) {
+  const items = pending()
+  const item = items.find((entry) => entry.claim === claim)
+  if (!item) return
+  const current = target && parseTarget(target.kind, target.id)
+  if (!current) return parseTarget(item.share?.kind, item.share?.id)
+  if (item.share?.kind !== current.kind || item.share.id !== current.id) {
+    item.share = current
+    try {
+      uni.setStorageSync(pendingKey, items)
+    } catch {
+      toast('无法保存分享链接，请留在本页等待审核')
+    }
+  }
+  return current
 }
 export function pendingPaths() {
   return pending().map((item) => ({ path: '/pages/access?join=' + item.ticket, label: item.label }))
@@ -169,6 +200,7 @@ export async function identityRequest(
   op: string,
   fields: Record<string, unknown> = {},
   current?: () => boolean,
+  shareTarget?: ShareTarget,
 ): Promise<IdentityReply> {
   const extra: Record<string, unknown> = {}
   const submitting = op === 'venueJoin'
@@ -192,7 +224,10 @@ export async function identityRequest(
       uni.getStorageSync(pendingKey + ':device') !== extra.deviceKey
     )
       throw new Error('本机身份已更新，请重新打开社区')
-    remember(draft)
+    // Save the destination with the claim before sending. A member can leave
+    // while the response is in flight. These identifiers stay on this device.
+    const share = shareTarget && parseTarget(shareTarget.kind, shareTarget.id)
+    remember(share ? { ...draft, share } : draft)
   }
   if (current && !current()) throw new Error('登录请求已取消')
   let result: IdentityReply

@@ -222,12 +222,16 @@ try {
   })
   await waiting.store.refresh(true)
   const paperDraft = await waiting.api.identityRequest('venueInspect', { ticket: paper.ticket })
-  const started = waiting.api.identityRequest('venueJoin', {
-    ...form,
-    name: '等待入驻',
-    claim: paperDraft.claim,
-  })
+  const target = { kind: 'topic', id: 'bookclub' }
+  const started = waiting.api.identityRequest(
+    'venueJoin',
+    { ...form, name: '等待入驻', claim: paperDraft.claim },
+    undefined,
+    target,
+  )
   await sent.promise
+  const duringSubmit = client('local-processing', waiting.storage)
+  assert.deepEqual({ ...duringSubmit.api.pendingShare(paperDraft.claim) }, target)
   assert.equal((await started).status, 'processing')
   const reopened = client('local-processing', waiting.storage)
   await reopened.store.refresh(true)
@@ -240,6 +244,7 @@ try {
     'processing',
   )
   assert.equal(reopened.api.pendingClaim(paper.ticket), paperDraft.claim)
+  assert.deepEqual({ ...reopened.api.pendingShare(paperDraft.claim) }, target)
   resume.resolve()
   await waiting.drain()
   assert.equal((await follow()).status, 'pending')

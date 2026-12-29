@@ -47,6 +47,7 @@ const emptyMember: Member = {
 }
 const empty = (): Snapshot => ({
   eventRefunds: [],
+  closedPayments: [],
   chats: [],
   imageMeta: {},
   cdnImages: {},
@@ -403,6 +404,11 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
       },
       data,
       success(res) {
+        // Storage events can be delivered after a state response, including a
+        // 401 for a session that has already been replaced in a different tab.
+        // #ifdef H5
+        if (path === 'state' && generation === epoch) syncBrowserSession()
+        // #endif
         if (generation !== epoch || (identity?.current && !identity.current())) {
           reject(new Error('当前身份已切换'))
           return
@@ -450,6 +456,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           const next = {
             ...result.state,
             eventRefunds: result.state.eventRefunds ?? [],
+            closedPayments: result.state.closedPayments ?? [],
             chats: result.state.chats ?? [],
             listings: result.state.listings ?? [],
             imageMeta: result.state.imageMeta ?? {},
@@ -506,38 +513,52 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
 function fail(error: unknown) {
   toast(error instanceof Error ? error.message : '加载失败，请稍后重试')
 }
-export async function login(params: Record<string, unknown>) {
+export async function login(params: Record<string, unknown>, report?: (message: string) => void) {
   if (manualLogin) return false
-  if (isShared.value && token && phase.value !== 'ready') return refresh()
+  // #ifdef H5
+  if (syncBrowserSession()) return false
+  // #endif
+  // A retry of an existing session must be an explicit choice in the gate.
+  if (isShared.value && token && phase.value !== 'ready') return false
   manualLogin = true
+  const generation = ++epoch
   try {
-    epoch++
     await request('login', params)
     return true
   } catch (error) {
+    if (generation !== epoch) return false
     if (phase.value === 'init') phase.value = 'offline'
-    fail(error)
+    if (report) report(error instanceof Error ? error.message : '登录失败，请稍后重试')
+    else fail(error)
     return false
   } finally {
     manualLogin = false
   }
 }
 // #ifdef H5
+function syncBrowserSession() {
+  if (!isShared.value || typeof window === 'undefined') return false
+  const next = String(uni.getStorageSync(SESSION) || '')
+  if (next === token) return false
+  if (token && phase.value === 'ready') {
+    // Do not carry open chats and drafts over to a different account.
+    clearSession()
+    window.location.reload()
+    return true
+  }
+  epoch++
+  token = next
+  refreshing = undefined
+  // Close guest forms before starting I/O. A failed read must leave the
+  // current-session retry visible, even when the user was typing an invite.
+  phase.value = token ? 'init' : 'login'
+  void refresh(true)
+  return true
+}
 if (isShared.value && typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     if (event.key !== SESSION && event.key !== null) return
-    const next = String(uni.getStorageSync(SESSION) || '')
-    if (next === token) return
-    if (token) {
-      // Do not carry open chats and drafts over to a different account.
-      clearSession()
-      window.location.reload()
-      return
-    }
-    epoch++
-    token = next
-    refreshing = undefined
-    void refresh()
+    syncBrowserSession()
   })
 }
 // #endif
@@ -583,9 +604,11 @@ export function refresh(quiet = false): Promise<boolean> {
     })
     return refreshing
   }
+  if (phase.value === 'offline') phase.value = 'init'
   const read = request('state')
     .then(() => true)
     .catch((error) => {
+      if (generation !== epoch) return false
       if (phase.value === 'init') phase.value = 'offline'
       if (!quiet) fail(error)
       return false

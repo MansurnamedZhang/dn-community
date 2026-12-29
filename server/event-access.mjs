@@ -5,6 +5,8 @@ export const blockedEvents = `
   WHERE c.hidden=1 AND ?<>'admin' AND e.authorId<>?
     AND NOT EXISTS (SELECT 1 FROM attendees a WHERE a.entryId=c.entryId AND a.userId=?)
     AND NOT EXISTS (SELECT 1 FROM event_payments p
-      WHERE p.entryId=c.entryId AND p.memberId=? AND p.status<>'refunded')`
+      LEFT JOIN event_payment_exits x ON x.paymentId=p.id
+      WHERE p.entryId=c.entryId AND p.memberId=? AND p.status<>'refunded'
+        AND x.closedAt IS NULL)`
 
 export const viewerParams = (role, id) => [role, id, id, id]

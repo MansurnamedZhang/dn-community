@@ -56,6 +56,22 @@ test('动态码弱网重试限原设备、限时返回同一会话，多标签�
   assert.equal(request('venuePoll', proof).status, 'expired')
 })
 
+test('现场表单过期后登录码仍按服务端有效期核验，过期码不能登录或新建账号', (t) => {
+  const { sql, request, create, scan, join } = fixture(t)
+  const member = join(scan(create('dynamic'))).state.me.id
+  const draft = scan(create('review'))
+  assert.equal(request('venuePoll', draft, 3 * 3600000).status, 'expired')
+  const use = (invite) =>
+    sql.transaction(true, () => login(sql, { invite, deviceKey: draft.deviceKey }, { shared: true }))
+  const expired = issueCode(sql, 'device', member).invite
+  sql.run('UPDATE access_codes SET expires=? WHERE hash=?', Date.now() - 1, digest(expired))
+  assert.throws(() => use(expired), /登录码无效、已使用或已过期/)
+  const fresh = issueCode(sql, 'device', member).invite
+  assert.equal(use(fresh).state.me.id, member)
+  assert.throws(() => use(fresh), /登录码无效、已使用或已过期/)
+  assert.equal(sql.get('SELECT count(*) AS n FROM members').n, 2)
+})
+
 test('同设备保留不同入口的待审进度，领取后清理其他申请并释放预留', (t) => {
   const { sql, request, manage, create, scan, join } = fixture(t)
   const one = scan(create('review'))
