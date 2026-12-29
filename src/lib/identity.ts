@@ -1,4 +1,15 @@
-import { go, identityRpc, isShared, phase, state, pendingKey, toast } from './store'
+import {
+  go,
+  identityRpc,
+  isShared,
+  phase,
+  state,
+  pendingKey,
+  toast,
+  wechatRestoreKey,
+  acceptPolicy,
+  policyVersion,
+} from './store'
 import { parseTarget, type ShareTarget } from './shareTarget'
 
 export interface Venue {
@@ -142,6 +153,8 @@ interface Pending {
   label: string
   until: number
   share?: ShareTarget
+  restoreWechat?: boolean
+  accepted?: number
 }
 function pending() {
   const items = uni.getStorageSync(pendingKey) as Pending[]
@@ -201,6 +214,8 @@ export async function identityRequest(
   fields: Record<string, unknown> = {},
   current?: () => boolean,
   shareTarget?: ShareTarget,
+  bindWechat = false,
+  agreed = false,
 ): Promise<IdentityReply> {
   const extra: Record<string, unknown> = {}
   const submitting = op === 'venueJoin'
@@ -217,7 +232,10 @@ export async function identityRequest(
       const previous = await identityRequest('venuePoll', { claim: fields.claim }, current)
       if (previous.status !== 'processing') return previous
     }
-    if (mp && draft.wechatEnabled) extra.wxCode = await loginCode()
+    if (mp && draft.wechatEnabled) {
+      extra.bindWechat = bindWechat
+      if (bindWechat) extra.wxCode = await loginCode()
+    }
     if (
       (current && !current()) ||
       phase.value !== 'login' ||
@@ -227,9 +245,17 @@ export async function identityRequest(
     // Save the destination with the claim before sending. A member can leave
     // while the response is in flight. These identifiers stay on this device.
     const share = shareTarget && parseTarget(shareTarget.kind, shareTarget.id)
-    remember(share ? { ...draft, share } : draft)
+    remember({
+      ...draft,
+      share,
+      restoreWechat: Boolean(extra.wxCode),
+      accepted: agreed ? policyVersion : undefined,
+    })
   }
   if (current && !current()) throw new Error('登录请求已取消')
+  // Signing in clears pending receipts; only the chosen receipt may enable renewal.
+  const receipt =
+    submitting || op === 'venuePoll' ? pending().find((item) => item.claim === fields.claim) : undefined
   let result: IdentityReply
   try {
     result = (await identityRpc(op, { ...fields, ...extra }, current)) as IdentityReply
@@ -247,6 +273,14 @@ export async function identityRequest(
     if (submitting && status && status >= 400 && status < 500) forget(fields.claim)
     throw error
   }
+  if (
+    receipt?.accepted === policyVersion &&
+    (result.status === 'joined' ||
+      (result.status === 'pending' && pending().some((item) => item.claim === receipt.claim)))
+  ) {
+    acceptPolicy()
+  }
+  if (mp && result.status === 'joined' && receipt?.restoreWechat) uni.setStorageSync(wechatRestoreKey, true)
   if (op === 'venueInspect') {
     // The server supplies high-entropy randomness, including on platforms with
     // no browser crypto API. Tabs in this browser share a single joining batch.
@@ -276,6 +310,8 @@ export async function wechatLogin() {
   const code = await loginCode()
   if (phase.value !== 'login') return false
   const result = await identityRequest('wxLogin', { wxCode: code })
+  if (result.status === 'joined') uni.setStorageSync(wechatRestoreKey, true)
+  else uni.removeStorageSync(wechatRestoreKey)
   return result.status === 'joined'
 }
 export async function wechatBinding(bind: boolean) {
@@ -283,6 +319,8 @@ export async function wechatBinding(bind: boolean) {
   const wxCode = await loginCode()
   if (!id || id !== state.me.id || !state.me.active) throw new Error('当前身份已切换')
   await identityRequest(bind ? 'wxBind' : 'wxUnbind', { wxCode })
+  if (bind) uni.setStorageSync(wechatRestoreKey, true)
+  else uni.removeStorageSync(wechatRestoreKey)
 }
 let attempted = false
 export async function restoreWechat() {
@@ -291,6 +329,7 @@ export async function restoreWechat() {
     attempted ||
     !isShared.value ||
     phase.value !== 'login' ||
+    uni.getStorageSync(wechatRestoreKey) !== true ||
     uni.getStorageSync('dn-explicit-logout') ||
     // Before 2.0 this was the only persisted sign-out marker. Preserve
     // explicit account choice on upgrade, without blocking normal renewals.

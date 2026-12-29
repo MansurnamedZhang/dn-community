@@ -23,7 +23,7 @@ defineProps<{ user: Member; editable?: boolean }>()
         编辑资料
       </button>
       <button
-        v-else-if="user.active && user.id !== state.me.id"
+        v-else-if="user.active && user.id !== state.me.id && !state.unavailableDirectIds.includes(user.id)"
         class="row edit direct-chat"
         role="button"
         tabindex="0"

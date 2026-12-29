@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { currentSession } from './access.mjs'
 import { check, text } from './input.mjs'
 
+// Internal routing metadata survives object spreads, never JSON serialization.
+export const chatAudience = Symbol('chatAudience')
+
 // Use one room per event and one per unordered pair. A room's local sequence
 // is independent of wall-clock time and activity in other people's chats.
 export const chatSchema = `
@@ -34,8 +37,28 @@ export const chatSchema = `
     requestId TEXT NOT NULL UNIQUE, requester TEXT NOT NULL REFERENCES members,
     offered TEXT NOT NULL, accepted TEXT
   );
+  CREATE TABLE IF NOT EXISTS chat_blocks (
+    blockerId TEXT NOT NULL REFERENCES members ON DELETE CASCADE,
+    blockedId TEXT NOT NULL REFERENCES members ON DELETE CASCADE,
+    PRIMARY KEY(blockerId,blockedId), CHECK(blockerId<>blockedId)
+  );
+  CREATE INDEX IF NOT EXISTS chat_blocked ON chat_blocks(blockedId);
+  CREATE TABLE IF NOT EXISTS chat_reports (
+    id TEXT PRIMARY KEY, roomId INTEGER NOT NULL, messageId INTEGER NOT NULL,
+    reporterId TEXT NOT NULL REFERENCES members ON DELETE CASCADE,
+    reason TEXT NOT NULL, createdAt INTEGER NOT NULL, resolved INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(roomId,messageId,reporterId),
+    FOREIGN KEY(roomId,messageId) REFERENCES chat_messages(roomId,id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS chat_pending ON chat_reports(createdAt) WHERE resolved=0;
+  CREATE TABLE IF NOT EXISTS chat_removed (
+    roomId INTEGER NOT NULL, messageId INTEGER NOT NULL,
+    PRIMARY KEY(roomId,messageId),
+    FOREIGN KEY(roomId,messageId) REFERENCES chat_messages(roomId,id) ON DELETE CASCADE
+  );
   INSERT OR IGNORE INTO chat_rooms(entryId) SELECT id FROM entries WHERE kind='event';
-  CREATE VIEW IF NOT EXISTS chat_audience AS
+  DROP VIEW IF EXISTS chat_audience;
+  CREATE VIEW chat_audience AS
     SELECT r.id AS roomId, e.authorId AS userId FROM chat_rooms r
       JOIN entries e ON e.id=r.entryId JOIN members m ON m.id=e.authorId
       WHERE e.kind='event' AND e.cancelled=0 AND m.active=1
@@ -48,7 +71,9 @@ export const chatSchema = `
     UNION ALL
     SELECT r.id, m.id FROM chat_rooms r JOIN members m ON m.id IN (r.firstUser,r.secondUser)
       JOIN members a ON a.id=r.firstUser JOIN members b ON b.id=r.secondUser
-      WHERE a.active=1 AND b.active=1;
+      WHERE a.active=1 AND b.active=1 AND NOT EXISTS (
+        SELECT 1 FROM chat_blocks x WHERE (x.blockerId=a.id AND x.blockedId=b.id)
+          OR (x.blockerId=b.id AND x.blockedId=a.id));
 `
 
 // A new signup is a new membership, even when the group is still empty.
@@ -113,7 +138,7 @@ export function membershipChanged(sql, userId, active) {
 export function chatSummaries(sql, userId) {
   // No phone numbers or exchange payloads are joined into the community snapshot.
   // Each query starts from the exact viewer's membership, including for admins.
-  return sql.all(
+  const summaries = sql.all(
     `
     SELECT CASE WHEN r.entryId IS NULL THEN 'direct' ELSE 'event' END AS kind,
       COALESCE(r.entryId,CASE WHEN r.firstUser=a.userId THEN r.secondUser ELSE r.firstUser END) AS targetId,
@@ -121,20 +146,30 @@ export function chatSummaries(sql, userId) {
       CASE WHEN r.entryId IS NULL THEN coalesce(
         (SELECT MAX(s.id) FROM chat_messages s WHERE s.roomId=r.id AND s.type='system'),0)
         ELSE 0 END AS exchangeVersion,
-      coalesce(m.createdAt,e.createdAt,0) AS updatedAt, m.senderId AS senderId,
+      coalesce(m.createdAt,e.createdAt,0) AS updatedAt,
+      CASE WHEN d.messageId IS NULL THEN m.senderId END AS senderId,
+      (SELECT json_group_array(h.messageId) FROM chat_removed h WHERE h.roomId=r.id
+        AND h.messageId>coalesce(c.since,0)) AS removedIds,
       coalesce(substr(m.body,1,72),'') AS preview,
       (SELECT COUNT(*) FROM chat_messages u WHERE u.roomId=r.id AND
-       u.id>coalesce(c.readThrough,0) AND u.senderId<>a.userId) AS unread,
+       u.id>coalesce(c.readThrough,0) AND u.senderId<>a.userId
+       AND NOT EXISTS (SELECT 1 FROM chat_removed h WHERE h.roomId=r.id AND h.messageId=u.id)) AS unread,
       CASE WHEN r.entryId IS NULL THEN 2 ELSE
         (SELECT COUNT(*) FROM chat_audience v WHERE v.roomId=r.id) END AS memberCount
     FROM chat_audience a JOIN chat_rooms r ON r.id=a.roomId
     LEFT JOIN entries e ON e.id=r.entryId
     LEFT JOIN chat_readers c ON c.roomId=r.id AND c.userId=a.userId
     LEFT JOIN chat_messages m ON m.roomId=r.id AND m.id=r.lastId AND m.id>coalesce(c.since,0)
+    LEFT JOIN chat_removed d ON d.roomId=r.id AND d.messageId=m.id
     WHERE a.userId=? AND (r.entryId IS NOT NULL OR r.lastId>0)
     ORDER BY updatedAt DESC, r.id DESC`,
     userId,
   )
+  for (const row of summaries) {
+    if (row.removedIds === '[]') delete row.removedIds
+    else row.removedIds = JSON.parse(row.removedIds)
+  }
+  return summaries
 }
 
 function locate(sql, me, kind, target, create) {
@@ -146,9 +181,151 @@ function locate(sql, me, kind, target, create) {
   check(kind === 'direct', '无效的会话类型')
   check(target !== me.id, '不能给自己发私聊')
   check(sql.get('SELECT 1 FROM members WHERE id=? AND active=1', target), '对方不在社区，暂时无法私聊', 403)
+  check(
+    !sql.get(
+      'SELECT 1 FROM chat_blocks WHERE (blockerId=? AND blockedId=?) OR (blockerId=? AND blockedId=?)',
+      me.id,
+      target,
+      target,
+      me.id,
+    ),
+    '当前无法私聊',
+    403,
+  )
   const ids = [me.id, target].sort()
   if (create) sql.run('INSERT OR IGNORE INTO chat_rooms(firstUser,secondUser) VALUES(?,?)', ...ids)
   return sql.get('SELECT * FROM chat_rooms WHERE firstUser=? AND secondUser=?', ...ids)
+}
+
+export function safetySnapshot(sql, me) {
+  const blockedIds = sql
+    .all('SELECT blockedId FROM chat_blocks WHERE blockerId=?', me.id)
+    .map((x) => x.blockedId)
+  const unavailable = new Set(blockedIds)
+  for (const row of sql.all('SELECT blockerId FROM chat_blocks WHERE blockedId=?', me.id))
+    unavailable.add(row.blockerId)
+  // Moderators only receive the specific reported text. Never join the exchange
+  // table, the conversation history or the rest of the room's membership.
+  const chatReports =
+    me.role === 'admin' && me.active
+      ? sql.all(
+          `SELECT p.id,p.reporterId,p.messageId,p.reason,p.createdAt,m.senderId,m.body,
+          CASE WHEN r.entryId IS NULL THEN 'direct' ELSE 'event' END AS kind
+        FROM chat_reports p JOIN chat_messages m ON m.roomId=p.roomId AND m.id=p.messageId
+        JOIN chat_rooms r ON r.id=p.roomId WHERE p.resolved=0 ORDER BY p.createdAt DESC`,
+        )
+      : []
+  return { blockedIds, unavailableDirectIds: [...unavailable], chatReports }
+}
+
+function blockMember(sql, me, input) {
+  const id = text(input.memberId, '成员', 80)
+  check(id !== me.id && typeof input.blocked === 'boolean', '无效的拉黑设置')
+  if (input.blocked) {
+    check(sql.get('SELECT 1 FROM members WHERE id=? AND active=1', id), '成员不存在或已离开社区', 404)
+    sql.run('INSERT OR IGNORE INTO chat_blocks VALUES(?,?)', me.id, id)
+    const room = sql.get(
+      `SELECT r.id,r.lastId FROM chat_rooms r JOIN chat_exchanges x ON x.roomId=r.id
+        WHERE r.firstUser=? AND r.secondUser=?`,
+      ...[me.id, id].sort(),
+    )
+    if (room) {
+      // Bump exchangeVersion even if a device misses the entire blocked interval.
+      sql.run('DELETE FROM chat_exchanges WHERE roomId=?', room.id)
+      appendMessage(sql, room, me.id, '本次微信交换已结束')
+    }
+  } else {
+    sql.run('DELETE FROM chat_blocks WHERE blockerId=? AND blockedId=?', me.id, id)
+  }
+  return { [chatAudience]: [me.id, id] }
+}
+
+function reportMessage(sql, me, input, notify, now, admins) {
+  const { kind, messageId } = input
+  check(Number.isSafeInteger(messageId) && messageId > 0, '无效的消息编号')
+  const reason = text(input.reason, '举报原因', 200)
+  const room = locate(sql, me, kind, text(input.targetId, '会话对象', 80), false)
+  check(
+    room && sql.get('SELECT 1 FROM chat_audience WHERE roomId=? AND userId=?', room.id, me.id),
+    '当前无法访问此会话',
+    403,
+  )
+  const key = [room.id, messageId]
+  const message = sql.get(
+    `SELECT m.senderId FROM chat_messages m
+      LEFT JOIN chat_readers c ON c.roomId=m.roomId AND c.userId=?
+      WHERE m.roomId=? AND m.id=? AND m.id>coalesce(c.since,0) AND m.type='text'
+        AND NOT EXISTS (SELECT 1 FROM chat_removed d WHERE d.roomId=m.roomId AND d.messageId=m.id)`,
+    me.id,
+    ...key,
+  )
+  check(message, '消息不存在或已不可见', 404)
+  check(message.senderId !== me.id, '不能举报自己的消息')
+  check(
+    !sql.get('SELECT 1 FROM chat_reports WHERE roomId=? AND messageId=? AND reporterId=?', ...key, me.id),
+    '你已举报过这条消息',
+    409,
+  )
+  sql.run(
+    'INSERT INTO chat_reports(id,roomId,messageId,reporterId,reason,createdAt) VALUES(?,?,?,?,?,?)',
+    randomUUID(),
+    ...key,
+    me.id,
+    reason,
+    now,
+  )
+  for (const admin of admins) notify(sql, admin, '收到聊天举报，请在社区管理的「举报处理」中查看')
+  return { [chatAudience]: [me.id, ...admins] }
+}
+
+function resolveChatReport(sql, me, input, notify, admins) {
+  check(me.role === 'admin', '仅管理员可操作', 403)
+  const { remove } = input
+  check(typeof remove === 'boolean', '请选择处理方式')
+  const report = sql.get(
+    `SELECT p.roomId,p.messageId,m.senderId FROM chat_reports p
+      JOIN chat_messages m ON m.roomId=p.roomId AND m.id=p.messageId
+      WHERE p.id=? AND p.resolved=0`,
+    text(input.reportId, '举报编号', 80),
+  )
+  check(report, '举报已处理或不存在', 409)
+  const key = [report.roomId, report.messageId]
+  const audience = new Set(admins)
+  for (const { reporterId } of sql.all(
+    'SELECT reporterId FROM chat_reports WHERE roomId=? AND messageId=? AND resolved=0',
+    ...key,
+  )) {
+    audience.add(reporterId)
+    notify(
+      sql,
+      reporterId,
+      remove ? '聊天举报已处理，相关消息已移除' : '管理员已核查你的聊天举报，保留了相关消息',
+    )
+  }
+  // Keep the unique receipt for deduplication, discard the reason once closed.
+  sql.run("UPDATE chat_reports SET resolved=1,reason='' WHERE roomId=? AND messageId=?", ...key)
+  if (remove) {
+    sql.run('INSERT INTO chat_removed(roomId,messageId) VALUES(?,?)', ...key)
+    sql.run("UPDATE chat_messages SET body='该消息已移除' WHERE roomId=? AND id=?", ...key)
+    notify(sql, report.senderId, '管理员已移除你的一条聊天消息')
+    audience.add(report.senderId)
+    for (const { userId } of sql.all(
+      `SELECT a.userId FROM chat_audience a LEFT JOIN chat_readers c ON c.roomId=a.roomId AND c.userId=a.userId
+       WHERE a.roomId=? AND coalesce(c.since,0)<?`,
+      ...key,
+    ))
+      audience.add(userId)
+  }
+  return { [chatAudience]: [...audience] }
+}
+
+export function safetyAction(sql, me, input, notify, now) {
+  check(me.active, '成员资格已停用', 403)
+  if (input.type === 'blockMember') return blockMember(sql, me, input)
+  const admins = sql.all("SELECT id FROM members WHERE role='admin' AND active=1").map((x) => x.id)
+  if (input.type === 'reportMessage') return reportMessage(sql, me, input, notify, now, admins)
+  check(input.type === 'resolveChatReport', '无效的聊天操作')
+  return resolveChatReport(sql, me, input, notify, admins)
 }
 
 function list(sql, room, me, reader, input, memberIds, exchange) {
@@ -160,8 +337,10 @@ function list(sql, room, me, reader, input, memberIds, exchange) {
   const forward = after !== undefined
   const messages = room
     ? sql.all(
-        `SELECT id,senderId,body,createdAt,type FROM chat_messages
-    WHERE roomId=? AND id>? AND id<? ORDER BY id ${forward ? 'ASC' : 'DESC'} LIMIT 31`,
+        `SELECT m.id,CASE WHEN d.messageId IS NULL THEN m.senderId ELSE '' END AS senderId,
+          m.body,m.createdAt,m.type,d.messageId IS NOT NULL AS removed
+        FROM chat_messages m LEFT JOIN chat_removed d ON d.roomId=m.roomId AND d.messageId=m.id
+        WHERE m.roomId=? AND m.id>? AND m.id<? ORDER BY m.id ${forward ? 'ASC' : 'DESC'} LIMIT 31`,
         room.id,
         Math.max(since, after ?? 0),
         before ?? Number.MAX_SAFE_INTEGER,
@@ -170,6 +349,10 @@ function list(sql, room, me, reader, input, memberIds, exchange) {
   const hasMore = messages.length > 30
   if (hasMore) messages.pop()
   if (!forward) messages.reverse()
+  for (const message of messages) {
+    if (message.removed) message.removed = true
+    else delete message.removed
+  }
   const chat = {
     messages,
     hasMore,

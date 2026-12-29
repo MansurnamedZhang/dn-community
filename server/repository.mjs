@@ -3,7 +3,8 @@ import { imageIndexSchema } from './image-index.mjs'
 import { imageMirrorSchema } from './image-mirror.mjs'
 import { listingSchema, listingsFor } from './listings.mjs'
 import { feeSchema, attachFees } from './event-fees.mjs'
-import { chatSchema, chatSummaries } from './chat.mjs'
+import { chatSchema, chatSummaries, safetySnapshot } from './chat.mjs'
+import { closureSchema } from './account-closure.mjs'
 import { topicSchema, attachTopics, insertTopic } from './topics.mjs'
 import { badgeSchema, attachBadges } from './member-badges.mjs'
 import { eventControlSchema, attachEventControls, lockEventFee } from './event-management.mjs'
@@ -22,6 +23,7 @@ export const schema = `
     bio TEXT NOT NULL, tags TEXT NOT NULL, offer TEXT NOT NULL, seek TEXT NOT NULL
   );
   ${badgeSchema}
+  ${closureSchema}
   CREATE TABLE IF NOT EXISTS sessions (
     hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES members, expires INTEGER NOT NULL,
     imageKey BLOB NOT NULL
@@ -88,6 +90,11 @@ export const schema = `
     removed INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS comments_by_entry ON comments(entryId,createdAt DESC);
+  CREATE TABLE IF NOT EXISTS notice_actors (
+    noticeId TEXT NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
+    actorId TEXT NOT NULL REFERENCES members(id), PRIMARY KEY(noticeId,actorId)
+  );
+  CREATE INDEX IF NOT EXISTS notice_actor_by_member ON notice_actors(actorId);
   CREATE INDEX IF NOT EXISTS notices_by_user ON notices(userId, createdAt DESC);
   CREATE TABLE IF NOT EXISTS reports (
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
@@ -201,7 +208,9 @@ export function snapshot(sql, current, sessionHash) {
   }
 
   const session = sql.get('SELECT rowid, imageKey FROM sessions WHERE hash=?', sessionHash)
-  const members = sql.all('SELECT * FROM members').map(member)
+  const members = sql
+    .all('SELECT * FROM members WHERE id NOT IN (SELECT memberId FROM closed_accounts)')
+    .map(member)
   attachBadges(sql, me, members)
   const listings = listingsFor(sql, me, session)
   const blocked = new Set(sql.all(blockedEvents, ...viewerParams(me.role, me.id)).map((row) => row.entryId))
@@ -263,7 +272,7 @@ export function snapshot(sql, current, sessionHash) {
          FROM event_payments p JOIN event_payment_exits x ON x.paymentId=p.id
          JOIN event_fees f ON f.entryId=p.entryId JOIN entries e ON e.id=p.entryId
          JOIN members m ON m.id=e.authorId
-         WHERE p.memberId=? AND x.closedAt IS NOT NULL AND e.cancelled=1
+         WHERE p.memberId=? AND x.closedAt IS NOT NULL
            AND p.status IN ('pending','reported_exit','refund_requested')
            AND p.entryId IN (${blockedEvents}) ORDER BY p.updatedAt DESC`,
           me.id,
@@ -293,6 +302,7 @@ export function snapshot(sql, current, sessionHash) {
     comments,
     notices,
     chats: chatSummaries(sql, me.id),
+    ...safetySnapshot(sql, me),
     announcement,
     reports,
   }

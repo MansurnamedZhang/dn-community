@@ -12,9 +12,9 @@
       </button>
       <view class="divider" />
       <text class="section-title">{{ title }}</text>
-      <button v-bind="keyboardButton" class="brand" @tap="home">
-        <image src="/static/art/mark.png" class="mark" />
-        杭州创营
+      <button v-bind="keyboardButton" class="brand" aria-label="DN营里见" @tap="home">
+        <image src="/static/art/mark.png" class="mark" aria-hidden="true" />
+        营里见
       </button>
     </view>
   </view>

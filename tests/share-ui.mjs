@@ -155,6 +155,7 @@ async function signIn(client, item, code, name) {
   await tap(p, name ? '.join-mode' : '.login-mode')
   await p.locator('.gate-code input').fill(code)
   if (name) await p.locator('.gate-name input').fill(name)
+  if (name) await p.locator('.policy-consent').click()
   await tap(p, '.gate-submit')
   await arrived(p, item)
   await home(client)
@@ -175,6 +176,7 @@ async function resumeAdmission(admin, item, mobile, earlier) {
   await visit(p, origin + '/#/pages/access?join=' + ticket)
   await p.locator('.venue-name input').fill(name)
   await p.locator('.venue-kind').filter({ hasText: '日常办公' }).click()
+  await tap(p, '.policy-consent')
   await tap(p, '.venue-submit')
   await show(p, '.venue-pending')
   // A newer explicit share takes precedence over an older saved destination.

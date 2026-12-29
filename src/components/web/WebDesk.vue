@@ -2,10 +2,17 @@
   <view class="web-desk">
     <view class="mast">
       <view class="frame mast-inner">
-        <button v-bind="keyboardButton" class="brand" @tap="navigate('community')">
-          <image src="/static/art/mark.png" class="logo" />
-          <text>杭州创营</text>
-          <text class="opc">OPC 社区</text>
+        <button
+          v-bind="keyboardButton"
+          class="brand"
+          aria-label="DN营里见 · 杭州创营 OPC 社区"
+          @tap="navigate('community')"
+        >
+          <image src="/static/art/mark.png" class="logo" aria-hidden="true" />
+          <view>
+            营里见
+            <view class="opc">杭州创营 OPC 社区</view>
+          </view>
         </button>
         <view class="row toolbar">
           <GlobalSearch />
@@ -198,12 +205,9 @@ function write() {
   gap: 9px;
   font-size: 20px;
   font-weight: 750;
+  line-height: 1.15;
   white-space: nowrap;
   letter-spacing: -0.4px;
-}
-.brand text {
-  flex: none;
-  white-space: nowrap;
 }
 .logo {
   width: 36px;
@@ -212,13 +216,11 @@ function write() {
   flex: none;
 }
 .opc {
-  background: #ebf4ef;
+  margin-top: 2px;
   color: #376853;
-  font-weight: 600;
-  font-size: 11px;
+  font-weight: 500;
+  font-size: 12px;
   letter-spacing: 0;
-  border-radius: 5px;
-  padding: 2px 6px;
 }
 .toolbar {
   justify-content: space-between;
@@ -384,10 +386,6 @@ function write() {
   .brand {
     gap: 6px;
     font-size: 18px;
-  }
-  .opc {
-    font-size: 10px;
-    padding: 2px 5px;
   }
   .logo {
     width: 32px;

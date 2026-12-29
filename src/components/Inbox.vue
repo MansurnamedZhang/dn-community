@@ -5,6 +5,7 @@ import DnIcon from '@/components/Icon.vue'
 import Avatar from '@/components/Avatar.vue'
 import MemberName from '@/components/MemberName.vue'
 import ChatPicker from '@/components/ChatPicker.vue'
+import ChatBlockButton from '@/components/ChatBlockButton.vue'
 import { compactPreview } from '@/lib/share'
 // #ifdef H5
 import { useDesktop } from '@/lib/webLayout'
@@ -21,6 +22,8 @@ const categories = [
 const category = ref<(typeof categories)[number]['key']>('all')
 const picking = ref(false)
 const expanded = ref(false)
+const showBlocked = ref(false)
+const blocked = computed(() => state.blockedIds.map((id) => ({ id, user: member(id) })))
 const totalUnread = computed(unreadCount)
 const conversations = computed(() => {
   if (!state.me.active) return []
@@ -34,6 +37,7 @@ const conversations = computed(() => {
     if (category.value !== 'all' && category.value !== chat.kind) continue
     const event = chat.kind === 'event' ? events.get(chat.targetId) : undefined
     const peer = chat.kind === 'direct' ? member(chat.targetId) : undefined
+    if (peer && state.unavailableDirectIds.includes(peer.id)) continue
     if (peer ? !peer.active || peer.id === state.me.id : !event) continue
     const sender =
       chat.senderId === state.me.id ? '我' : event && chat.senderId ? member(chat.senderId).name : ''
@@ -143,6 +147,25 @@ async function markAllRead() {
           >
             {{ option.name }}
           </button>
+          <button
+            v-if="blocked.length"
+            class="filter-tab blacklist"
+            role="button"
+            tabindex="0"
+            :aria-expanded="showBlocked"
+            @tap="showBlocked = !showBlocked"
+            @keydown.enter.prevent="showBlocked = !showBlocked"
+            @keydown.space.prevent="showBlocked = !showBlocked"
+          >
+            {{ showBlocked ? '收起名单' : '黑名单' }}
+          </button>
+        </view>
+        <view v-if="showBlocked && blocked.length" class="blocked-list">
+          <view v-for="item in blocked" :key="item.id" class="row chat-row">
+            <Avatar :user="item.user" :size="64" />
+            <view class="cut chat-body"><MemberName :user="item.user" /></view>
+            <ChatBlockButton :member-id="item.id" />
+          </view>
         </view>
         <button
           v-for="chat in visibleChats"
@@ -329,6 +352,14 @@ async function markAllRead() {
   color: #126b50;
   border-color: currentColor;
   font-weight: 650;
+}
+.filters .blacklist {
+  margin-left: auto;
+  color: #126b50;
+}
+.blocked-list {
+  border-bottom: 1px solid #e5eee9;
+  background: #f9fbf9;
 }
 .filters .read {
   color: #167450;

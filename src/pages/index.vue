@@ -12,17 +12,29 @@
   <!-- #endif -->
   <view v-else class="root">
     <view class="top" :style="{ paddingTop: barHeight + 'px' }">
-      <view class="header between">
-        <view class="row wordmark tap" @tap="switchTab('community')">
-          <image src="/static/art/mark.png" mode="aspectFit" class="brand-img" />
-          <text class="brand">杭州创营</text>
-          <text class="opc">OPC 社区</text>
-          <view
-            v-if="isShared"
-            class="sync-state"
-            :class="syncStatus"
-            :aria-label="syncStatus === 'live' ? '实时连接正常' : '正在连接'"
-          />
+      <view class="header between" :style="{ paddingRight: menuInset }">
+        <view
+          class="row wordmark tap"
+          role="button"
+          tabindex="0"
+          aria-label="DN营里见 · 杭州创营 OPC 社区"
+          @tap="switchTab('community')"
+          @keydown.enter.prevent="switchTab('community')"
+          @keydown.space.prevent="switchTab('community')"
+        >
+          <image src="/static/art/mark.png" mode="aspectFit" class="brand-img" aria-hidden="true" />
+          <view>
+            <view class="row brand">
+              营里见
+              <view
+                v-if="isShared"
+                class="sync-state"
+                :class="syncStatus"
+                :aria-label="syncStatus === 'live' ? '实时连接正常' : '正在连接'"
+              />
+            </view>
+            <view class="opc">杭州创营 OPC 社区</view>
+          </view>
         </view>
         <view class="navigation" aria-label="社区导航">
           <view
@@ -208,9 +220,14 @@ const results = computed(() => [
     .map((e) => ({ ...e, kind: 'listing' as const })),
 ])
 let barHeight = 0
+let menuInset = ''
 // #ifdef MP-WEIXIN
 const capsule = uni.getMenuButtonBoundingClientRect()
 barHeight = Math.max(0, capsule.top - 4)
+const windowWidth = uni.getWindowInfo?.()?.windowWidth
+if (windowWidth && capsule.left > 0 && capsule.left < windowWidth) {
+  menuInset = windowWidth - capsule.left + 8 + 'px'
+}
 // #endif
 const feed = ref<{ writePath: () => string }>()
 function publish() {
@@ -277,19 +294,20 @@ onShow(() => {
 }
 .wordmark {
   gap: 15rpx;
+  white-space: nowrap;
+  line-height: 1.2;
 }
 .brand {
-  font-size: 36rpx;
+  gap: 10rpx;
+  font-size: max(17px, 36rpx);
   letter-spacing: 0.5px;
   font-weight: 750;
 }
 .opc {
-  font-size: 22rpx;
-  font-weight: 600;
+  margin-top: 2px;
+  font-size: max(11px, 22rpx);
+  font-weight: 500;
   color: #43745d;
-  background: #edf4ee;
-  border-radius: 9rpx;
-  padding: 4rpx 12rpx;
 }
 .showcase-link {
   color: #106c4f;
@@ -432,17 +450,15 @@ onShow(() => {
   font-size: 17px;
 }
 .opc {
-  font-size: 10px;
+  font-size: 11px;
 }
 .icon-button {
   width: 31px;
 }
-@media (max-width: 395px) {
+@media (max-width: 365px) {
   .opc {
     display: none;
   }
-}
-@media (max-width: 350px) {
   .header {
     padding-left: 10px;
   }
@@ -457,7 +473,8 @@ onShow(() => {
     height: 28px;
   }
   .showcase-link {
-    padding-inline: 6px;
+    padding-left: 6px;
+    padding-right: 6px;
   }
 }
 /* #endif */

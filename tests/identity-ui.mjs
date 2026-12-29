@@ -186,6 +186,7 @@ async function directJoin(url) {
   assert.equal(await phone.locator('.venue-name input').inputValue(), name)
   await tap(phone, '短期体验')
   await phone.locator('.venue-bio textarea').fill('一起交流产品设计')
+  await phone.locator('.policy-consent').click()
   await phone.locator('.venue-tags input').fill('一，二，三，四，五，六，七')
   await phone.locator('.venue-submit').click()
   await show(phone, '.access-error')
@@ -216,6 +217,9 @@ async function reviewJoin(admin, url) {
   await capture(guest, 'join-mobile')
   await guest.locator('.venue-name input').fill(applicant)
   await tap(guest, '日常办公')
+  await guest.locator('.venue-submit').click()
+  await guest.locator('.access-error').filter({ hasText: '请先阅读' }).waitFor()
+  await guest.locator('.policy-consent').click()
   await guest.locator('.venue-submit').click()
   await show(guest, '.venue-pending')
   await capture(guest, 'pending-mobile')
@@ -341,6 +345,7 @@ async function simultaneousTabs(code, legacy = false, otherCode = code) {
     if (legacy) await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
     await page.locator('.gate-code input').fill(page === first ? code : otherCode)
     await page.locator('.gate-name input').fill(nickname)
+    await page.locator('.policy-consent').click()
     await page.route('**/api/login', async (route) => {
       exchanges++
       if (page === first) {
@@ -476,6 +481,7 @@ try {
   const admin = await open(origin, false)
   await admin.locator('.gate-code input').fill(site.code)
   await admin.locator('.gate-name input').fill('入驻测试管理员')
+  await admin.locator('.policy-consent').click()
   await admin.locator('.gate-submit').click()
   await account(admin)
   await admin.locator('.management').click()

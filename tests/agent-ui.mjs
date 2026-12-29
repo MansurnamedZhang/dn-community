@@ -44,6 +44,7 @@ async function register(mobile, code, name, fault = {}) {
   await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
   await page.locator('.gate-code input').fill(code)
   await page.locator('.gate-name input').fill(name)
+  await page.locator('.policy-consent').click()
   await page.locator('.gate-submit').click()
   await page.locator('.sync-state.live').waitFor()
   return page

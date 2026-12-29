@@ -184,6 +184,7 @@ const recipients = computed(() => {
       (user) =>
         user.active &&
         user.id !== owner &&
+        !state.unavailableDirectIds.includes(user.id) &&
         (!keyword ||
           [user.name, badgeLabel(user), ...user.tags].some((text) => text.toLowerCase().includes(keyword))),
     )

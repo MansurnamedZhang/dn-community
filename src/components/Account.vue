@@ -47,6 +47,12 @@ const selected = ref(0)
 const refunds = computed(() => (selected.value === 0 ? (state.eventRefunds ?? []) : []))
 const closed = computed(() => (selected.value === 0 ? (state.closedPayments ?? []) : []))
 const reporting = ref('')
+const reportCount = computed(() => state.reports.length + state.chatReports.length)
+const policies = [
+  { doc: 'privacy', label: '隐私政策', icon: 'shield-check' },
+  { doc: 'terms', label: '用户协议', icon: 'circle-check' },
+  { doc: 'account', label: '注销账号', icon: 'user-round' },
+]
 
 async function reportClosed(bill: ClosedPayment) {
   if (reporting.value || bill.status !== 'cancelled_pending') return
@@ -181,9 +187,28 @@ async function signOut() {
           社区管理
         </view>
         <view class="row">
-          <text v-if="state.reports.length" class="pending">{{ state.reports.length }} 条待处理</text>
+          <text v-if="reportCount" class="pending">{{ reportCount }} 条待处理</text>
           <DnIcon name="chevron-right" color="muted" :size="34" />
         </view>
+      </view>
+      <view class="panel policy-menu">
+        <button
+          v-for="item in policies"
+          :key="item.doc"
+          class="between policy-item"
+          :class="'policy-' + item.doc"
+          role="button"
+          tabindex="0"
+          @tap="go('/pages/legal?doc=' + item.doc)"
+          @keydown.enter.prevent="go('/pages/legal?doc=' + item.doc)"
+          @keydown.space.prevent="go('/pages/legal?doc=' + item.doc)"
+        >
+          <view class="row policy-label">
+            <DnIcon :name="item.icon" :color="item.doc === 'account' ? 'muted' : 'green'" :size="34" />
+            {{ item.label }}
+          </view>
+          <DnIcon name="chevron-right" color="muted" :size="32" />
+        </button>
       </view>
     </view>
     <view class="records">
@@ -211,12 +236,12 @@ async function signOut() {
             <text>{{ priceLabel(bill.feeFen) }}</text>
           </view>
           <view class="receipt-title">{{ bill.title }}</view>
-          <view class="hint">活动已取消 · {{ eventTime(bill.closedAt) }}</view>
+          <view class="hint">名额已释放 · {{ eventTime(bill.closedAt) }}</view>
           <view v-if="bill.hostInactive" class="receipt-help">
             发起人账号已停用。请保留转账凭证，联系管理员协助核对。发起人恢复账号后可处理账单。
           </view>
           <view v-if="bill.status === 'cancelled_pending'" class="receipt-help">
-            如已向发起人付款，请补报以便核对。未付款无需操作。
+            如已付款，请补报转账。未付款请勿再付，联系发起人核实未收款。账单核清后才能注销。
           </view>
           <view v-else class="receipt-help">
             {{
@@ -345,6 +370,25 @@ async function signOut() {
 .management,
 .history {
   margin-top: 24rpx;
+}
+.policy-menu {
+  margin-top: 16px;
+  padding: 4px 16px;
+}
+.policy-label {
+  gap: 10px;
+}
+.policy-item {
+  min-height: 48px;
+  width: 100%;
+  font-size: 14px;
+}
+.policy-item + .policy-item {
+  border-top: 1px solid #edf0ed;
+  border-radius: 0;
+}
+.policy-account {
+  color: #963e32;
 }
 .my-showcase {
   width: 100%;

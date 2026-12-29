@@ -162,6 +162,7 @@ async function open(user, mobile, scan) {
   await tap(p, register ? '.join-mode' : '.login-mode')
   await p.locator('.gate-code input').fill((await act(user, register ? 'invite' : 'deviceCode')).invite)
   if (register) await p.locator('.gate-name input').fill('扫码新伙伴')
+  if (register) await p.locator('.policy-consent').click()
   await tap(p, '.gate-submit')
   if (!scan) await p.locator('.sync-state.live:visible').first().waitFor()
   return p
@@ -202,7 +203,7 @@ async function render(
     text: window.posterText.join('').replace(/\s/g, ''),
   }))
   assert.deepEqual([result.type, result.w, result.h], ['image/png', 1080, 1440])
-  assert.match(result.text, /杭州创营/)
+  assert.match(result.text, /DN营里见杭州创营OPC社区/)
   for (const secret of secrets) assert.ok(!result.text.includes(secret), 'private field on ' + item.kind)
   if (item.title) {
     const fields = summary

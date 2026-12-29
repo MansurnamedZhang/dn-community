@@ -1,6 +1,6 @@
 {
   "name": "dn-hangzhou-community",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "engines": {
     "node": ">=24.0.0"
@@ -13,6 +13,8 @@
     "test:recovery": "node tests/page-recovery-ui.mjs",
     "build:mp:shared": "node scripts/build-mp-shared.mjs",
     "test:mp:shared": "node scripts/check-mp.mjs --shared",
+    "review:local": "node scripts/review-local.mjs",
+    "test:prelaunch": "node tests/prelaunch-ui.mjs",
     "test:identity": "node tests/identity-login.mjs && node tests/identity-qr.mjs && node tests/identity-ui.mjs",
     "test:cross": "node tests/cross-platform.mjs && node tests/calendar-weixin.mjs",
     "test:chat": "node tests/chat-cross.mjs",

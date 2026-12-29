@@ -268,7 +268,7 @@ function redeem(sql, input, identityHash, now) {
   insertNotice(sql, {
     id: randomUUID(),
     userId: memberId,
-    text: '欢迎加入 DN 杭州创营，去看看近期的活动吧。',
+    text: '欢迎加入杭州创营 OPC 社区！在 DN营里见查看近期活动吧。',
     createdAt: now,
     read: false,
   })

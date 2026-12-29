@@ -217,7 +217,18 @@ export interface PhotoMeta {
   placeholder?: string
 }
 export type ChatKind = 'event' | 'direct'
+export interface ChatReport {
+  id: string
+  reporterId: string
+  senderId: string
+  body: string
+  reason: string
+  createdAt: number
+  kind: ChatKind
+  messageId: number
+}
 export interface ChatSummary {
+  removedIds?: number[]
   kind: ChatKind
   targetId: string
   updatedAt: number
@@ -231,6 +242,7 @@ export interface ChatSummary {
   memberCount: number
 }
 export interface ChatMessage {
+  removed?: boolean
   id: number
   senderId: string
   body: string
@@ -274,6 +286,9 @@ export interface ClosedPayment {
   closedAt: number
 }
 export interface Snapshot {
+  blockedIds: string[]
+  unavailableDirectIds: string[]
+  chatReports: ChatReport[]
   closedPayments?: ClosedPayment[]
   eventRefunds?: { id: string; title: string; feeFen: number; updatedAt: number }[]
   chats: ChatSummary[]

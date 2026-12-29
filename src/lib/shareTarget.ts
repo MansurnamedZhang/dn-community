@@ -21,13 +21,13 @@ export function sharePath(target: ShareTarget) {
   return '/pages/share?kind=' + valid.kind + '&id=' + valid.id
 }
 export function shareTitle(target: ShareTarget) {
-  return 'DN 杭州创营｜' + notices[target.kind]
+  return 'DN营里见｜' + notices[target.kind]
 }
 export function externalCard(target?: ShareTarget) {
   // A platform screenshot can contain private text, photos and contact details.
   const valid = target && parseTarget(target.kind, target.id)
   return {
-    title: valid ? shareTitle(valid) : 'DN 杭州创营 OPC 社区',
+    title: valid ? shareTitle(valid) : 'DN营里见｜杭州创营 OPC 社区',
     path: valid ? sharePath(valid) : '/pages/index',
     imageUrl:
       '/static/art/' +

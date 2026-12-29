@@ -13,6 +13,7 @@ const props = defineProps<{ targetId: string; exchange?: ChatExchange }>()
 const emit = defineEmits<{ changed: [] }>()
 const status = computed(() => props.exchange?.status)
 const peer = computed(() => member(props.targetId))
+const unavailable = computed(() => state.unavailableDirectIds.includes(props.targetId))
 const accepted = computed(() => status.value === 'accepted')
 const incoming = computed(() => status.value === 'incoming')
 const open = ref(false)
@@ -41,6 +42,7 @@ watch(
     () => state.me.active,
     () => props.targetId,
     () => peer.value.active,
+    unavailable,
     () => props.exchange?.requestId,
     status,
   ],
@@ -69,13 +71,13 @@ function edit(event: Event | { detail: { value: string } }) {
   error.value = ''
 }
 function show() {
-  if (busy.value || open.value || status.value === 'outgoing') return
+  if (unavailable.value || busy.value || open.value || status.value === 'outgoing') return
   uni.hideToast()
   open.value = true
   if (accepted.value) void submit('reveal')
 }
 async function submit(op: 'request' | 'accept' | 'decline' | 'withdraw' | 'reveal') {
-  if (busy.value || !state.me.active || !peer.value.active) return
+  if (unavailable.value || busy.value || !state.me.active || !peer.value.active) return
   if (op !== 'withdraw' && !open.value) return
   if (op === 'request' && status.value) return
   if ((op === 'accept' || op === 'decline') && !incoming.value) return
@@ -120,7 +122,7 @@ async function submit(op: 'request' | 'accept' | 'decline' | 'withdraw' | 'revea
   }
 }
 function copy() {
-  if (!open.value || !accepted.value || !theirs.value) return
+  if (unavailable.value || !open.value || !accepted.value || !theirs.value) return
   const current = generation
   uni.setClipboardData({
     data: theirs.value,

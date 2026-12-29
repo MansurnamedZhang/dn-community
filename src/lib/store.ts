@@ -29,6 +29,27 @@ export const apiBase = base
 // A build pointed at a different site must never reuse the previous site's bearer token.
 const SESSION = isShared.value ? 'dn-hz-shared-session-v1' + (base ? ':' + base : '') : 'dn-hz-session-v1'
 export const pendingKey = 'dn-venue-pending:' + base
+export const policyVersion = 1
+const policyKey = SESSION + ':policy-v' + policyVersion
+export const wechatRestoreKey = SESSION + ':wechat-restore-v1'
+const withdrawalKey = SESSION + ':withdrawal'
+const withdrawal = () => Number(uni.getStorageSync(withdrawalKey)) || 0
+export const policyAccepted = ref(uni.getStorageSync(policyKey) === true)
+export function acceptPolicy() {
+  uni.setStorageSync(policyKey, true)
+  policyAccepted.value = true
+}
+function forgetConsent() {
+  // Signing out a guest also invalidates in-flight admission polls in other tabs.
+  uni.setStorageSync(withdrawalKey, withdrawal() + 1)
+  uni.removeStorageSync(wechatRestoreKey)
+  uni.removeStorageSync(policyKey)
+  policyAccepted.value = false
+}
+export function withdrawPolicy() {
+  forgetConsent()
+  logout()
+}
 function clearApplications() {
   uni.removeStorageSync(pendingKey)
   uni.removeStorageSync(pendingKey + ':device')
@@ -46,6 +67,9 @@ const emptyMember: Member = {
   seek: '',
 }
 const empty = (): Snapshot => ({
+  blockedIds: [],
+  unavailableDirectIds: [],
+  chatReports: [],
   eventRefunds: [],
   closedPayments: [],
   chats: [],
@@ -247,7 +271,10 @@ export function person(id: string) {
 }
 export function openChat(kind: ChatKind, targetId: string) {
   if (!state.me.active || !targetId) return
-  if (kind === 'direct' && (targetId === state.me.id || !member(targetId).active))
+  if (
+    kind === 'direct' &&
+    (targetId === state.me.id || !member(targetId).active || state.unavailableDirectIds.includes(targetId))
+  )
     return toast('当前无法私聊')
   if (kind === 'event' && !state.chats.some((c) => c.kind === 'event' && c.targetId === targetId))
     return toast('报名后可进入活动群')
@@ -279,6 +306,7 @@ function clearSession() {
   phase.value = 'login'
 }
 export function logout() {
+  uni.removeStorageSync(wechatRestoreKey)
   clearApplications()
   if (isShared.value) uni.setStorageSync('dn-explicit-logout', true)
   if (token)
@@ -291,11 +319,32 @@ export function logout() {
       fail: () => toast('本机已退出，暂时无法通知服务端'),
     })
   clearSession()
-  returnToGate()
+  returnToGate(true)
+}
+
+function forgetPersonalData(id: string) {
+  // Only remove this community member's drafts. Other people may use the same browser.
+  const prefix = 'dn-event-v1:' + JSON.stringify([base, isShared.value, id]) + ':'
+  try {
+    for (const key of uni.getStorageInfoSync().keys ?? [])
+      if (key.startsWith(prefix)) uni.removeStorageSync(key)
+    // #ifdef H5
+    localStorage.removeItem('dn-hz-saved-v1:' + (isShared.value ? 'shared:' : 'demo:') + id)
+    // #endif
+  } catch {
+    toast('请在设备设置中清除本机缓存')
+  }
+}
+
+export async function closeAccount() {
+  const memberId = state.me.id
+  if (!memberId || !token || !state.me.active) return false
+  const result = await act('closeAccount', { memberId, confirmation: '确认注销' })
+  return !!result && phase.value === 'login'
 }
 
 let gatePending = false
-function returnToGate() {
+function returnToGate(force = false) {
   if (gatePending) return
   gatePending = true
   // Startup and the destination page can both request the gate before the router is ready.
@@ -313,6 +362,7 @@ function returnToGate() {
       current === 'pages/index' ||
       current === 'pages/share' ||
       current === 'pages/access' ||
+      (!force && current === 'pages/legal') ||
       state.me.active
     ) {
       gatePending = false
@@ -373,8 +423,13 @@ function request(path: string, data?: Record<string, unknown>, identity?: { curr
     path === 'login' &&
     (!identity || ['pairPoll', 'venueJoin', 'venuePoll', 'wxLogin'].includes(String(data?.op)))
   const generation = epoch
+  const before = exchange ? withdrawal() : 0
   const send = () => {
-    if (generation !== epoch || (identity?.current && !identity.current()))
+    if (
+      (exchange && before !== withdrawal()) ||
+      generation !== epoch ||
+      (identity?.current && !identity.current())
+    )
       return Promise.reject<Result>(new Error('当前身份已切换'))
     if (exchange && !mayExchangeSession(!!identity))
       return Promise.reject<Result>(new Error('本机已登录，请勿重复登录'))
@@ -392,6 +447,7 @@ function request(path: string, data?: Record<string, unknown>, identity?: { curr
 function sendRequest(path: string, data?: Record<string, unknown>, identity?: { current?: () => boolean }) {
   const generation = epoch
   const seq = ++sequence
+  const before = path === 'login' ? withdrawal() : 0
   return new Promise<Result>((resolve, reject) => {
     uni.request({
       url: base + '/api/' + path,
@@ -409,6 +465,25 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
         // #ifdef H5
         if (path === 'state' && generation === epoch) syncBrowserSession()
         // #endif
+        if (path === 'login' && before !== withdrawal()) {
+          // The response belongs to a superseded consent decision. Never save it.
+          const orphan = (res.data as Result)?.token
+          if (orphan && uni.getStorageSync(SESSION) !== orphan) {
+            uni.request({
+              url: base + '/api/logout',
+              method: 'POST',
+              data: {},
+              timeout: 5000,
+              header: {
+                ...clientHeaders,
+                'Content-Type': 'application/json',
+                Authorization: 'Bearer ' + orphan,
+              },
+            })
+          }
+          reject(Object.assign(new Error('本机已撤回同意，请重新确认'), { status: 409 }))
+          return
+        }
         if (generation !== epoch || (identity?.current && !identity.current())) {
           reject(new Error('当前身份已切换'))
           return
@@ -417,6 +492,24 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
         if (res.statusCode === 401 && path !== 'login') {
           clearSession()
           returnToGate()
+        }
+        if (
+          path === 'action' &&
+          data?.type === 'closeAccount' &&
+          res.statusCode === 200 &&
+          (res.data as { closed?: boolean }).closed
+        ) {
+          forgetPersonalData(String(data.memberId))
+          if (String(uni.getStorageSync(SESSION) || '') === token) {
+            clearApplications()
+            forgetConsent()
+            uni.removeStorageSync('dn-had-member')
+            uni.setStorageSync('dn-explicit-logout', true)
+          }
+          clearSession()
+          returnToGate(true)
+          resolve({ state: empty() })
+          return
         }
         if (identity && res.statusCode === 200 && result && !result.state && !result.token) {
           if ((result as Result & { status?: string }).status === 'joined')
@@ -446,6 +539,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           token = result.token
           if (isShared.value) {
             clearApplications()
+            uni.removeStorageSync(wechatRestoreKey)
             uni.setStorageSync('dn-had-member', true)
             uni.removeStorageSync('dn-explicit-logout')
           }
@@ -457,6 +551,9 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
             ...result.state,
             eventRefunds: result.state.eventRefunds ?? [],
             closedPayments: result.state.closedPayments ?? [],
+            blockedIds: result.state.blockedIds ?? [],
+            unavailableDirectIds: result.state.unavailableDirectIds ?? [],
+            chatReports: result.state.chatReports ?? [],
             chats: result.state.chats ?? [],
             listings: result.state.listings ?? [],
             imageMeta: result.state.imageMeta ?? {},
@@ -557,6 +654,8 @@ function syncBrowserSession() {
 }
 if (isShared.value && typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
+    if (event.key === policyKey || event.key === withdrawalKey || event.key === null)
+      policyAccepted.value = uni.getStorageSync(policyKey) === true
     if (event.key !== SESSION && event.key !== null) return
     syncBrowserSession()
   })

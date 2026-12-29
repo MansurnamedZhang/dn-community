@@ -21,6 +21,7 @@ async function createTopic() {
 
   await page.locator('.gate-code input').fill(site.code)
   await page.locator('.gate-name input').fill('本地读书小组')
+  await page.locator('.policy-consent').click()
   await page.locator('.gate-submit').click()
   await page.locator('.sync-state.live').waitFor()
   await page.locator('.feed .compose').click()

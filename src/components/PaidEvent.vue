@@ -124,7 +124,7 @@ function update(action: PaymentAction, payment?: EventPayment) {
     reportPayment: [
       lateReport ? '补报已完成的转账？' : '已完成转账？',
       lateReport
-        ? `仅在已支付 ${amount} 时补报。活动已取消，请勿再付款。发起人核实到账后将线下退款。`
+        ? `仅在已支付 ${amount} 时补报。名额已释放，请勿再付款。发起人核实到账后将线下退款。`
         : `请确认已向发起人支付 ${amount}。提交后会提醒发起人核实到账，请勿重复付款。`,
       '已提醒发起人核实',
     ],
@@ -175,7 +175,7 @@ function update(action: PaymentAction, payment?: EventPayment) {
     </view>
     <view v-if="entry.cancelled" class="explain">活动已取消，请勿付款。</view>
     <view v-if="mine && mine.status === 'cancelled_pending'" class="explain">
-      名额已释放。未付款无需操作。若已转账，请补报，发起人核实到账后将线下退款。
+      名额已释放，请勿再次付款。若已转账，请补报。发起人核实未收款或完成退款后，方可重新报名或注销。
     </view>
     <view v-else-if="mine && mine.status === 'refund_requested'" class="explain">
       发起人已确认收款，等待线下退款。
@@ -229,7 +229,7 @@ function update(action: PaymentAction, payment?: EventPayment) {
       立即报名 · {{ price }}
     </button>
     <button
-      v-else-if="entry.cancelled && mine && mine.status === 'cancelled_pending'"
+      v-else-if="mine && mine.status === 'cancelled_pending'"
       class="secondary report-late"
       role="button"
       tabindex="0"

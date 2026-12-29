@@ -1,9 +1,9 @@
 {
-  "name": "DN 杭州创营",
+  "name": "DN营里见",
   "appid": "__UNI__DNCOMMUNITY",
   "description": "杭州创营 OPC 社区 · 活动与交流",
-  "versionName": "0.7.1",
-  "versionCode": "701",
+  "versionName": "0.7.2",
+  "versionCode": "702",
   "vueVersion": "3",
   "uniStatistics": { "enable": false },
   "mp-weixin": {
@@ -17,7 +17,7 @@
     "usingComponents": true
   },
   "h5": {
-    "title": "DN 杭州创营 · OPC 社区",
+    "title": "DN营里见",
     "router": { "mode": "hash" },
     "rpxCalcMaxDeviceWidth": 500,
     "rpxCalcBaseDeviceWidth": 390,

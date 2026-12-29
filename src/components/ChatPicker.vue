@@ -14,6 +14,7 @@ const people = computed(() => {
     (user) =>
       user.active &&
       user.id !== state.me.id &&
+      !state.unavailableDirectIds.includes(user.id) &&
       (!keyword ||
         [user.name, badgeLabel(user), ...user.tags].some((text) => text.toLowerCase().includes(keyword))),
   )

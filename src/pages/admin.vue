@@ -15,7 +15,7 @@ import {
   timeAgo,
   toast,
 } from '@/lib/store'
-import type { Member, Report } from '@/lib/model'
+import type { ChatReport, Member, Report } from '@/lib/model'
 import { badgeLabel } from '@/lib/memberBadges'
 import AdminEvents from '@/components/AdminEvents.vue'
 import AdmissionDesk from '@/components/AdmissionDesk.vue'
@@ -35,6 +35,7 @@ const status = ref('全部')
 // #endif
 
 const allowed = computed(() => state.me.active && state.me.role === 'admin')
+const reportCount = computed(() => state.reports.length + state.chatReports.length)
 const tab = ref('成员管理')
 const tabs = computed(() => [
   '成员管理',
@@ -231,6 +232,17 @@ function reportAction(report: Report) {
   return entry.hidden ? '查看并恢复' : '查看并下架'
 }
 
+async function resolveChat(report: ChatReport, remove: boolean) {
+  const admin = state.me.id
+  const agreed = await confirm(
+    remove ? '移除这条消息？' : '保留这条消息？',
+    (remove ? '移除后无法恢复，发送人也会收到通知。' : '') +
+      '这条消息的所有待处理举报将一起办结，并通知举报人。',
+  )
+  if (!agreed || admin !== state.me.id) return
+  if (await request('resolveChatReport', { reportId: report.id, remove })) toast('聊天举报已处理')
+}
+
 async function resolve(report: Report, remove: boolean) {
   const listing = state.listings.find((item) => item.id === report.entryId)
   const updatedAt = listing?.updatedAt
@@ -283,8 +295,8 @@ async function resolve(report: Report, remove: boolean) {
         <WebIcon v-if="desktop" :name="icons[index]" :size="18" />
         <!-- #endif -->
         {{ label }}
-        <text v-if="label === '举报处理' && state.reports.length" class="counter">
-          {{ state.reports.length > 99 ? '99+' : state.reports.length }}
+        <text v-if="label === '举报处理' && reportCount" class="counter">
+          {{ reportCount > 99 ? '99+' : reportCount }}
         </text>
       </view>
     </view>
@@ -449,11 +461,49 @@ async function resolve(report: Report, remove: boolean) {
     </template>
 
     <template v-else>
-      <view v-if="!state.reports.length" class="panel empty reports">
+      <view v-if="!reportCount" class="panel empty reports">
         <!-- #ifdef H5 -->
         <view v-if="desktop" class="row placeholder"><WebIcon name="badge-check" :size="26" /></view>
         <!-- #endif -->
         暂无待处理的举报
+      </view>
+      <view v-for="report in state.chatReports" :key="report.id" class="panel block reports chat-report">
+        <view class="between">
+          <text class="tag">{{ report.kind === 'event' ? '活动群举报' : '私聊举报' }}</text>
+          <text class="hint">{{ timeAgo(report.createdAt) }}</text>
+        </view>
+        <view class="row reason">
+          <view class="cut"><MemberName :user="member(report.reporterId)" /></view>
+          <text>举报了</text>
+          <view class="cut"><MemberName :user="member(report.senderId)" /></view>
+          <text>的消息</text>
+        </view>
+        <view class="reason-text">{{ report.reason }}</view>
+        <view class="chat-quote reason-text" selectable user-select>{{ report.body }}</view>
+        <view class="row actions">
+          <button
+            class="secondary decision"
+            role="button"
+            tabindex="0"
+            :disabled="pending"
+            @tap="resolveChat(report, false)"
+            @keydown.enter.prevent="resolveChat(report, false)"
+            @keydown.space.prevent="resolveChat(report, false)"
+          >
+            保留消息
+          </button>
+          <button
+            class="secondary danger decision"
+            role="button"
+            tabindex="0"
+            :disabled="pending"
+            @tap="resolveChat(report, true)"
+            @keydown.enter.prevent="resolveChat(report, true)"
+            @keydown.space.prevent="resolveChat(report, true)"
+          >
+            移除消息
+          </button>
+        </view>
       </view>
       <view v-for="report in state.reports" :key="report.id" class="panel block reports">
         <view class="between">
@@ -641,7 +691,8 @@ async function resolve(report: Report, remove: boolean) {
 .reason-text {
   white-space: pre-wrap;
 }
-.quote {
+.quote,
+.chat-quote {
   background: #f6f7f4;
   padding: 24rpx;
   border-radius: 18rpx;
@@ -870,9 +921,12 @@ async function resolve(report: Report, remove: boolean) {
   .reason {
     margin: 18px 0 8px;
   }
-  .quote {
+  .quote,
+  .chat-quote {
     margin: 18px 0;
     padding: 15px 18px;
+  }
+  .quote {
     cursor: pointer;
   }
   .quote:hover {

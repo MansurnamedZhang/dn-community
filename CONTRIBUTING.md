@@ -1,4 +1,4 @@
-# 参与 DN 杭州创营 OPC 社区开发
+# 参与 DN营里见 · 杭州创营 OPC 社区开发
 
 这里的成员在杭州创营生活、办公或阶段性停留。项目希望解决三个日常问题——今天能参加什么活动、在哪里与感兴趣的人交流、怎样展示自己的产品和服务。网页和微信小程序共用前端代码，联网版共享同一份社区数据。
 
@@ -31,6 +31,10 @@ npm start
 打开 [本地社区](http://127.0.0.1:37861/)，首次启动会生成虚构数据。保持服务终端运行，按 Ctrl+C 停止。修改前端时在第二个终端进入项目目录，执行 `npm run dev`，访问终端打印的开发地址。修改服务端后重启 `npm start`。
 
 微信开发者工具导入 `dist/build/mp-weixin`，选择测试号和「不使用云服务」。模拟器通过本机服务读写数据。修改共享组件后运行 `npm run build:mp` 并在工具中重新编译。手机上的回环地址指向手机本身，真机联调需要单独配置 HTTPS 服务。
+
+## 本机演练入驻和账号管理
+
+完成 `npm ci` 后运行 `npm run review:local`，在终端给出的本机地址选择「已有账号」，输入临时登录码。输入 `invite` 可在另一个浏览器会话试用首次入驻，输入 `host` 可切换到发起人，输入 `q` 结束并销毁演练数据。只使用虚构资料，账号注销请用新建的演练成员验证，详见[上线准备与审核演练](docs/prelaunch.md)。
 
 ## 用两个人验收消息系统
 
@@ -66,7 +70,8 @@ npm start
 | --- | --- |
 | 基础检查 | `npm run check`、`npm test` |
 | 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`，用临时数据测试两端和二维码 |
-| 聊天接口 | `node --test tests/chat.test.mjs` |
+| 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs` |
+| 账号与隐私 | `node --test tests/account-closure.test.mjs tests/policy-consent.test.mjs`。共享版构建后运行 `npm run test:prelaunch` |
 | 社区话题 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。先运行 `npm run build:web` 和下方双端构建，再运行 `npm run test:topics` |
 | 内容分享 | `node --test tests/share.test.mjs` 检查分享路径和外部卡片。完成下方双端构建后运行 `npm run test:share` |
 | 分享海报 | 完成下方双端构建后运行 `npm run test:poster`，检查自选配图、二维码、内容权限和导出 |
@@ -91,6 +96,7 @@ $env:DN_MP_HTTPS_ONLY = '1'
 npm run build:shared
 npm run build:mp:shared
 npm run test:mp:shared
+npm run test:prelaunch
 npm run test:identity
 npm run test:share
 npm run test:chat

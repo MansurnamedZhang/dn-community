@@ -316,7 +316,7 @@ function exportSchedule() {
       .replace(/[-:]/g, '')
       .replace(/\.\d+Z$/, 'Z')
   const escape = (s: string) => s.replace(/[\\;,]/g, '\\$&').replace(/\r\n?|\n/g, '\\n')
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//DN Hangzhou//Community//ZH']
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//DN营里见//Community//ZH']
   const created = stamp(Date.now())
   for (const item of schedule.value) {
     lines.push(
@@ -348,7 +348,7 @@ function exportSchedule() {
   }
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([content], { type: 'text/calendar;charset=utf-8' }))
-  link.download = '杭州创营-我的日程.ics'
+  link.download = 'DN营里见-我的日程.ics'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }

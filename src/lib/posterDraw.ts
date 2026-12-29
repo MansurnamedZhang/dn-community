@@ -42,9 +42,9 @@ function brand(ctx: Context, ink: string, tag: string) {
   ctx.fillText('N', 113, 107)
   ctx.fillStyle = ink
   font(ctx, 47, true)
-  ctx.fillText('杭州创营', 182, 105)
+  ctx.fillText('营里见', 182, 105)
   font(ctx, 30, true)
-  ctx.fillText('OPC 社区', 394, 109)
+  ctx.fillText('杭州创营 OPC 社区', 354, 109)
   font(ctx, 34, true)
   ctx.fillRect(914 - ctx.measureText(tag).width, 102, 64, 2)
   ctx.textAlign = 'right'
@@ -205,7 +205,7 @@ export function drawPoster(
     ctx.fillRect(0, 1090, 1080, 350)
     ctx.fillStyle = '#17684d'
     font(ctx, 26, true)
-    ctx.fillText('DN  /  HANGZHOU', 78, 1165)
+    ctx.fillText('DN营里见', 78, 1165)
     ctx.fillStyle = '#112f27'
     font(ctx, 58, true)
     ctx.fillText(content.summary ? actions[content.summary.kind] : '扫码进入社区', 74, 1250)

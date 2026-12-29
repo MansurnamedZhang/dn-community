@@ -96,7 +96,7 @@ function posterImage(
 }
 
 // #ifdef H5
-const filename = 'DN-Hangzhou.png'
+const filename = 'DN营里见.png'
 
 function fileShare(blob: Blob) {
   try {

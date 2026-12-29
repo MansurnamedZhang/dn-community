@@ -51,7 +51,7 @@
           <Avatar :user="user" :size="100" />
           <view class="main">
             <view class="name"><MemberName :user="user" /></view>
-            <view class="cut bio">{{ user.bio || '杭州创营成员' }}</view>
+            <view class="cut bio">{{ user.bio || '杭州创营 OPC 社区成员' }}</view>
           </view>
           <WebIcon name="arrow-up-right" :size="18" color="#84938a" />
         </button>

@@ -147,7 +147,7 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
       const result = sql.transaction(write, () =>
         path === '/api/login' ? login(sql, input) : authenticated(sql, authorization, input),
       )
-      json(res, 200, withImageMetadata(sql, result, authorization))
+      json(res, 200, result.closed ? result : withImageMetadata(sql, result, authorization))
     } catch (error) {
       req.resume()
       if (error instanceof ApiError) json(res, error.status, { error: error.message })

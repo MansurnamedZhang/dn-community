@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, nextTick, onUnmounted, ref, watch } from 'vue'
-import { onResize, onShow } from '@dcloudio/uni-app'
-import { back, clock, dayKey, detail, eventTime, member, now, person, state } from '@/lib/store'
+import { onHide, onResize, onShow } from '@dcloudio/uni-app'
+import { act, back, clock, dayKey, detail, eventTime, member, now, person, state, toast } from '@/lib/store'
 import { useChat } from '@/lib/useChat'
 import Avatar from '@/components/Avatar.vue'
 import MemberName from '@/components/MemberName.vue'
 import DnIcon from '@/components/Icon.vue'
 import WechatExchange from '@/components/WechatExchange.vue'
+import ChatBlockButton from '@/components/ChatBlockButton.vue'
 import ShareCard from '@/components/ShareCard.vue'
 import { readCard } from '@/lib/share'
 // #ifdef H5
@@ -37,6 +38,7 @@ const {
   markVisible,
 } = useChat()
 const group = computed(() => kind.value === 'event')
+const blocked = computed(() => !group.value && state.blockedIds.includes(targetId.value))
 const available = computed(() => mayRead.value && !denied.value)
 // Match the server's trimmed Unicode code-point count. One emoji can occupy
 // two UTF-16 code units in a native textarea.
@@ -85,6 +87,48 @@ const rows = computed(() =>
     }
   }),
 )
+const reporting = ref<number>()
+const reason = ref('')
+const submitting = ref(false)
+const selected = computed(() =>
+  reporting.value
+    ? rows.value.find((row) => row.id === reporting.value && !row.mine && !row.removed && row.type === 'text')
+    : undefined,
+)
+function startReport(id: number) {
+  reason.value = ''
+  reporting.value = id
+  expanded.value = false
+}
+function cancelReport() {
+  reporting.value = undefined
+  reason.value = ''
+}
+watch([() => state.me.id, targetId, available], cancelReport)
+watch(selected, (row) => {
+  if (!row) cancelReport()
+})
+onHide(cancelReport)
+async function report() {
+  if (!selected.value || !reason.value.trim() || submitting.value || !available.value) return
+  const owner = state.me.id
+  const messageId = selected.value.id
+  submitting.value = true
+  try {
+    const result = await act('reportMessage', {
+      kind: kind.value,
+      targetId: targetId.value,
+      messageId,
+      reason: reason.value.trim(),
+    })
+    if (result && owner === state.me.id && reporting.value === messageId) {
+      cancelReport()
+      toast('举报已提交')
+    }
+  } finally {
+    submitting.value = false
+  }
+}
 
 const page = getCurrentInstance()!.proxy!
 const anchor = ref('')
@@ -131,7 +175,7 @@ onShow(resizeLog)
 onResize(resizeLog)
 // On narrow screens the counter takes a new line even after the textarea
 // reaches its maximum height. Only follow the end if the reader was there.
-watch([available, keyboard, expanded, lines, counting, error], resizeLog)
+watch([available, keyboard, expanded, lines, counting, error, reporting], resizeLog)
 watch(
   () => messages.value[messages.value.length - 1]?.id,
   (id, previous) => {
@@ -225,12 +269,18 @@ onUnmounted(() => {
         <DnIcon :name="denied ? 'shield-check' : 'messages-square'" color="green" :size="48" />
       </view>
       <view class="section-title">
-        {{ denied ? '暂时无法进入聊天' : error ? '聊天加载失败' : '正在加载会话…' }}
+        {{
+          blocked ? '你已拉黑该成员' : denied ? '暂时无法进入聊天' : error ? '聊天加载失败' : '正在加载会话…'
+        }}
       </view>
-      <text v-if="denied || error" class="state-note">{{ denied || error }}</text>
-      <view v-if="denied || error" class="row state-actions">
+      <text v-if="blocked" class="state-note">双方无法私聊、私聊分享或交换微信</text>
+      <text v-else-if="denied || error" class="state-note">{{ denied || error }}</text>
+      <view v-if="blocked || denied || error" class="row state-actions">
         <button class="secondary" role="button" tabindex="0" @tap="back()">返回</button>
-        <button class="primary" role="button" tabindex="0" :disabled="loading" @tap="reload()">重试</button>
+        <ChatBlockButton v-if="blocked" :member-id="targetId" />
+        <button v-else class="primary" role="button" tabindex="0" :disabled="loading" @tap="reload()">
+          重试
+        </button>
       </view>
     </view>
     <template v-else>
@@ -278,6 +328,7 @@ onUnmounted(() => {
           <DnIcon :name="expanded ? 'x' : 'users'" color="green" :size="32" />
           {{ expanded ? '收起' : '群成员 ' + participants.length }}
         </button>
+        <ChatBlockButton v-else-if="peer" :member-id="targetId" />
       </view>
       <view v-if="group" class="roster" :class="{ expanded }" @keydown="press">
         <view class="row roster-heading">
@@ -337,7 +388,11 @@ onUnmounted(() => {
             <view class="chat-items">
               <view v-for="row in rows" :key="row.id" class="chat-item">
                 <view v-if="row.stamp" class="chat-time">{{ row.stamp }}</view>
-                <view v-if="row.type === 'system'" :id="'chat-row-' + row.id" class="chat-system">
+                <view
+                  v-if="row.type === 'system' || row.removed"
+                  :id="'chat-row-' + row.id"
+                  class="chat-system"
+                >
                   <text selectable user-select>{{ row.body }}</text>
                 </view>
                 <view v-else :id="'chat-row-' + row.id" class="message" :class="{ mine: row.mine }">
@@ -358,6 +413,17 @@ onUnmounted(() => {
                     </view>
                     <ShareCard v-if="row.share" :target="row.share" clickable />
                     <text v-else class="chat-bubble" selectable user-select>{{ row.body }}</text>
+                    <button
+                      v-if="!row.mine"
+                      class="report-message"
+                      role="button"
+                      tabindex="0"
+                      :disabled="submitting"
+                      :aria-label="'举报' + row.user.name + '的消息'"
+                      @tap="startReport(row.id)"
+                    >
+                      举报
+                    </button>
                   </view>
                 </view>
               </view>
@@ -378,7 +444,48 @@ onUnmounted(() => {
             查看新消息 ↓
           </button>
         </view>
-        <view class="chat-compose" @keydown="press">
+        <view v-if="selected" class="chat-compose report-form" @keydown="press" @keydown.esc="cancelReport">
+          <view class="between">
+            <view class="cut report-preview">
+              举报消息 · {{ selected.share ? '分享卡片' : selected.body }}
+            </view>
+            <button
+              role="button"
+              tabindex="0"
+              class="report-cancel"
+              :disabled="submitting"
+              @tap="cancelReport"
+            >
+              取消
+            </button>
+          </view>
+          <textarea
+            class="field report-reason"
+            v-model="reason"
+            :maxlength="200"
+            :disabled="submitting"
+            placeholder="请输入举报原因（最多 200 字）"
+            aria-label="举报原因"
+            focus
+            fixed
+            :adjust-position="false"
+            :show-confirm-bar="false"
+            @keyboardheightchange="keyboard = $event.detail.height"
+          />
+          <view class="between report-confirm">
+            <text class="hint">仅将这条消息和举报原因提交给管理员</text>
+            <button
+              class="chat-send"
+              role="button"
+              tabindex="0"
+              :disabled="!reason.trim() || submitting"
+              @tap="report"
+            >
+              {{ submitting ? '提交中' : '提交举报' }}
+            </button>
+          </view>
+        </view>
+        <view v-else class="chat-compose" @keydown="press">
           <view class="compose-row">
             <view class="compose-box">
               <!-- #ifdef H5 -->
@@ -636,6 +743,40 @@ onUnmounted(() => {
   padding: 15rpx 23rpx;
   border-radius: 6rpx 26rpx 26rpx;
   box-shadow: 0 1px 3px rgba(28, 65, 46, 0.045);
+}
+.report-message,
+.report-cancel {
+  margin: 0;
+  min-height: 32px;
+  padding: 0 12rpx;
+  font-size: max(12px, 23rpx);
+  color: #526f60;
+}
+.report-cancel {
+  flex-shrink: 0;
+  color: #126b50;
+}
+.report-preview {
+  min-width: 0;
+  font-size: 27rpx;
+  font-weight: 600;
+}
+.report-reason {
+  width: 100%;
+  height: 68px;
+  font-size: 16px;
+  margin: 8px 0;
+  padding: 8px 12px;
+}
+.report-confirm {
+  gap: 18rpx;
+}
+.report-confirm .chat-send {
+  min-width: 96px;
+}
+.report-form {
+  max-height: 100%;
+  overflow-y: auto;
 }
 .mine {
   flex-direction: row-reverse;

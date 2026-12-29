@@ -11,7 +11,7 @@ import { sweepAdmissions } from '../server/event-program.mjs'
 import { database } from './sql.mjs'
 import { checkSource } from './source.mjs'
 import { handleAgent } from './agent.mjs'
-import { chatRequest } from '../server/chat.mjs'
+import { chatRequest, chatAudience } from '../server/chat.mjs'
 import { identityAction } from '../server/identity.mjs'
 import { enabled as wechatEnabled, wechatIdentity } from './wechat-login.mjs'
 
@@ -205,8 +205,15 @@ export class CommunityHub extends DurableObject {
         const mp = request.headers.get('X-DN-Client') === 'weixin'
         const enabled = wechatEnabled(this.env)
         let identityHash = null
-        if (['wxLogin', 'wxBind', 'wxUnbind'].includes(op) || (op === 'venueJoin' && mp && enabled)) {
+        if (
+          ['wxLogin', 'wxBind', 'wxUnbind'].includes(op) ||
+          (op === 'venueJoin' && mp && (data.bindWechat === true || data.wxCode !== undefined))
+        ) {
           check(mp, '请在微信小程序中操作', 403)
+          if (op === 'venueJoin') {
+            check(data.bindWechat !== false, '请确认是否绑定微信', 400)
+            check(enabled, '微信登录暂未开通，请取消绑定选项后重试', 503)
+          }
           check((op === 'wxBind' || op === 'wxUnbind') === !!actor, '身份操作入口无效', 403)
           identityHash = await wechatIdentity(this.env, data.wxCode)
         }
@@ -234,7 +241,7 @@ export class CommunityHub extends DurableObject {
           : authenticated(sql, auth, data, { shared: true, classicAvatars: classicAvatars(request) }),
       )
       if (path === '/api/login' || !['deviceCode', 'invite', 'listingContact'].includes(data.type)) {
-        let recipients
+        let recipients = result[chatAudience]
         if (actor && data.type === 'read') recipients = [actor.id]
         if (actor && data.type === 'report')
           recipients = [
@@ -264,6 +271,11 @@ export class CommunityHub extends DurableObject {
           ].includes(data.type))
       )
         this.queueReminder()
+      if (result.closed) {
+        this.queueMirrors()
+        this.queueReminder()
+        return json(result)
+      }
       const imageChange =
         path === '/api/action' &&
         (['editEvent', 'editEventProgram', 'editListing', 'remove', 'resolve'].includes(data.type) ||

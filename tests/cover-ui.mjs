@@ -190,6 +190,7 @@ async function exercise(site, fixture, mobile) {
     await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
     await page.locator('.gate-code input').fill(fixture.invite)
     await page.locator('.gate-name input').fill('合成图片观众')
+    await page.locator('.policy-consent').click()
     const [response] = await Promise.all([
       page.waitForResponse(site.origin + '/api/login'),
       page.locator('.gate-submit').click(),

@@ -16,7 +16,7 @@
           <button v-bind="keyboardButton" class="hero-body" @tap="current ? detail(current.id) : launch()">
             <view class="row kicker">
               <view class="dot" />
-              {{ current ? '近期活动' : '杭州创营 · OPC 社区' }}
+              {{ current ? '近期活动' : '杭州创营 OPC 社区' }}
               <text v-if="current && current.feeFen">· {{ priceLabel(current.feeFen) }}/人</text>
             </view>
             <view class="hero-title">{{ current ? current.title : '从一场活动认识彼此' }}</view>

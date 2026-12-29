@@ -37,6 +37,23 @@ export function useChat() {
     return [item.authorId, ...item.attendees].filter((id) => activeIds.has(id)).join(',')
   })
   const messages = ref<ChatMessage[]>([])
+  const removed = computed(() => new Set(summary.value?.removedIds))
+  const unavailable = computed(
+    () => kind.value === 'direct' && state.unavailableDirectIds.includes(targetId.value),
+  )
+  // A page can arrive after a newer snapshot, including while paging backwards.
+  // Redact in the retained history as well as the current viewport.
+  function redact(rows: ChatMessage[]) {
+    const ids = removed.value
+    if (!ids.size) return rows
+    return rows.map((row) =>
+      ids.has(row.id) && !row.removed ? { ...row, removed: true, senderId: '', body: '该消息已移除' } : row,
+    )
+  }
+  watch(removed, () => {
+    if (messages.value.some((row) => !row.removed && removed.value.has(row.id)))
+      messages.value = redact(messages.value)
+  })
   const exchange = ref<ChatExchange>()
   const loading = ref(false),
     loadingMore = ref(false),
@@ -60,7 +77,14 @@ export function useChat() {
   let again = false
   let owner = ''
   const membership = computed(
-    () => state.me.id + ':' + (kind.value === 'event' ? (summary.value?.joinVersion ?? 'outside') : 'direct'),
+    () =>
+      state.me.id +
+      ':' +
+      (kind.value === 'event'
+        ? (summary.value?.joinVersion ?? 'outside')
+        : unavailable.value
+          ? 'unavailable'
+          : 'direct'),
   )
   const mayRead = computed(
     () =>
@@ -69,6 +93,7 @@ export function useChat() {
         targetId.value &&
         phase.value === 'ready' &&
         state.me.active &&
+        !unavailable.value &&
         (kind.value === 'event' ? event.value && !event.value.cancelled && summary.value : peer.value)
       ),
   )
@@ -120,10 +145,10 @@ export function useChat() {
         attempts = 0
         clearTimeout(retryList)
         if (!after) {
-          messages.value = item.messages
+          messages.value = redact(item.messages)
           hasMore.value = item.hasMore
         } else if (item.messages.length) {
-          messages.value = messages.value.concat(item.messages)
+          messages.value = messages.value.concat(redact(item.messages))
         }
         if (roster === rosterKey.value) recipients.value = item.memberIds
         if (item.lastId >= (summary.value?.exchangeVersion ?? 0)) {
@@ -186,7 +211,7 @@ export function useChat() {
         failed({ status: 403, message: '入群状态已更新，请重新进入' })
         return
       }
-      messages.value = page.messages.concat(messages.value)
+      messages.value = redact(page.messages).concat(messages.value)
       hasMore.value = page.hasMore
     } catch (e) {
       if (current(gen)) {

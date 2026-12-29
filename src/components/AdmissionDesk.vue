@@ -225,7 +225,7 @@ function printSheet(source: HTMLCanvasElement, venue: Venue) {
   sheet = document.body.appendChild(frame)
   const doc = frame.contentDocument!
   const target = frame.contentWindow!
-  doc.title = 'DN · 杭州创营'
+  doc.title = 'DN营里见 · 杭州创营 OPC 社区'
   const style = doc.createElement('style')
   style.textContent = `
     @page { margin: 0 }
@@ -334,7 +334,10 @@ onBeforeUnmount(() => {
     <view class="main">
       <view v-if="current" class="panel venue-display">
         <view class="poster" :class="{ large }">
-          <view class="brand">DN · 杭州创营</view>
+          <view class="brand">
+            DN营里见 ·
+            <text class="brand-community">杭州创营 OPC 社区</text>
+          </view>
           <view class="headline">{{ current.label }}</view>
           <view v-if="url" class="venue-qr"><AccessQr :value="url" /></view>
           <view v-else class="headline">{{ status(current) || '请重新展示入驻码' }}</view>
@@ -692,7 +695,10 @@ onBeforeUnmount(() => {
   font-weight: 650;
   font-size: 14px;
   color: #c0efcf;
-  letter-spacing: 2px;
+  letter-spacing: 0.5px;
+}
+.brand-community {
+  white-space: nowrap;
 }
 .headline {
   font-size: 22px;

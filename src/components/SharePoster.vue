@@ -226,7 +226,7 @@ async function useImage(action: 'save' | 'share') {
         v-if="image"
         :src="image.src"
         class="poster-image"
-        alt="杭州创营分享海报，扫码登录或受邀加入后查看"
+        alt="DN营里见分享海报，扫码登录或受邀加入杭州创营 OPC 社区后查看"
       />
       <!-- #endif -->
       <!-- #ifdef MP-WEIXIN -->

@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { onHide, onLoad, onReady, onShow, onUnload } from '@dcloudio/uni-app'
 import Gate from '@/components/Gate.vue'
 import DnIcon from '@/components/Icon.vue'
+import PolicyConsent from '@/components/PolicyConsent.vue'
 import {
   hasPriorLogin,
   identityRequest,
@@ -30,7 +31,7 @@ const recovering = ref(false)
 const busy = ref(false)
 const error = ref('')
 const kinds = ['常驻', '日常办公', '短期体验', '特邀嘉宾']
-const emptyForm = () => ({ name: '', kind: '', bio: '', tags: '' })
+const emptyForm = () => ({ name: '', kind: '', bio: '', tags: '', agreed: false, bindWechat: false })
 const form = reactive(emptyForm())
 watch(form, () => {
   error.value = ''
@@ -199,6 +200,8 @@ async function request(op: string, fields: Record<string, unknown>) {
       fields,
       current,
       op === 'venueJoin' ? shareTarget.value : undefined,
+      op === 'venueJoin' && form.bindWechat,
+      op === 'venueJoin' && form.agreed,
     )
     if (!current()) return
     if (op === 'pairDecision') {
@@ -250,6 +253,7 @@ function submit() {
   if ([...bio].length > 160) return (error.value = '自我介绍最多 160 个字')
   if (tags.value.length > 6 || tags.value.some((tag) => [...tag].length > 12))
     return (error.value = '最多添加 6 个兴趣标签，每个不超过 12 个字')
+  if (!form.agreed) return (error.value = '请先阅读并勾选同意《用户协议》和《隐私政策》，再提交入驻资料。')
   void request('venueJoin', { claim, name, kind: form.kind, bio, tags: tags.value })
 }
 function decide(approve: boolean) {
@@ -273,9 +277,12 @@ function reviewForm() {
 <template>
   <view class="page access-page">
     <view class="between brand">
-      <view class="row">
+      <view class="row access-brand">
         <image class="brand-img" src="/static/art/mark.png" />
-        DN 杭州创营
+        <view>
+          营里见
+          <view class="hint">杭州创营 OPC 社区</view>
+        </view>
       </view>
       <text class="tag">{{ pairing ? '电脑登录' : '现场入驻' }}</text>
     </view>
@@ -287,7 +294,7 @@ function reviewForm() {
         </template>
         <template v-else-if="!entry || !isShared">
           <view class="title">二维码无法使用</view>
-          <view class="copy">请使用杭州创营最新的入驻码或登录码。</view>
+          <view class="copy">请使用杭州创营 OPC 社区最新的入驻码或登录码。</view>
         </template>
         <Gate v-else-if="phase === 'offline' || (phase === 'ready' && !member)" embedded />
         <template v-else-if="!member && (pairing || (step === 'form' && recovering))">
@@ -327,7 +334,7 @@ function reviewForm() {
         <view v-else-if="member && !pairing" class="venue-joined" role="status">
           <DnIcon name="circle-check" color="green" :size="68" />
           <view class="title">{{ step === 'joined' ? '入驻成功' : '你已是创营成员' }}</view>
-          <view class="copy">{{ state.me.name }}，欢迎来到杭州创营！</view>
+          <view class="copy">{{ state.me.name }}，欢迎来到杭州创营 OPC 社区！</view>
           <view v-if="isWeixinClient" class="note">
             在「我的」里确认微信绑定状态，绑定后换设备也能找回账号。
           </view>
@@ -338,7 +345,7 @@ function reviewForm() {
         </view>
         <view v-else-if="step === 'loading'" class="empty" role="status">正在核验二维码…</view>
         <view v-else-if="step === 'form'" class="venue-form" @keydown="press">
-          <view class="title">{{ info?.label || '加入杭州创营' }}</view>
+          <view class="title">{{ info?.label || '加入杭州创营 OPC 社区' }}</view>
           <view class="copy">
             {{
               info?.mode === 'review'
@@ -410,12 +417,27 @@ function reviewForm() {
             placeholder="用逗号分隔，如摄影，独立开发"
             @confirm="submit"
           />
-          <view v-if="isWeixinClient && info?.wechatEnabled" class="copy">
-            入驻后将绑定当前微信，换机可找回账号。
-          </view>
+          <button
+            v-if="isWeixinClient && info?.wechatEnabled"
+            class="policy-wechat"
+            role="checkbox"
+            tabindex="0"
+            :aria-checked="form.bindWechat"
+            :disabled="busy"
+            @tap="form.bindWechat = !form.bindWechat"
+          >
+            <text class="check" :class="{ chosen: form.bindWechat }">{{ form.bindWechat ? '✓' : '' }}</text>
+            同时绑定当前微信，用于自动登录和找回账号（选填，可在「我的」解绑）
+          </button>
+          <PolicyConsent
+            join
+            :checked="form.agreed"
+            :busy="busy"
+            @toggle="!busy && (form.agreed = !form.agreed)"
+          />
           <view v-if="error" class="access-error" role="alert">{{ error }}</view>
           <button role="button" tabindex="0" class="primary venue-submit" :disabled="busy" @tap="submit">
-            {{ busy ? '正在提交…' : info?.mode === 'review' ? '提交入驻申请' : '加入杭州创营' }}
+            {{ busy ? '正在提交…' : info?.mode === 'review' ? '提交入驻申请' : '加入杭州创营 OPC 社区' }}
           </button>
         </view>
         <view v-else-if="step === 'processing'" class="venue-processing" role="status">
@@ -522,6 +544,28 @@ function reviewForm() {
 }
 .brand-img {
   margin-right: 16rpx;
+}
+.access-brand .hint {
+  font-weight: 400;
+}
+.policy-wechat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  color: #405e51;
+  font-size: 13px;
+  min-height: 44px;
+  text-align: left;
+}
+.check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  line-height: 16px;
+  text-align: center;
+  border: 1px solid #648273;
+  border-radius: 5px;
 }
 .card {
   padding: 0;

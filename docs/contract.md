@@ -2,14 +2,29 @@
 
 服务固定为 127.0.0.1:37861，小程序开发工具直连，网页使用同源。业务时间均为毫秒时间戳，成员、活动等资源 ID 为字符串，聊天消息 ID 为会话内递增的整数。除图片二进制响应外，业务接口使用 JSON。结构以 src/lib/model.ts 为准。共享版独有的跨端同步和 Agent 授权见[共享版维护说明](shared.md)与[Agent 接入指南](agent.md)。
 
-- POST /api/login，参数为 {demo:'member'|'admin'|'other'} 或 {invite:string,name:string}。本地演示使用虚构账号。邀请码由管理员创建，注册后保留本机会话。登录已有身份时仅发送 {invite:string}，需提供专属的一次性登录码，成功后作废原会话。POST /api/logout 携带当前会话令牌注销。
+- POST /api/login，参数为 {demo:'member'|'admin'|'other'} 或 {invite:string,name:string}。本地演示使用虚构账号。邀请码由管理员创建，注册后保留本机会话。登录已有身份时仅发送 {invite:string}，需提供专属的一次性登录码，管理员恢复码作废原会话，成员自助设备码保留原登录。POST /api/logout 只退出当前会话。
 - 管理员可通过 invite {memberId} 为在册的受邀成员签发登录码。图片读取需要使用接口返回的完整签名链接，停用、登录码换取新身份或注销都会使旧地址失效。删除原评论后其回复保留 replyTo='deleted'，已移除原文对应的消息保留 removed=true。
-- GET /api/state 及 POST /api/action 均用 Authorization: Bearer <token>。登录成功返回 {token,state}，状态查询和除聊天外的操作成功返回 {state,entryId?,commentId?,invite?,contact?}。错误为非 2xx 且 {error:中文信息}，会话过期 401。停用成员只能读自己的 me 及空列表。隐藏管理字段和其他人的通知。
+- GET /api/state 及 POST /api/action 均用 Authorization: Bearer <token>。登录成功返回 {token,state}，状态查询和除聊天、注销账号外的操作成功返回 {state,entryId?,commentId?,invite?,contact?}。错误为非 2xx 且 {error:中文信息}，会话过期 401。停用成员只能读自己的 me 及空列表。隐藏管理字段和其他人的通知。
 - POST /api/action 发送 {type,...参数}。create {kind,category,title,body,images,startsAt?,deadline?,location?,capacity?}，note 可空标题，event 可空正文，topic 标题及正文必填。最多 3 张图，每张 JPEG/PNG/WebP 的 data URL，小于 1.5MB，总 JSON 至多 7MB。活动名额按报名人数计，发起人不自动报名，截止不晚于开始。创建返回 entryId。
 - 免费报名 `join`、取消活动 `cancel` 和删除活动 `remove` 均传 `{entryId,version}`，版本见[活动管理](#活动管理)。退出 `leave`、切换点赞 `like` 传 `{entryId}`。comment {entryId,body,replyTo?}、removeComment {commentId}、report {entryId,commentId?,reason}。
 - 资料 profile {name,bio,avatar,tags,offer,seek,keepAvatar?}，avatar 是 1 至 40 的整数，编号 1 至 10 沿用原图。完整清单见 `src/lib/avatars.ts`。未主动换头像时可传 `keepAvatar: true` 保留服务端最新的有效头像，避免覆盖其他设备上的修改。read {} 仅标记本人的站内通知已读，聊天按会话单独标记。
 - 管理员操作 announcement {text}、membership {memberId,active}、invite {} 返回一次性 invite、resolve {reportId,remove:boolean,version?}，remove 为真时移除被举报帖子或评论。管理员也可 remove/removeComment/cancel。停用会取消其发起的未开始活动并下架其橱窗。未来报名中的免费和未付款名额立即释放，已报转账及已收款的名额待核实或退款后释放。
 - 本地 UI 通过 src/lib/store.ts 的 state (reactive Snapshot)、act(type, params?) => Promise<Result|null>、login(params) => Promise<boolean>、logout()、refresh()、member(id) => Member、detail(entryId)、person(memberId)、go('/pages/...')、back()、toast(message)、confirm(title, content?) => Promise<boolean>、timeAgo(ms)、eventTime(ms)、img(src) 使用。act 统一提示失败、更新 state；下游不要重复提示错误。账号切换应回到主页。页面采用原生导航栏，主页面自定义导航。
+
+## 隐私、注销与聊天治理
+
+登录前可打开 `/pages/legal?doc=privacy`、`terms` 或 `account`。首次入驻的协议确认记录保存在本设备，界面默认未勾选。入驻表单的可选微信绑定由 `bindWechat` 单独控制。撤回同意会清除本机记录、申请回执与自动恢复标记并退出。撤回其他处理或撤销已提交的申请，请联系社区前台或站内管理员。详见[上线准备](prelaunch.md)。
+
+通过已登录的 `POST /api/action` 调用以下操作。Agent 无权代办。
+
+| 操作 | 参数 | 服务端边界 |
+| --- | --- | --- |
+| `closeAccount` | `memberId, confirmation` | 本人输入「确认注销」。管理员、已停用成员、仍有未结束活动的主办方和存在未核清款项或有效退款期的当事人需先处理。成功只返回 `{closed:true}`，所有会话失效。 |
+| `reportMessage` | `kind, targetId, messageId, reason` | 仅限可见的他人消息，校验入群区间，原因最多 200 字。同一人不能重复举报同一条。 |
+| `resolveChatReport` | `reportId, remove` | 仅管理员可保留或移除。对同一消息的未处理举报一起办结，通知举报人。 |
+| `blockMember` | `memberId, blocked` | 个人拉黑或解除。任一方向拉黑都阻止双方私聊、私聊分享和交换微信，清除已有交换。共同活动群不变。 |
+
+快照 `blockedIds` 仅列出本人主动拉黑的成员，`unavailableDirectIds` 用于屏蔽不可用的私聊入口。管理端 `chatReports` 提供待核消息和必要上下文，不附带完整会话或微信交换记录。会话 `removedIds` 用于在已打开的窗口清除被移除消息。
 
 ## 成员马甲
 
@@ -26,7 +41,7 @@
 - `applyEvent {entryId,version,role?,answers,waitlist,agreeFeeFen?}`。每题一个字符串数组，空答案为 `[]`。无问卷时 `answers` 为 `[]`。仅在满额时提交 `waitlist:true`。有高级条件时旧版 `join` 和 Agent 直接报名都会被拒绝。发起人也要报名才占位，免本人邀请和审核。
 - `reviewEvent {entryId,version,requestId,approve}` 仅发起人操作。本人可用 `withdrawEvent` 撤回待审核或候补申请，或用 `confirmSeat` 确认收到的候补名额，两者都要求活动、版本和申请编号，付费确认另需 `agreeFeeFen`。同时校验总名额和分角色余量，已经留位的名额不能被其他报名抢占。退出、取消和收退款仍走原操作。
 - 开始或结束时间、地点或集合点变更时，若 `admission.mine.needsReconfirm` 为真，申请人须核对新安排并提交 `reconfirmEvent {entryId,version,requestId}`。确认前暂停审核、自动留位与席位确认，允许撤回。确认后仍须完成原有审核、候补及付费确认流程。
-- `admission` 包含本人资格、成团情况和角色计数。本人仅查看 `mine`，发起人另有 `requests`。状态为待审核 `pending`、排队 `waiting`、留位 `offered`、已报名 `joined`、未通过 `rejected` 或已过期 `expired`。留位到期时间取 15 分钟和截止时间的较早者。下架暂停补位，恢复后重算。仅正式报名写入成员表、加入群聊和建立付费记录。付款与退款未核实前仍按原规则占位。
+- `admission` 包含本人资格、成团情况和角色计数。本人仅查看 `mine`，发起人另有 `requests`。状态为待审核 `pending`、排队 `waiting`、留位 `offered`、已报名 `joined`、未通过 `rejected` 或已过期 `expired`。留位到期时间取 15 分钟和截止时间的较早者。下架暂停补位，恢复后重算。仅正式报名写入成员表、加入群聊和建立付费记录。已报转账待核实或已收款待退时仍按原规则占位。停用或取消时未申报的名额立即释放，原账单保留待核。
 
 ## 活动管理
 
@@ -87,8 +102,8 @@
 - 每笔报名的 `payments[].refundUntil` 是退款申请截止时间，单位为毫秒。报名时取该场活动的开始时间。改期时，待付款、已标记转账和已收款记录只延长到更晚的开始时间。退出后重新报名会生成独立的截止时间。
 - 服务端时间小于 `refundUntil` 时，已标记转账或已收款的成员均可用 `requestRefund` 申请退出。系统在 `exitRequestedAt` 记录申请时间。已收款转为 `refund_requested`，待核实转账转为 `reported_exit`。后者即使在截止后确认到账，也会转为待退款。线下退清并 `confirmRefund` 后释放名额（`refunded`）。核实未到账时，发起人可用 `resetPayment` 结束待核实的退出。
 - 活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。下架后再取消时，失去查看权限的待付款成员收到不带活动链接的通知。已退款成员的 `eventRefunds` 显示确认退款当时的标题。
-- 活动取消时，未标记转账的报名不再占位，返回 `cancelled_pending` 和 `closedAt`。成员可用 `reportPayment` 补报并转为 `reported_exit`。已失去下架活动详情权限的成员，可通过 `closedPayments` 中的本人凭据补报，不能据此重新入群或查看活动。
-- 仅发起人可用 `closeUnpaid` 核实未收款，适用于取消后已释放的未标记记录，或活动已开始且仍占位的未标记记录。核实关闭后不能再次补报。其他成员尚有未确认的待付款记录、仍在退款申请期内的已收款记录，或存在待核实、待退款的款项时，直接删除和通过举报移除活动都会被拒绝。
+- 活动取消或报名人停用时，未标记转账的报名不再占位，返回 `cancelled_pending` 和 `closedAt`。成员可用 `reportPayment` 补报并转为 `reported_exit`。已失去下架活动详情权限的成员，可通过 `closedPayments` 中的本人凭据补报，不能据此重新入群或查看活动。
+- 仅发起人可用 `closeUnpaid` 核实未收款，适用于取消或停用后已释放的未标记记录，或活动已开始且仍占位的未标记记录。核实关闭后不能再次补报。仍有未确认的待付款记录（含发起人自报名）、仍在退款申请期内的已收款记录，或存在待核实、待退款的款项时，直接删除和通过举报移除活动都会被拒绝。补报不会重新占位，核清前禁止双方注销和付款人重复报名。
 
 ## 小橱窗
 

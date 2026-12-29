@@ -16,15 +16,19 @@ import config from '../cloudflare.config.ts'
 import { retainAssets } from './release-assets.mjs'
 import { imageOriginForBuild } from '../src/lib/imageOrigin.ts'
 
-const root = resolve(import.meta.dirname, '..')
+const project = resolve(import.meta.dirname, '..')
+const review = process.argv.includes('--review-local')
+// The rehearsal never replaces the shared release or its retained static chunks.
+const root = review ? join(project, '.qa/review-local') : project
 const sourceDirectory = join(root, 'dist/build/shared')
 const cdnOrigin = imageOriginForBuild(process.env.DN_IMAGE_CDN_ORIGIN)
 const env = { ...process.env, UNI_OUTPUT_DIR: sourceDirectory, VITE_DN_MODE: 'shared' }
 function runScript(...args) {
-  const child = spawnSync(process.execPath, args, { cwd: root, env, stdio: 'inherit' })
+  const child = spawnSync(process.execPath, args, { cwd: project, env, stdio: 'inherit' })
   if (child.status !== 0) throw child.error || new Error('构建失败 ' + args[0])
 }
-if (process.argv.slice(2).some((arg) => arg !== '--admin-recovery')) throw Error('不支持此构建参数')
+if (process.argv.slice(2).some((arg) => arg !== (review ? '--review-local' : '--admin-recovery')))
+  throw Error('不支持此构建参数')
 {
   runScript('node_modules/@dcloudio/vite-plugin-uni/bin/uni.js', 'build', '-p', 'h5')
   runScript('scripts/pwa.mjs')
@@ -81,7 +85,7 @@ const dir = getWorkerBundleDir(root)
 await mkdir(dir, { recursive: true })
 await copyFile(new URL(import.meta.resolve('@cf-wasm/photon/photon.wasm')), join(dir, 'photon.wasm'))
 await build({
-  absWorkingDir: root,
+  absWorkingDir: project,
   entryPoints: [worker.entrypoint],
   bundle: true,
   platform: 'neutral',

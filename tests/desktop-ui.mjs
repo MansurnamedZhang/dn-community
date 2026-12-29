@@ -190,6 +190,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   // Both layouts render MemberDesk. Wait for the mobile instance after resize.
   await see('.root .member-desk')
+  await page.locator('.web-desk').waitFor({ state: 'detached' })
   assert.equal(await page.locator('.web-desk').count(), 0)
   await page.locator('.return-account').click()
   await page.locator('.web-links uni-button').last().click()

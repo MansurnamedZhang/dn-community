@@ -47,7 +47,9 @@ const room = (p, str) => p.locator('.chat-row').filter({ hasText: str }).first()
 const bubble = (p, str) => see(p, '.chat-bubble', str)
 const send = async (p, body) => {
   await p.locator('.chat-compose textarea').fill(body)
-  await p.locator('.chat-send').click()
+  // A pushed bubble can render before the preceding send finishes. Playwright
+  // does not treat disabled on a custom uni-button like a native button.
+  await p.locator('.chat-compose .chat-send:not([disabled])').click()
   await bubble(p, body)
 }
 async function checkCounter(page, width) {
@@ -99,6 +101,8 @@ async function checkCounter(page, width) {
   assert.match(await counter.innerText(), /1000\s*\/\s*1000/)
   assert.equal(await page.locator('.chat-send').getAttribute('disabled'), null)
   await input.fill('行'.repeat(1001))
+  // The counter is already visible at 1000. Wait for the next render before reading its text.
+  await counter.locator('.over-limit').waitFor()
   assert.match(await counter.innerText(), /请删减 1 字/)
   assert.notEqual(await page.locator('.chat-send').getAttribute('disabled'), null)
   await input.fill('')
@@ -378,6 +382,72 @@ try {
   assert.equal(finalCheck.revision, initial.revision, 'private messages changed an unrelated revision')
   assert.deepEqual((await api('state', admin.token)).state.chats, [])
   console.log('PASS independent consent, simulated copy, revoke while visible and admin HTTPS isolation')
+  stage = 'report a single direct message and remove it from open history'
+  const flagged = '单条举报测试消息'
+  await send(web, flagged)
+  await send(web, '无关后续消息')
+  await bubble(phone, '无关后续消息')
+  await phone.locator('.message-body').filter({ hasText: flagged }).locator('.report-message').click()
+  await phone.locator('.report-reason textarea').fill('疑似广告')
+  await shot(phone, 'report')
+  await phone.locator('.report-confirm .chat-send:not([disabled])').click()
+  await phone.locator('.report-form').waitFor({ state: 'detached' })
+  const moderation = (await api('state', admin.token)).state
+  assert.equal(moderation.chatReports.length, 1)
+  assert.equal(moderation.chatReports[0].body, flagged)
+  assert.doesNotMatch(JSON.stringify(moderation), /无关后续消息|Example_A_01|Example_B_02/)
+  const desk = await open(admin, false)
+  try {
+    await desk.goto(site.origin + '/#/pages/admin')
+    await desk.locator('.admin .tab').filter({ hasText: '举报处理' }).click()
+    await see(desk, '.chat-report', flagged)
+    await shot(desk, 'moderation')
+    await desk.locator('.chat-report .danger').click()
+    await desk.locator('.uni-modal__btn_primary').click()
+    await see(desk, '.reports.empty')
+  } finally {
+    await desk.close()
+  }
+  for (const page of [web, phone]) {
+    await see(page, '.chat-system', '该消息已移除')
+    await bubble(page, '无关后续消息')
+    assert.equal(await page.locator('.chat-bubble').filter({ hasText: flagged }).count(), 0)
+  }
+  const reportedId = moderation.chatReports[0].messageId
+  await until(() => thread(dm)?.removedIds?.includes(reportedId), 'MP stale history invalidation')
+  const moderated = await store.chatRequest({ ...dm, op: 'list' })
+  assert.equal(moderated.messages.find((m) => m.id === reportedId)?.removed, true)
+  assert.ok(!JSON.stringify(moderated).includes(flagged))
+  console.log('PASS single-message report, admin removal and live redaction on web and WeChat store')
+  stage = 'block while the peer is viewing an accepted exchange'
+  await exchange(web, 'Example_A_03')
+  await see(phone, '.exchange-open', '查看邀请')
+  await exchange(phone, 'Example_B_04')
+  await see(web, '.exchange-open', '查看微信号')
+  await web.locator('.exchange-open').click()
+  await see(web, '.exchange-number', 'Example_B_04')
+  await phone.locator('.room-heading .chat-block').click()
+  await phone.locator('.uni-modal__btn_primary').click()
+  await see(phone, '.room-state', '你已拉黑')
+  await see(web, '.room-state', '无法私聊')
+  assert.equal(await web.locator('.exchange-number,.chat-bubble,.chat-send').count(), 0)
+  await until(() => store.state.blockedIds.includes(aid) && !thread(dm), 'MP hides blocked conversation')
+  assert.equal(thread(group).memberCount, 2)
+  await phone.goto(site.origin)
+  await see(phone, '.sync-state.live')
+  await nav(phone)
+  await phone.locator('.blacklist').click()
+  await see(phone, '.blocked-list .chat-block')
+  await shot(phone, 'blacklist')
+  await phone.locator('.blocked-list .chat-block').click()
+  await phone.locator('.uni-modal__btn_primary').click()
+  await see(web, '.exchange-open', '交换微信')
+  await until(
+    () => !store.state.blockedIds.includes(aid) && !!thread(dm),
+    'MP restores unblocked conversation',
+  )
+  assert.equal((await store.chatRequest({ ...dm, op: 'list' })).exchange, undefined)
+  console.log('PASS block closes live reveal, preserves group and allows unblocking from the inbox')
   stage = 'membership boundary'
   await phone.goto(site.origin)
   await see(phone, '.sync-state.live')

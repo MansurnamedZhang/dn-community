@@ -269,6 +269,28 @@ try {
   await web('confirmRefund', payment('refund_requested'))
   await until(() => event().payments[0].status === 'refunded', 'MP sees verified exit refund')
   await tapPayment('join', 'join')
+  await web('membership', { memberId: me, active: false })
+  await store.refresh()
+  assert.equal(store.state.me.active, false)
+  await web('membership', { memberId: me, active: true })
+  await store.refresh()
+  await until(
+    () => event()?.payments?.[0]?.status === 'cancelled_pending',
+    'released but retained after reactivation',
+  )
+  assert.equal(event().attendees.length, 0)
+  assert.ok(!event().cancelled && !event().payNote)
+  await tapPayment('report-late', 'reportPayment')
+  assert.equal(event().payments[0].status, 'reported_exit')
+  assert.equal(event().attendees.length, 0)
+  await web('confirmPayment', payment('reported_exit'))
+  await until(() => event().payments[0].status === 'refund_requested', 'reactivated payment awaits refund')
+  await web('confirmRefund', payment('refund_requested'))
+  await until(() => event().payments[0].status === 'refunded', 'reactivated payment reconciled')
+  console.log(
+    'PASS suspended reservation no longer holds a seat, MP can report a previous transfer after reactivation',
+  )
+  await tapPayment('join', 'join')
   await web('cancel', { entryId })
   await until(() => event().payments[0].status === 'cancelled_pending', 'MP sees closed reservation')
   assert.equal(event().attendees.length, 0)

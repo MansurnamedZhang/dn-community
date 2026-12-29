@@ -93,6 +93,7 @@ async function seed() {
   await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
   await page.locator('.gate-code input').fill(site.code)
   await page.locator('.gate-name input').fill('湖畔摄影社')
+  await page.locator('.policy-consent').click()
   await page.locator('.gate-submit').click()
   await page.locator('.sync-state.live').waitFor()
   for (const fixture of cases.toReversed()) {

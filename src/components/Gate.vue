@@ -5,7 +5,7 @@
     <!-- #endif -->
     <view v-if="!embedded" class="row brand">
       <image class="brand-img" src="/static/art/mark.png" />
-      杭州创营
+      营里见
       <button
         v-if="shareLabel"
         class="share-exit"
@@ -17,7 +17,7 @@
       >
         返回社区
       </button>
-      <text v-else class="brand-subtitle">OPC 社区</text>
+      <text v-else class="brand-subtitle">杭州创营 OPC 社区</text>
     </view>
     <view class="panel entrance">
       <image v-if="!embedded" src="/static/art/lake.png" mode="aspectFill" class="gate-image" />
@@ -44,7 +44,7 @@
           {{
             isShared
               ? '本机已有登录记录。请检查网络后重试，继续使用当前账号。'
-              : '请确认已在本地启动 DN 社区服务。'
+              : '请确认已在本地启动 DN营里见服务。'
           }}
         </view>
         <button
@@ -63,15 +63,19 @@
         <view class="muted info">重新回到创营后，请联系社区管理员恢复身份。</view>
         <button class="primary" @tap="refresh()">刷新成员状态</button>
         <button class="secondary" @tap="logout()">{{ isShared ? '退出登录' : '切换身份' }}</button>
+        <PolicyConsent />
       </view>
       <!-- #ifdef H5 -->
-      <BrowserLogin v-else-if="isShared && pairing && !embedded" class="access" @close="pairing = false" />
+      <view v-else-if="isShared && pairing && !embedded" class="access">
+        <BrowserLogin @close="pairing = false" />
+        <PolicyConsent />
+      </view>
       <!-- #endif -->
       <view v-else class="access">
         <template v-if="isShared">
           <!-- #ifdef H5 -->
           <view v-if="!shareLabel && !embedded" class="welcome">
-            {{ returning ? '欢迎回到杭州创营' : '欢迎来到杭州创营' }}
+            {{ returning ? '欢迎回到营里见' : '欢迎来到营里见' }}
           </view>
           <!-- #endif -->
           <view v-if="applications.length" class="pending-list">
@@ -168,7 +172,9 @@
           >
             {{ returning ? '微信登录' : '已有账号？微信登录' }}
           </button>
-          <view v-if="returning" class="method-hint">使用已绑定的微信，登录原来的社区账号。</view>
+          <view class="method-hint">
+            微信登录会核验已绑定的微信身份，并在本机自动恢复登录。也可只用登录码。
+          </view>
           <!-- #endif -->
           <view class="method-divider">
             {{ returning ? (codeFirst ? '用登录码找回原账号' : '或使用登录码') : '或使用邀请码' }}
@@ -179,7 +185,7 @@
           </view>
         </template>
         <template v-else>
-          <view class="title">{{ returning ? '重新登录' : '加入杭州创营' }}</view>
+          <view class="title">{{ returning ? '重新登录' : '加入杭州创营 OPC 社区' }}</view>
           <view class="muted info">
             {{
               returning
@@ -209,6 +215,7 @@
           @input="clearError"
           @confirm="isShared && enter()"
         />
+        <PolicyConsent :join="!returning" :checked="agreed" :busy="busy" @toggle="toggleConsent" />
         <view v-if="error" class="gate-error" role="alert">{{ error }}</view>
         <button
           class="gate-submit"
@@ -251,10 +258,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
-import { isShared, now, phase, login, logout, refresh, toast } from '@/lib/store'
+import { acceptPolicy, isShared, now, phase, login, logout, refresh, toast } from '@/lib/store'
 import { hasPriorLogin, openAccess, pendingPaths } from '@/lib/identity'
 import type { ShareTarget } from '@/lib/shareTarget'
 import DnIcon from '@/components/Icon.vue'
+import PolicyConsent from '@/components/PolicyConsent.vue'
 // #ifdef MP-WEIXIN
 import { scanAccess, wechatLogin } from '@/lib/identity'
 // The home screen uses a custom navigation bar. Align its logo with the native capsule.
@@ -299,6 +307,7 @@ const roles = [
   { key: 'admin', name: '管理员' },
 ]
 const returning = ref(Boolean(props.embedded || (isShared.value && hasPriorLogin()))),
+  agreed = ref(false),
   code = ref(''),
   name = ref(''),
   error = ref(''),
@@ -309,6 +318,7 @@ watch(phase, (next) => {
   if (next !== 'login') {
     code.value = ''
     name.value = ''
+    agreed.value = false
     clearError()
     // #ifdef H5
     pairing.value = false
@@ -319,9 +329,15 @@ watch(phase, (next) => {
 function clearError() {
   error.value = ''
 }
+function toggleConsent() {
+  if (busy.value) return
+  agreed.value = !agreed.value
+  clearError()
+}
 function setMode(loginMode: boolean) {
   if (props.embedded || busy.value || returning.value === loginMode) return
   returning.value = loginMode
+  agreed.value = false
   code.value = ''
   clearError()
 }
@@ -370,13 +386,19 @@ async function enter(demo?: string) {
     }
   } else if (!demo && ((!returning.value && !nickname) || !invite))
     return toast(returning.value ? '请填写登录码' : '请填写邀请码和昵称')
+  const joining = !demo && !returning.value
+  if (joining && !agreed.value) {
+    error.value = '请先阅读并勾选同意《用户协议》和《隐私政策》，再加入社区。'
+    return
+  }
   busy.value = true
   clearError()
   try {
-    await login(
+    const success = await login(
       demo ? { demo } : returning.value ? { invite } : { invite, name: nickname },
       isShared.value ? (message) => (error.value = message) : undefined,
     )
+    if (joining && success) acceptPolicy()
   } finally {
     busy.value = false
   }

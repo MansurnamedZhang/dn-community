@@ -69,6 +69,7 @@ function client(wxUser, storage = new Map(), options = {}) {
         .then(async (r) => {
           const value = await r.json()
           noLeaks(value)
+          if (value.token && options.beforeDelivery) await options.beforeDelivery()
           if (timedOut) {
             assert.equal(r.status, 200)
             return
@@ -156,7 +157,16 @@ try {
   assert.equal(await legacy.api.wechatLogin(), true)
   assert.equal(legacy.store.state.me.id, user.state.me.id)
   console.log('PASS legacy signed-out device waits for explicit WeChat login')
-  const returning = client(siteUser)
+  const firstRun = client(siteUser)
+  const beforeConsent = upstreamCalls
+  await firstRun.store.refresh(true)
+  await firstRun.api.restoreWechat()
+  assert.equal(firstRun.store.phase.value, 'login')
+  assert.equal(upstreamCalls, beforeConsent, 'no automatic WeChat identity exchange on first visit')
+  const renewal = new Map(phone.storage)
+  for (const key of renewal.keys())
+    if (key.startsWith('dn-hz-shared-session-v1') && !key.endsWith(':wechat-restore-v1')) renewal.delete(key)
+  const returning = client(siteUser, renewal)
   await returning.store.refresh(true)
   await returning.api.restoreWechat()
   assert.equal(returning.store.state.me.id, user.state.me.id)
@@ -190,10 +200,53 @@ try {
     'PASS compiled scanner rejects off-site links, pair confirmation creates one independent browser session',
   )
 
+  const held = Promise.withResolvers()
+  const deliver = Promise.withResolvers()
+  const storage = new Map()
+  const delayedGuest = client('delayed-withdrawal', storage, {
+    beforeDelivery() {
+      held.resolve()
+      return deliver.promise
+    },
+  })
+  await delayedGuest.store.refresh(true)
+  const draft = await delayedGuest.api.identityRequest('venueInspect', { ticket: ticket.ticket })
+  const inFlight = delayedGuest.api.identityRequest(
+    'venueJoin',
+    {
+      ...form,
+      name: '撤回同意测试',
+      claim: draft.claim,
+    },
+    undefined,
+    undefined,
+    false,
+    true,
+  )
+  await held.promise
+  const peer = client('delayed-withdrawal', storage)
+  await peer.store.refresh(true)
+  peer.store.withdrawPolicy()
+  deliver.resolve()
+  await assert.rejects(inFlight, /撤回同意/)
+  await delayedGuest.drain()
+  assert.equal(delayedGuest.store.phase.value, 'login')
+  assert.equal(delayedGuest.store.policyAccepted.value, false)
+  assert.equal(delayedGuest.api.pendingPaths().length, 0)
+  console.log(
+    'PASS withdrawal in another tab prevents a delayed admission from restoring a session or consent',
+  )
+
   const other = client(otherUser)
   await other.store.refresh(true)
   const info = await other.api.identityRequest('venueInspect', { ticket: ticket.ticket })
-  await other.api.identityRequest('venueJoin', { ...form, name: '小程序加入', claim: info.claim })
+  await other.api.identityRequest(
+    'venueJoin',
+    { ...form, name: '小程序加入', claim: info.claim },
+    undefined,
+    undefined,
+    true,
+  )
   assert.equal((await other.api.identityRequest('profile')).bound, true)
   assert.notEqual(other.store.state.me.id, user.state.me.id)
 
@@ -201,6 +254,7 @@ try {
   const weak = client('local-weak-network', new Map(), dropped)
   await weak.store.refresh(true)
   const weakDraft = await weak.api.identityRequest('venueInspect', { ticket: ticket.ticket })
+  const callsBeforeSkip = upstreamCalls
   const slow = await weak.api.identityRequest('venueJoin', {
     ...form,
     name: '断网恢复',
@@ -210,6 +264,8 @@ try {
   assert.equal(slow.status, 'joined')
   assert.equal(weak.store.state.me.name, '断网恢复')
   assert.equal(weak.api.pendingPaths().length, 0)
+  assert.equal(upstreamCalls, callsBeforeSkip, 'no WeChat call without the optional binding')
+  assert.equal((await weak.api.identityRequest('profile')).bound, false)
   const paper = await viaAdmin('venueCreate', { mode: 'review', label: '慢验证', limit: 4, hours: 2 })
   const sent = Promise.withResolvers()
   const resume = Promise.withResolvers()
@@ -228,6 +284,8 @@ try {
     { ...form, name: '等待入驻', claim: paperDraft.claim },
     undefined,
     target,
+    true,
+    true,
   )
   await sent.promise
   const duringSubmit = client('local-processing', waiting.storage)
@@ -247,7 +305,13 @@ try {
   assert.deepEqual({ ...reopened.api.pendingShare(paperDraft.claim) }, target)
   resume.resolve()
   await waiting.drain()
+  assert.equal(reopened.store.policyAccepted.value, false)
   assert.equal((await follow()).status, 'pending')
+  assert.equal(
+    reopened.store.policyAccepted.value,
+    true,
+    'consent restored only from the original admission receipt',
+  )
   const { applications } = await viaAdmin('venueList')
   assert.equal(applications.length, 1)
   await viaAdmin('venueReview', { id: applications[0].id, approve: true })
@@ -277,7 +341,10 @@ try {
   const untrusted = client(siteUser)
   await untrusted.store.refresh(true)
   const claim = (await untrusted.api.identityRequest('venueInspect', { ticket: ticket.ticket })).claim
-  await assert.rejects(untrusted.api.identityRequest('venueJoin', { ...form, claim }), /已有账号/)
+  await assert.rejects(
+    untrusted.api.identityRequest('venueJoin', { ...form, claim }, undefined, undefined, true),
+    /已有账号/,
+  )
   const another = client(otherUser, new Map(phone.storage))
   await another.store.refresh(true)
   await assert.rejects(another.api.wechatBinding(true), /已关联/)

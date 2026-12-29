@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { back, detail, phase, state, timeAgo } from '@/lib/store'
 import ProfileCard from '@/components/ProfileCard.vue'
+import ChatBlockButton from '@/components/ChatBlockButton.vue'
 import ListingCard from '@/components/ListingCard.vue'
 import ShareSheet from '@/components/ShareSheet.vue'
 import { usePageShare } from '@/lib/share'
@@ -49,7 +50,18 @@ const publications = computed(() => {
   <!-- #endif -->
   <view class="page person">
     <template v-if="user">
-      <ProfileCard :user="user" :editable="user.id === state.me.id" />
+      <view>
+        <ProfileCard :user="user" :editable="user.id === state.me.id" />
+        <view
+          v-if="
+            state.me.active && user.id !== state.me.id && (user.active || state.blockedIds.includes(user.id))
+          "
+          class="profile-safety row"
+        >
+          <text v-if="state.blockedIds.includes(user.id)" class="hint">已拉黑，双方无法私聊</text>
+          <ChatBlockButton :member-id="user.id" />
+        </view>
+      </view>
       <view class="activity">
         <template v-if="listings.length">
           <view class="section-title heading">
@@ -145,6 +157,11 @@ const publications = computed(() => {
 .person {
   padding-top: 24rpx;
   padding-bottom: 64rpx;
+}
+.profile-safety {
+  margin-top: 14rpx;
+  gap: 16rpx;
+  justify-content: flex-end;
 }
 .heading {
   margin: 42rpx 0 22rpx;

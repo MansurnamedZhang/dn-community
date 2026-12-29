@@ -3,7 +3,8 @@ import { insertMember, insertComment, insertEntry, insertNotice, snapshot } from
 import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, sessionHash } from './access.mjs'
 import { check, text, profile, publication } from './input.mjs'
 import { hideMemberListings, listingAction } from './listings.mjs'
-import { membershipChanged } from './chat.mjs'
+import { membershipChanged, safetyAction } from './chat.mjs'
+import { closeAccount, isClosed } from './account-closure.mjs'
 import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
 import { revokePairs } from './identity-pair.mjs'
@@ -98,14 +99,14 @@ export function login(sql, input, { shared = false } = {}) {
       offer: '',
       seek: '',
     })
-    notify(sql, id, '欢迎加入 DN 杭州创营，先完善你的个人名片吧。')
+    notify(sql, id, '欢迎加入 DN营里见 · 杭州创营 OPC 社区，先完善你的个人名片吧。')
   }
   return startSession(sql, id, now, { deviceKey: shared ? input.deviceKey : undefined })
 }
 
 export function startSession(sql, id, now, { token = randomBytes(32).toString('hex'), deviceKey } = {}) {
   const me = sql.get('SELECT * FROM members WHERE id=?', id)
-  check(me, '成员不存在', 404)
+  check(me && !isClosed(sql, id), '成员不存在', 404)
   if (typeof deviceKey === 'string' && /^[0-9a-f]{64}$/.test(deviceKey)) {
     // A submit may still be waiting on WeChat and have no device row yet.
     // Close that batch until every form opened before sign-in has expired.
@@ -141,6 +142,10 @@ export function authenticated(sql, authorization, input, { shared = false, class
   const { hash, me } = currentSession(sql, authorization)
   if (!input) return { state: snapshot(sql, me, hash) }
   check(me.active, '成员资格已停用，请联系管理员', 403)
+  if (input.type === 'closeAccount') {
+    closeAccount(sql, me, input, Date.now())
+    return { closed: true }
+  }
   // Only the old WeChat app sees ID 1 instead of the real selection. A
   // different legacy value could be a stale draft, so don't silently overwrite.
   if (classicAvatars && input.type === 'profile' && me.avatar > 10) {
@@ -151,7 +156,7 @@ export function authenticated(sql, authorization, input, { shared = false, class
   return { ...result, state: snapshot(sql, sql.get('SELECT * FROM members WHERE id=?', me.id), hash) }
 }
 
-function notify(sql, userId, message, entryId, listing = false) {
+function notify(sql, userId, message, entryId, listing = false, actorId) {
   const id = randomUUID()
   insertNotice(sql, {
     id,
@@ -162,6 +167,8 @@ function notify(sql, userId, message, entryId, listing = false) {
     read: false,
   })
   if (listing) sql.run('INSERT INTO listing_notices VALUES(?,?)', id, entryId)
+  // Record the person whose content is quoted, never the caller who happened to trigger a reminder.
+  if (actorId) sql.run('INSERT INTO notice_actors(noticeId,actorId) VALUES(?,?)', id, actorId)
 }
 
 function findEntry(sql, id) {
@@ -207,7 +214,7 @@ function cancelEvent(sql, event, actor) {
   const message = `活动「${event.title}」已取消` + (fee ? '，已转账请与发起人核对线下退款' : '')
   for (const [id, detach] of recipients) {
     const hint = detach ? '。如已付款但未标记，可在「我的报名」补报' : ''
-    notify(sql, id, message + hint, detach ? undefined : event.id)
+    notify(sql, id, message + hint, detach ? undefined : event.id, false, event.authorId)
   }
 }
 
@@ -237,14 +244,14 @@ function registration(sql, me, input, event, now) {
   reconcileEvent(sql, event.id, now)
   if (me.id !== event.authorId) {
     const verb = action === 'join' ? '报名了' : '退出了'
-    notify(sql, event.authorId, `${me.name} ${verb}活动「${event.title}」`, event.id)
+    notify(sql, event.authorId, `${me.name} ${verb}活动「${event.title}」`, event.id, false, me.id)
   }
 }
 
 function setMembership(sql, me, input, now, shared) {
   const id = text(input.memberId, '成员编号', 80)
   const target = sql.get('SELECT * FROM members WHERE id=?', id)
-  check(target, '未找到成员', 404)
+  check(target && !isClosed(sql, id), '未找到成员', 404)
   check(target.role !== 'admin', '不能修改管理员的成员资格', 403)
   check(typeof input.active === 'boolean', '请选择成员状态')
   if (Boolean(target.active) === input.active) return
@@ -252,6 +259,14 @@ function setMembership(sql, me, input, now, shared) {
   membershipChanged(sql, id, input.active)
   if (input.active) {
     notify(sql, id, '你的成员资格已恢复')
+    if (
+      sql.get(
+        `SELECT 1 FROM event_payments p JOIN event_payment_exits x ON x.paymentId=p.id
+       WHERE p.memberId=? AND p.status='pending' AND x.closedAt IS NOT NULL LIMIT 1`,
+        id,
+      )
+    )
+      notify(sql, id, '有已释放名额的报名待核款。如已转账，可到「我的报名」补报，请勿重复付款。')
     for (const event of sql.all(
       `SELECT DISTINCT e.id,e.title FROM entries e JOIN event_payments p ON p.entryId=e.id
        WHERE e.authorId=? AND p.status IN ('reported','reported_exit','refund_requested')`,
@@ -278,12 +293,19 @@ function setMembership(sql, me, input, now, shared) {
   }
   const joined = sql.all(
     `SELECT e.* FROM entries e JOIN attendees a ON a.entryId=e.id
-    WHERE a.userId=? AND e.startsAt>?`,
+    WHERE a.userId=? AND (e.startsAt>? OR EXISTS(
+      SELECT 1 FROM event_payments p WHERE p.entryId=a.entryId AND p.memberId=a.userId AND p.status='pending'
+    ))`,
     id,
     now,
   )
   for (const event of joined) {
     lockEventFee(sql, event.id)
+    const pending = sql.get(
+      "SELECT 1 FROM event_payments WHERE entryId=? AND memberId=? AND status='pending'",
+      event.id,
+      id,
+    )
     closeFees(sql, event.id, now, id)
     const held = sql.get(
       "SELECT 1 FROM event_payments WHERE entryId=? AND memberId=? AND status IN ('refund_requested','reported_exit')",
@@ -298,8 +320,12 @@ function setMembership(sql, me, input, now, shared) {
         event.authorId,
         held
           ? `${target.name} 正在退出「${event.title}」，请核实收退款后释放名额`
-          : `${target.name} 已退出活动「${event.title}」`,
+          : pending
+            ? `${target.name} 的「${event.title}」名额已释放，请核对是否已收到转账`
+            : `${target.name} 已退出活动「${event.title}」`,
         event.id,
+        false,
+        target.id,
       )
   }
 }
@@ -350,12 +376,21 @@ function removeEntry(sql, me, entryId, { updatedAt, version }) {
   }
   const entry = findEntry(sql, entryId)
   requireAuthor(me, entry)
+  check(!isClosed(sql, entry.authorId), '已注销成员的结算记录不可删除', 409)
   if (entry.kind === 'topic') {
     const current = sql.get('SELECT version FROM topics WHERE entryId=?', entry.id)
     check(!current || current.version === version, '话题有新变化，请核对最新进度后再删除', 409)
   }
   if (entry.kind === 'event') {
     checkEventVersion(entry, version === undefined ? 0 : version)
+    check(
+      !sql.get(
+        'SELECT 1 FROM event_payments p JOIN closed_accounts c ON p.memberId=c.memberId WHERE p.entryId=? LIMIT 1',
+        entry.id,
+      ),
+      '活动涉及已注销成员的结算记录，请保留凭证，可联系管理员下架',
+      409,
+    )
     checkRemoval(sql, entry, Date.now())
   }
   if (entry.kind === 'event' && !entry.cancelled && entry.startsAt > Date.now()) {
@@ -429,6 +464,10 @@ function act(sql, me, input, shared) {
     check(me.role === 'admin', '仅管理员可操作', 403)
   }
   switch (type) {
+    case 'blockMember':
+    case 'reportMessage':
+    case 'resolveChatReport':
+      return safetyAction(sql, me, input, notify, now)
     case 'createListing':
     case 'editListing':
     case 'listingStatus':
@@ -470,6 +509,7 @@ function act(sql, me, input, shared) {
     }
     case 'setEventHidden': {
       const event = findEntry(sql, entryId)
+      check(!isClosed(sql, event.authorId), '已注销成员的结算记录不能重新展示', 409)
       setEventHidden(sql, me, event, input, notify, now)
       reconcileEvent(sql, event.id, now)
       return
@@ -521,7 +561,8 @@ function act(sql, me, input, shared) {
       check(!entry.hidden, '活动已下架', 409)
       if (!sql.run('DELETE FROM likes WHERE entryId=? AND userId=?', entry.id, me.id).changes) {
         sql.run('INSERT INTO likes VALUES(?,?)', entry.id, me.id)
-        if (entry.authorId !== me.id) notify(sql, entry.authorId, `${me.name} 赞了你的内容`, entry.id)
+        if (entry.authorId !== me.id)
+          notify(sql, entry.authorId, `${me.name} 赞了你的内容`, entry.id, false, me.id)
       }
       return
     }
@@ -541,7 +582,14 @@ function act(sql, me, input, shared) {
       })
       const target = parent?.authorId ?? entry.authorId
       if (target !== me.id)
-        notify(sql, target, `${me.name} ${parent ? '回复了你的评论' : '评论了你的内容'}：${body}`, entry.id)
+        notify(
+          sql,
+          target,
+          `${me.name} ${parent ? '回复了你的评论' : '评论了你的内容'}：${body}`,
+          entry.id,
+          false,
+          me.id,
+        )
       return { commentId }
     }
     case 'remove':

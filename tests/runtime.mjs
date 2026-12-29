@@ -4,8 +4,13 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 const runtime = createRequire(import.meta.url)('workerd')
-const root = resolve(import.meta.dirname, '..', '.cloudflare/output/v1/workers/default')
-export async function runtimeSite({ imageCos, outboundService, wechatLogin = false } = {}) {
+export async function runtimeSite({ imageCos, outboundService, wechatLogin = false, review = false } = {}) {
+  const root = resolve(
+    import.meta.dirname,
+    '..',
+    review ? '.qa/review-local' : '.',
+    '.cloudflare/output/v1/workers/default',
+  )
   // Credentials must always be synthetic and accompanied by an in-process
   // interceptor. Never copy this binding from the generated configuration.
   if (imageCos && typeof outboundService !== 'function') throw new Error('Missing local COS interceptor')

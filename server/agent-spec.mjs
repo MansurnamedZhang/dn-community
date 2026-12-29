@@ -275,7 +275,7 @@ export function openapi(origin) {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'DN 杭州创营社区',
+      title: 'DN营里见',
       version: '1.1.0',
       description:
         '使用独立的智能体令牌。仅代表令牌所属成员操作。写入前可用 dryRun 预览，幂等键也可通过 Idempotency-Key 请求头提供。',

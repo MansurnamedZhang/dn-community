@@ -9,15 +9,17 @@ import { beginAttendance } from './chat.mjs'
 const holdTime = 15 * 60 * 1000
 const pending = ['pending', 'waiting', 'offered']
 
-function notice(sql, memberId, event, message, now) {
+function notice(sql, memberId, event, message, now, actorId) {
+  const id = randomUUID()
   sql.run(
     'INSERT INTO notices(id,userId,text,createdAt,entryId,read) VALUES(?,?,?,?,?,0)',
-    randomUUID(),
+    id,
     memberId,
     (event.hidden ? '你申请的一场活动' : '「' + event.title + '」') + message,
     now,
     event.hidden ? null : event.id,
   )
+  if (actorId) sql.run('INSERT OR IGNORE INTO notice_actors(noticeId,actorId) VALUES(?,?)', id, actorId)
 }
 
 export function announceInvitations(sql, id, previous, now) {
@@ -151,6 +153,7 @@ function reserve(sql, event, request, now) {
       event,
       member.name + ' 已报名' + (request.role ? ' · ' + request.role : ''),
       now,
+      member.id,
     )
     notice(
       sql,
@@ -201,7 +204,7 @@ function apply(sql, actor, event, rules, input, now) {
   )
   if (status === 'joined') reserve(sql, event, request, now)
   else if (status === 'pending')
-    notice(sql, event.authorId, event, actor.name + ' 提交了报名申请，请审核', now)
+    notice(sql, event.authorId, event, actor.name + ' 提交了报名申请，请审核', now, actor.id)
 }
 
 export function handleEnrollment(sql, actor, event, input, now) {
@@ -240,7 +243,7 @@ export function handleEnrollment(sql, actor, event, input, now) {
       check(request.required && pending.includes(request.status), '申请状态已更新，请刷新', 409)
       sql.run('DELETE FROM event_reconfirmations WHERE requestId=?', request.id)
       if (request.status === 'pending')
-        notice(sql, event.authorId, event, actor.name + ' 已确认新安排，请审核报名申请', now)
+        notice(sql, event.authorId, event, actor.name + ' 已确认新安排，请审核报名申请', now, actor.id)
     } else if (type === 'reviewEvent') {
       check(actor.id === event.authorId, '仅发起人可以审核', 403)
       check(typeof input.approve === 'boolean', '请选择审核结果')

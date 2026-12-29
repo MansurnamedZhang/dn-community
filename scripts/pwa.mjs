@@ -28,8 +28,9 @@ icon('apple-touch-icon.png', 180)
 const manifest = JSON.stringify(
   {
     id: '/',
-    name: 'DN 杭州创营 · OPC 社区',
-    short_name: '杭州创营',
+    name: 'DN营里见',
+    short_name: 'DN营里见',
+    description: '杭州创营 OPC 社区 · 活动与交流',
     lang: 'zh-CN',
     start_url: '/',
     scope: '/',
@@ -49,7 +50,7 @@ const offline = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f6f7f4">
-<title>暂时无法连接 · 杭州创营</title>
+<title>暂时无法连接 · DN营里见</title>
 <style>
 body{margin:0;background:#f6f7f4;color:#172923;font:16px/1.65 -apple-system,"PingFang SC",sans-serif}
 main{margin:auto;max-width:24rem;padding:18vh 24px 32px;text-align:center}
@@ -62,7 +63,7 @@ a{display:inline-block;background:#167450;color:white;padding:12px 32px;border-r
 <body>
 <main>
 ${logo()}
-<h1>暂时连不上杭州创营</h1>
+<h1>暂时连不上 DN营里见</h1>
 <p>查看社区动态和提交内容都需要联网。请检查网络后重新连接。</p>
 <a href="/">重新连接</a>
 </main>

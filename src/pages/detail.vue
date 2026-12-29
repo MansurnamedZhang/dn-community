@@ -23,7 +23,7 @@
         <view class="art-info">
           <view class="row art-label">
             <text class="art-mark">DN</text>
-            <text>杭州创营</text>
+            <text>营里见</text>
             <text>·</text>
             <text>{{ entry.program.template }}</text>
           </view>

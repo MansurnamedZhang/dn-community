@@ -39,6 +39,7 @@ async function register(code, name, mobile = false) {
   await p.goto(site.origin, { waitUntil: 'domcontentloaded' })
   await p.locator('.gate-code input').fill(code)
   await p.locator('.gate-name input').fill(name)
+  await p.locator('.policy-consent').click()
   const [login] = await Promise.all([
     p.waitForResponse(site.origin + '/api/login'),
     p.locator('.gate-submit').click(),

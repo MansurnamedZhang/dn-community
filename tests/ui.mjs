@@ -209,6 +209,7 @@ try {
   await signOut(a)
   await enter(a, '.access input', code)
   await a.locator('.access input').nth(1).fill('新邻居')
+  await a.locator('.policy-consent').click()
   await tap(a, '加入社区')
   await see(a, '社区话题')
   await b.reload()

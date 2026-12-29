@@ -53,6 +53,7 @@ try {
   await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
   await page.locator('.gate-code input').fill(site.code)
   await page.locator('.gate-name input').fill('话题管理员')
+  await page.locator('.policy-consent').click()
   const [login] = await Promise.all([
     page.waitForResponse(site.origin + '/api/login'),
     page.locator('.gate-submit').click(),
