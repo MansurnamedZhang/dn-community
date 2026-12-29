@@ -9,6 +9,127 @@ const markup = read('components/SharePoster.wxml')
 assert.match(read('components/ShareSheet.wxml'), /<button\b[^>]*\bshare-poster\b[^>]*>/)
 assert.match(markup, /<canvas\b(?=[^>]*\bid="dn-poster-canvas")(?=[^>]*\btype="2d")[^>]*>/)
 assert.match(markup, /<button\b[^>]*\bposter-save\b[^>]*>/)
+for (const control of ['summary', 'invite', 'toggle-intro', 'toggle-location', 'reset']) {
+  assert.match(markup, new RegExp(`<button\\b(?=[^>]*\\bposter-${control}\\b)[^>]*(?:bind|catch):?tap=`))
+}
+assert.match(markup, /<textarea\b(?=[^>]*\bposter-intro\b)[^>]*bind:?input=/)
+assert.match(markup, /<input\b(?=[^>]*\bposter-location\b)[^>]*bind:?input=/)
+
+// Run the emitted projection and its pure lib dependencies, without the page or a simulated DOM.
+function loadLib(id) {
+  assert.match(id, /^\.\/[\w-]+\.js$/)
+  const filename = 'lib/' + id.slice(2)
+  const exports = {}
+  runInNewContext(read(filename), { exports, require: loadLib }, { filename })
+  return exports
+}
+const { makePoster } = loadLib('./poster.js')
+const common = {
+  id: 'test',
+  authorId: 'private-author',
+  category: '兴趣生活',
+  title: '周末读书会',
+  body: '带一本喜欢的书。 https://private.invalid 微信号：private-contact',
+  images: ['/api/images/private-image?access=private-token'],
+  contact: 'private-contact',
+  messages: [{ body: 'private-chat' }],
+}
+const event = {
+  ...common,
+  kind: 'event',
+  startsAt: Date.UTC(2099, 0, 7, 8),
+  deadline: Date.UTC(2099, 0, 6, 10, 30),
+  location: '一楼咖啡吧',
+  feeFen: 1990,
+  capacity: 12,
+  payNote: 'private-pay-note',
+  attendees: ['private-attendee'],
+  payments: [{ id: 'private-receipt', memberId: 'private-payer', status: 'paid' }],
+  admission: { requests: [{ answers: [['private-answer']] }] },
+  program: {
+    endsAt: Date.UTC(2099, 0, 7, 10),
+    rules: { mode: 'review', questions: [{ label: 'private-question' }] },
+    blocks: [
+      { type: 'link', text: 'private-link', url: 'https://private.invalid' },
+      { type: 'place', text: 'private-place', point: '120.12345,30.12345' },
+      { type: 'cost', text: 'private-cost' },
+      { type: 'text', text: '交流读书心得。' },
+      { type: 'text', text: 'private-second-paragraph' },
+    ],
+  },
+}
+const topic = {
+  ...common,
+  kind: 'topic',
+  topic: { type: 'recruit', status: 'recruiting', updates: [{ note: 'private-update' }] },
+}
+const note = { ...common, kind: 'note', body: 'private-note' }
+const listing = { ...common, status: 'active', category: '闲置', priceFen: 3250, body: 'private-listing' }
+
+for (const item of [event, topic, note, listing]) {
+  const kind = item.kind ?? 'listing'
+  const target = { kind, id: item.id }
+  const url = 'https://example.invalid/#/pages/share?kind=' + kind + '&id=' + item.id
+  const invite = { url, theme: 'night' }
+  const poster = (entry, viewer = 'member', include = true, link = url) =>
+    makePoster(target, entry, viewer, link, invite.theme, include)
+  assert.equal(poster(item, ''), undefined)
+  assert.equal(poster(undefined), undefined)
+  assert.equal(poster({ ...item, id: 'other' }), undefined)
+  assert.equal(poster({ ...item, kind: kind === 'topic' ? 'event' : 'topic' }), undefined)
+  const invalid =
+    kind === 'listing' ? [{ status: 'hidden' }, { status: 'sold' }] : [{ hidden: true }, { cancelled: true }]
+  for (const flag of invalid) assert.equal(poster({ ...item, ...flag }), undefined)
+  for (const link of [url + '-other', url + '&access=private-token', url.replace('share?', 'chat?')])
+    assert.equal(poster(item, 'member', true, link), undefined)
+
+  for (const viewer of ['member', item.authorId]) {
+    assert.deepEqual({ ...poster(item, viewer, false) }, invite)
+    const result = poster(item, viewer)
+    if ((kind === 'note' || kind === 'listing') && viewer !== item.authorId) {
+      assert.deepEqual({ ...result }, invite)
+      continue
+    }
+    assert.doesNotMatch(JSON.stringify(result), /private-|private\.invalid|120\.12345|30\.12345/, kind)
+    const { summary, ...base } = result
+    assert.deepEqual(base, invite)
+    assert.equal(summary.kind, kind)
+    assert.equal(summary.title, item.title)
+    if (kind === 'note' || kind === 'listing') {
+      assert.match(summary.detail, kind === 'listing' ? /闲置.*32\.50/ : /兴趣生活/)
+      assert.deepEqual({ ...poster({ ...item, title: '  ' }, viewer) }, invite)
+      continue
+    }
+    const samplePhone = '13' + '0'.repeat(9)
+    const cleaned = poster({
+      ...item,
+      title: 'https://example.invalid',
+      body: `读书会\n电话：${samplePhone}\n邀请码： ABCDEF123456\n登录码：TEST101\n入驻码 001-002\n门禁码：\n003004`,
+    }).summary
+    assert.equal(cleaned.title, kind === 'event' ? '社区活动' : '社区话题')
+    assert.equal(cleaned.intro, '读书会')
+    assert.equal(summary.intro, '带一本喜欢的书。')
+    assert.equal(summary.category, item.category)
+    if (kind === 'topic') {
+      assert.match(summary.detail, /招募搭子/)
+      assert.equal(summary.status, '招募中')
+    } else {
+      assert.equal(summary.location, event.location)
+      assert.match(summary.detail, /2099\.01\.07.*16:00.*18:00/)
+      assert.match(summary.deadline, /2099\.01\.06.*18:30/)
+      assert.match(summary.price, /19\.90/)
+      assert.match(summary.limit, /12\s*人/)
+      assert.match(summary.mode, /审核/)
+    }
+  }
+  if (kind === 'event') {
+    assert.equal(poster({ ...event, body: ' ' }).summary.intro, '交流读书心得。')
+    const blocks = event.program.blocks.filter((block) => block.type !== 'text')
+    const noText = poster({ ...event, body: '', program: { ...event.program, blocks } })
+    assert.ok(!noText.summary.intro, 'A link, place or payment block cannot supply an introduction')
+  }
+}
+console.log('PASS compiled WeChat poster fields, private data exclusions, permissions and target validation')
 
 const source = read('lib/posterExport.js')
 const photoSource = read('lib/posterPhoto.js')

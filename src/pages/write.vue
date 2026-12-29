@@ -184,6 +184,13 @@
           :cursor-spacing="48"
         />
         <view class="hint count">{{ body.length }} / 2000</view>
+        <view v-if="kind === 'event' || kind === 'topic'" class="hint">
+          {{
+            kind === 'event'
+              ? '成员可将活动信息、地点和简介制成海报对外分享，请勿填写私人联系方式或门禁密码。'
+              : '成员可将标题和正文摘要制成海报对外分享，请留意隐私。'
+          }}
+        </view>
         <!-- #ifdef H5 -->
         <view v-photo-drop class="uploads" :class="{ dragging }">
           <view class="desktop between photo-heading">

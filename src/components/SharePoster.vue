@@ -11,7 +11,7 @@ import {
 } from 'vue'
 import { shareItem, shareUrl, usePosterPicker, type ShareTarget } from '@/lib/share'
 import { state } from '@/lib/store'
-import { makePoster, summaryHint, type PosterTheme } from '@/lib/poster'
+import { makePoster, introLimit, posterText, type PosterTheme } from '@/lib/poster'
 import { createPosterImage, type PosterImage } from '@/lib/posterExport'
 import { gallery, illustration, type PosterArtwork, type PosterStyle } from '@/lib/posterArt'
 import { pickPosterPhoto, type PosterPhoto, type PosterPicker } from '@/lib/posterPhoto'
@@ -30,18 +30,50 @@ const theme = computed<PosterTheme>(() =>
 const item = computed(() => (owner === state.me.id ? shareItem(props.target) : undefined))
 const url = computed(() => shareUrl(props.target))
 const localOnly = computed(() => /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url.value))
-const include = ref(false)
 const offered = computed(() => makePoster(props.target, item.value, owner, url.value, theme.value, true))
-const canInclude = computed(() => !!offered.value?.summary)
-const content = computed(() =>
-  include.value ? offered.value : makePoster(props.target, item.value, owner, url.value, theme.value, false),
-)
+const summary = computed(() => offered.value?.summary)
+const story = computed(() => {
+  const s = summary.value
+  return s?.kind === 'event' || s?.kind === 'topic' ? s : undefined
+})
+const include = ref(!!story.value)
+const updated = ref(false)
+const limit = computed(() => introLimit[story.value?.kind ?? 'event'])
+function showContent() {
+  include.value = true
+  updated.value = false
+}
 
-// Consent follows exactly the visible summary, never an updated title, price or topic type.
+function defaults() {
+  const s = story.value
+  return {
+    intro: s?.intro ?? '',
+    location: s?.kind === 'event' ? s.location : '',
+    showIntro: true,
+    showLocation: true,
+  }
+}
+const draft = ref(defaults())
+const content = computed(() => {
+  if (!include.value) return makePoster(props.target, item.value, owner, url.value, theme.value, false)
+  const s = story.value
+  if (!s || !offered.value) return offered.value
+  // The draft never mutates the original entry or reaches the share link.
+  const edited = { ...s, intro: draft.value.showIntro ? posterText(draft.value.intro) : '' }
+  if (edited.kind === 'event') {
+    edited.location = draft.value.showLocation ? posterText(draft.value.location) : ''
+  }
+  return { ...offered.value, summary: edited }
+})
+
+// An edit by somebody else invalidates the preview. Don't publish a changed location
+// or price under an old draft without the member seeing the new information.
 watch(
-  () => JSON.stringify([props.target.id, offered.value?.summary]),
+  () => JSON.stringify([props.target.id, summary.value]),
   () => {
     include.value = false
+    updated.value = true
+    draft.value = defaults()
   },
   { flush: 'sync' },
 )
@@ -71,6 +103,7 @@ const fingerprint = computed(() => JSON.stringify([content.value, style.value]))
 let picker: PosterPicker | undefined
 let mounted = false
 let revision = 0
+let redraw: ReturnType<typeof setTimeout> | undefined
 let queue = Promise.resolve()
 
 function chooseStyle(next: PosterStyle) {
@@ -120,6 +153,7 @@ function discard() {
 
 function generate(replacement?: PosterPhoto) {
   if (!mounted) return
+  clearTimeout(redraw)
   // A new local file can pass getImageInfo but fail in the canvas. Keep the
   // current image until the replacement PNG succeeds. Content changes still
   // revoke the preview immediately, including during a pending replacement.
@@ -180,9 +214,21 @@ onMounted(() => {
   mounted = true
   generate()
 })
-watch(fingerprint, () => generate(), { flush: 'sync' })
+watch(
+  fingerprint,
+  () => {
+    // Invalidate synchronously, but let a burst of input share one canvas export.
+    discard()
+    clearTimeout(redraw)
+    needsRetry.value = false
+    message.value = error.value = ''
+    redraw = setTimeout(() => generate(), 120)
+  },
+  { flush: 'sync' },
+)
 onBeforeUnmount(() => {
   mounted = false
+  clearTimeout(redraw)
   picker?.cancel?.()
   picker?.closed()
   picker = undefined
@@ -220,120 +266,203 @@ async function useImage(action: 'save' | 'share') {
     <!-- #ifdef MP-WEIXIN -->
     <canvas v-if="drawing" id="dn-poster-canvas" class="poster-canvas" type="2d" />
     <!-- #endif -->
-    <view class="poster-preview">
-      <!-- #ifdef H5 -->
-      <img
-        v-if="image"
-        :src="image.src"
-        class="poster-image"
-        alt="DN营里见分享海报，扫码登录或受邀加入杭州创营 OPC 社区后查看"
-      />
-      <!-- #endif -->
-      <!-- #ifdef MP-WEIXIN -->
-      <image v-if="image" :src="image.src" class="poster-image" show-menu-by-longpress mode="aspectFit" />
-      <!-- #endif -->
-      <view v-if="!image" class="poster-wait" role="status">
-        <text>{{ error || '正在生成海报…' }}</text>
-        <button
-          v-if="error"
-          class="poster-retry"
-          role="button"
-          tabindex="0"
-          :disabled="!!busy"
-          @tap="generate()"
-        >
-          重新生成
-        </button>
-      </view>
-    </view>
-    <view class="poster-controls">
-      <view class="row poster-heading">
-        <text>海报配图</text>
-        <button
-          class="row poster-upload"
-          role="button"
-          tabindex="0"
-          :aria-pressed="!!photo"
-          :disabled="!!busy"
-          @tap="upload"
-        >
-          <DnIcon name="image-plus" color="green" :size="34" />
-          {{ busy === 'pick' ? '正在选图…' : photo ? '更换图片' : '上传图片' }}
-        </button>
-      </view>
-      <view class="poster-themes" role="group" aria-label="选择海报配图">
-        <button
-          v-for="option in gallery"
-          :key="option.key"
-          class="poster-theme"
-          :class="{ selected: !photo && option.key === style }"
-          :data-theme="option.key"
-          role="button"
-          tabindex="0"
-          :aria-pressed="!photo && option.key === style"
-          :disabled="!!busy"
-          @tap="chooseStyle(option.key)"
-        >
-          <image
-            class="poster-sample"
-            mode="aspectFill"
-            :src="'/static/posters/thumbs/' + option.key + '.jpg'"
-          />
-          <text class="poster-name">{{ option.label }}</text>
-          <view v-if="!photo && option.key === style" class="poster-mark" aria-hidden="true" />
-        </button>
-      </view>
-      <view v-if="photo" class="row poster-crop">
-        <view class="row poster-modes" role="group" aria-label="图片显示方式">
+    <view class="poster-body">
+      <view class="poster-preview">
+        <!-- #ifdef H5 -->
+        <img
+          v-if="image"
+          :src="image.src"
+          class="poster-image"
+          :alt="content?.summary?.title || 'DN营里见 · 杭州创营 OPC 社区邀请函'"
+        />
+        <!-- #endif -->
+        <!-- #ifdef MP-WEIXIN -->
+        <image v-if="image" :src="image.src" class="poster-image" show-menu-by-longpress mode="aspectFit" />
+        <!-- #endif -->
+        <view v-if="!image" class="poster-wait" role="status">
+          <text>{{ error || '正在生成海报…' }}</text>
           <button
-            class="poster-fit"
-            tabindex="0"
+            v-if="error"
+            class="poster-retry"
             role="button"
-            data-fit="contain"
-            :aria-pressed="fit === 'contain'"
-            :class="{ active: fit === 'contain' }"
-            :disabled="!!busy"
-            @tap="chooseFit('contain')"
-          >
-            完整显示
-          </button>
-          <button
-            class="poster-fit"
             tabindex="0"
-            role="button"
-            data-fit="cover"
-            :aria-pressed="fit === 'cover'"
-            :class="{ active: fit === 'cover' }"
             :disabled="!!busy"
-            @tap="chooseFit('cover')"
+            @tap="generate()"
           >
-            居中铺满
+            重新生成
           </button>
         </view>
-        <button class="poster-remove" tabindex="0" role="button" :disabled="!!busy" @tap="chooseStyle(style)">
-          移除图片
-        </button>
       </view>
-      <button
-        v-if="canInclude"
-        class="row poster-summary"
-        role="button"
-        tabindex="0"
-        :aria-pressed="include"
-        :disabled="!!busy"
-        @tap="include = !include"
-      >
-        <text>{{ summaryHint(target.kind) }}</text>
-        <view class="summary-track" :class="{ on: include }"><view class="summary-thumb" /></view>
-      </button>
+      <view class="poster-controls">
+        <view v-if="summary" class="row poster-switch" role="group" aria-label="海报内容">
+          <button
+            class="poster-summary"
+            :class="{ active: include }"
+            :aria-pressed="include"
+            tabindex="0"
+            role="button"
+            :disabled="!!busy"
+            @tap="showContent"
+          >
+            {{ target.kind === 'event' ? '活动邀请' : target.kind === 'topic' ? '话题摘要' : '显示标题' }}
+          </button>
+          <button
+            class="poster-invite"
+            :class="{ active: !include }"
+            :aria-pressed="!include"
+            tabindex="0"
+            role="button"
+            :disabled="!!busy"
+            @tap="include = false"
+          >
+            仅社区邀请
+          </button>
+        </view>
+        <view v-if="updated" class="poster-local" role="status">原内容已更新，请重新选择并核对海报。</view>
+        <view v-if="include && story" class="poster-copy">
+          <view class="between">
+            <button
+              class="row poster-toggle-intro"
+              role="button"
+              tabindex="0"
+              :disabled="!!busy"
+              :aria-pressed="draft.showIntro"
+              @tap="draft.showIntro = !draft.showIntro"
+            >
+              <view class="summary-track" :class="{ on: draft.showIntro }">
+                <view class="summary-thumb" />
+              </view>
+              简介
+              <text v-if="draft.showIntro" class="poster-count">{{ draft.intro.length }} / {{ limit }}</text>
+            </button>
+            <button
+              class="poster-reset"
+              role="button"
+              tabindex="0"
+              :disabled="!!busy"
+              @tap="draft = defaults()"
+            >
+              恢复原文
+            </button>
+          </view>
+          <textarea
+            v-if="draft.showIntro"
+            v-model="draft.intro"
+            class="poster-intro"
+            aria-label="海报简介"
+            placeholder="写一段吸引大家参与的简介"
+            :maxlength="limit"
+            :disabled="!!busy"
+            :cursor-spacing="24"
+          />
+          <template v-if="story.kind === 'event'">
+            <button
+              class="row poster-toggle-location"
+              role="button"
+              tabindex="0"
+              :aria-pressed="draft.showLocation"
+              :disabled="!!busy"
+              @tap="draft.showLocation = !draft.showLocation"
+            >
+              <view class="summary-track" :class="{ on: draft.showLocation }">
+                <view class="summary-thumb" />
+              </view>
+              地点
+            </button>
+            <input
+              v-if="draft.showLocation"
+              v-model="draft.location"
+              class="poster-location"
+              :maxlength="80"
+              :disabled="!!busy"
+              aria-label="海报地点"
+              :cursor-spacing="24"
+              placeholder="填写便于公开的地点"
+            />
+          </template>
+        </view>
+        <view class="row poster-heading">
+          <text>海报配图</text>
+          <text class="poster-caption">{{ photo ? '自选图片仅在本机使用' : '可从本机选图' }}</text>
+        </view>
+        <view class="poster-themes" role="group" aria-label="选择海报配图">
+          <button
+            v-for="option in gallery"
+            :key="option.key"
+            class="poster-theme"
+            :class="{ selected: !photo && option.key === style }"
+            :data-theme="option.key"
+            role="button"
+            tabindex="0"
+            :aria-pressed="!photo && option.key === style"
+            :disabled="!!busy"
+            @tap="chooseStyle(option.key)"
+          >
+            <image
+              class="poster-sample"
+              mode="aspectFill"
+              :src="'/static/posters/thumbs/' + option.key + '.jpg'"
+            />
+            <text class="poster-name">{{ option.label }}</text>
+            <view v-if="!photo && option.key === style" class="poster-mark" aria-hidden="true" />
+          </button>
+          <button
+            class="row poster-upload"
+            :class="{ selected: !!photo }"
+            :aria-label="photo ? '更换图片' : '上传图片'"
+            role="button"
+            tabindex="0"
+            :aria-pressed="!!photo"
+            :disabled="!!busy"
+            @tap="upload"
+          >
+            <DnIcon name="image-plus" color="green" :size="34" />
+            {{ busy === 'pick' ? '选图中' : photo ? '更换' : '上传' }}
+          </button>
+        </view>
+        <view v-if="photo" class="row poster-crop">
+          <view class="row poster-modes" role="group" aria-label="图片显示方式">
+            <button
+              class="poster-fit"
+              tabindex="0"
+              role="button"
+              data-fit="contain"
+              :aria-pressed="fit === 'contain'"
+              :class="{ active: fit === 'contain' }"
+              :disabled="!!busy"
+              @tap="chooseFit('contain')"
+            >
+              完整显示
+            </button>
+            <button
+              class="poster-fit"
+              tabindex="0"
+              role="button"
+              data-fit="cover"
+              :aria-pressed="fit === 'cover'"
+              :class="{ active: fit === 'cover' }"
+              :disabled="!!busy"
+              @tap="chooseFit('cover')"
+            >
+              居中铺满
+            </button>
+          </view>
+          <button
+            class="poster-remove"
+            tabindex="0"
+            role="button"
+            :disabled="!!busy"
+            @tap="chooseStyle(style)"
+          >
+            移除图片
+          </button>
+        </view>
+      </view>
+    </view>
+    <view class="poster-export">
       <view class="poster-hint">
-        {{
-          photo
-            ? (include ? '配图和摘要' : '自选配图') + '会出现在海报上，原图仅在本机使用。'
-            : include
-              ? '图片上的信息对所有人可见，转发前请核对。'
-              : '仅展示社区邀请，扫码登录或受邀加入后查看原文。'
-        }}
+        {{ include ? '图上信息对外可见，转发前请核对。' : '仅展示社区邀请，扫码登录或受邀加入后查看。' }}
+        {{ include && story ? '编辑不影响原文。' : '' }}
       </view>
       <view v-if="localOnly" class="poster-local">本机预览链接仅限当前电脑访问</view>
       <button
@@ -377,10 +506,22 @@ async function useImage(action: 'save' | 'share') {
 .poster-pane {
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
-  gap: 12px;
-  padding-top: 6px;
+  flex-shrink: 1;
+  min-height: 0;
+  max-height: calc(100vh - 180rpx - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   color: #16352b;
+}
+.poster-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 6px 5px;
+}
+.poster-export {
+  flex: none;
+  padding-top: 9px;
+  border-top: 1px solid #edf1eb;
 }
 .poster-canvas {
   position: fixed;
@@ -393,10 +534,10 @@ async function useImage(action: 'save' | 'share') {
 .poster-preview {
   width: 76vw;
   max-width: 321px;
-  width: min(88%, 321px, max(168px, calc(75vh - 351px)));
+  width: min(76%, 288px, max(168px, 26vh));
   flex: none;
   position: relative;
-  margin: auto;
+  margin: 0 auto 12px;
   border-radius: 12px;
   overflow: hidden;
   background: #f0f6f2;
@@ -449,18 +590,24 @@ async function useImage(action: 'save' | 'share') {
   margin-bottom: 9px;
 }
 .poster-upload {
+  flex-direction: column;
   justify-content: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 12px;
-  border-radius: 18px;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  height: 49px;
+  border-radius: 9px;
+  border: 1px dashed #9bb8a8;
   color: #116342;
-  background: #e6f5ec;
-  font-size: 14px;
+  background: #f2f8f4;
+  font-size: 12px;
+}
+.poster-upload.selected {
+  border: 2px solid #14704d;
 }
 .poster-themes {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 7px;
   margin: 0 1px 10px;
 }
@@ -469,11 +616,11 @@ async function useImage(action: 'save' | 'share') {
   position: relative;
   overflow: hidden;
   width: 100%;
-  height: 47px;
+  height: 49px;
   border-radius: 9px;
   background: #547267;
   color: #fff;
-  font-size: 13px;
+  font-size: 12px;
 }
 .poster-theme.selected {
   box-shadow:
@@ -492,14 +639,14 @@ async function useImage(action: 'save' | 'share') {
   width: 100%;
   text-align: left;
   background: linear-gradient(0deg, #071c1fe6, #06171a00);
-  padding: 13px 0 3px 8px;
+  padding: 13px 0 2px 5px;
   font-weight: 600;
   text-shadow: 0 1px 3px #0009;
 }
 .poster-mark {
   position: absolute;
-  right: 5px;
-  top: 5px;
+  right: 3px;
+  top: 3px;
   width: 17px;
   height: 17px;
   border: 1px solid #fff;
@@ -544,33 +691,92 @@ async function useImage(action: 'save' | 'share') {
   min-height: 36px;
   padding: 0 4px;
 }
-.poster-summary {
-  justify-content: space-between;
-  width: 100%;
+.poster-switch {
+  padding: 4px;
+  background: #edf3ef;
+  border-radius: 13px;
+  margin-bottom: 8px;
+}
+.poster-summary,
+.poster-invite {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  border-radius: 10px;
+  min-height: 36px;
+  font-weight: 500;
+  color: #51675f;
+}
+.poster-switch .active {
+  background: white;
+  color: #096244;
+  font-weight: 700;
+  box-shadow: 0 1px 5px #133a2820;
+}
+.poster-copy {
+  margin-bottom: 14px;
+}
+.poster-toggle-intro,
+.poster-toggle-location {
+  color: #1c352d;
+  font-weight: 600;
+  gap: 8px;
   min-height: 38px;
-  gap: 6px;
-  text-align: left;
+}
+.poster-reset {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 2px 0 10px;
+  color: #116948;
+  font-size: 13px;
+}
+.poster-count,
+.poster-caption {
+  font-size: 12px;
+  color: #63756c;
+  font-weight: 400;
+}
+.poster-intro,
+.poster-location {
+  display: block;
+  width: 100%;
+  border: 1px solid #dbe5de;
+  background: #fafbf9;
+  border-radius: 10px;
   font-size: 14px;
+  line-height: 21px;
+  color: #1c352d;
+}
+.poster-intro {
+  padding: 9px 12px;
+  height: 66px;
+}
+.poster-location {
+  padding: 0 12px;
+  height: 40px;
 }
 .summary-track {
   flex: none;
-  width: 42px;
+  width: 32px;
+  height: 19px;
   border-radius: 18px;
-  background: #c8d1cb;
+  background: #bfcac5;
   padding: 3px;
 }
 .summary-track.on {
   background: #167450;
 }
 .summary-thumb {
-  width: 19px;
-  height: 19px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 1px 5px #0d35282b;
+  box-shadow: 0 1px 4px #0d35282b;
 }
 .on .summary-thumb {
-  transform: translateX(17px);
+  transform: translateX(13px);
 }
 .poster-feedback,
 .poster-local,
@@ -583,7 +789,7 @@ async function useImage(action: 'save' | 'share') {
   color: #815a26;
 }
 .poster-actions {
-  margin: 12px 0 5px;
+  margin: 7px 0 4px;
   gap: 12px;
 }
 .poster-save,
@@ -598,66 +804,112 @@ async function useImage(action: 'save' | 'share') {
   min-height: 20px;
 }
 /* #ifdef H5 */
-.poster-upload:focus-visible,
-.poster-fit:focus-visible,
-.poster-remove:focus-visible,
-.poster-theme:focus-visible,
-.poster-summary:focus-visible,
-.poster-save:focus-visible,
-.poster-share:focus-visible,
-.poster-retry:focus-visible {
+.poster-pane button:focus-visible,
+.poster-intro:focus-within,
+.poster-location:focus-within {
   outline: 2px solid #2a8c67;
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 @media screen and (min-width: 780px) {
   .poster-pane {
-    flex-direction: row;
+    display: grid;
+    grid-template-columns: min(46%, 402px, max(188px, calc(75vh - 106px))) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 32px;
+    column-gap: 32px;
+    padding-top: 6px;
+    max-height: calc(100vh - 126px);
+  }
+  .poster-body {
+    display: contents;
   }
   .poster-preview {
-    max-width: 342px;
-    width: min(342px, 48%, max(220px, calc(75vh - 130px)));
-  }
-  .poster-heading {
-    font-size: 18px;
-    margin-bottom: 14px;
+    grid-row: span 2;
+    width: 100%;
+    max-width: none;
+    margin: 0;
   }
   .poster-controls {
-    flex: 1;
+    padding: 4px 6px;
+    align-self: stretch;
+    overflow-y: auto;
+    font-size: 15px;
   }
-  .poster-themes {
-    gap: 10px;
-    margin-bottom: 17px;
+  .poster-export {
+    padding-top: 4px;
+    border: 0;
   }
+  .poster-heading {
+    font-size: 16px;
+  }
+  .poster-upload,
   .poster-theme {
-    height: 78px;
+    height: 62px;
     cursor: pointer;
   }
   .poster-theme:hover .poster-sample {
     filter: brightness(1.08);
   }
+  .poster-themes {
+    margin-bottom: 14px;
+    gap: 9px;
+  }
   .poster-name {
-    padding: 18px 0 6px 10px;
+    padding: 18px 0 5px 8px;
   }
-  .poster-theme,
-  .poster-summary {
-    min-height: 48px;
-    font-size: 15px;
+  .poster-hint,
+  .poster-caption,
+  .poster-count {
+    font-size: 13px;
   }
-  .poster-summary {
-    border-top: 1px solid #e4ede7;
-    padding: 13px 0 8px;
-  }
-  .poster-hint {
-    font-size: 14px;
+  .poster-intro {
+    height: 66px;
   }
   .poster-actions {
-    margin: 28px 0 9px;
+    margin: 14px 0 7px;
   }
   .poster-save,
   .poster-share {
     border-radius: 11px;
+  }
+}
+@media screen and (min-width: 780px) and (max-height: 719px) {
+  .poster-upload,
+  .poster-theme {
+    height: 49px;
+  }
+  .poster-controls {
+    scrollbar-width: thin;
+  }
+  .poster-actions {
+    margin: 7px 0 4px;
+  }
+}
+@media screen and (max-height: 500px) {
+  .poster-feedback:empty {
+    display: none;
+  }
+  .poster-actions {
+    margin: 4px 0;
+  }
+  .poster-pane {
+    column-gap: 22px;
+  }
+}
+/* On a short visual viewport, let the sheet scroll as a whole. Keeping the
+   export row fixed would take the space needed by the focused field. */
+.poster-pane.poster-typing {
+  flex-shrink: 0;
+  max-height: none;
+}
+.poster-typing .poster-body,
+.poster-typing .poster-controls {
+  overflow: visible;
+}
+@media screen and (max-height: 330px) {
+  .poster-pane {
+    flex-shrink: 0;
+    max-height: none;
   }
 }
 /* #endif */

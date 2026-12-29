@@ -87,13 +87,21 @@ function resize() {
   keyboard.value =
     viewport?.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0
 }
+watch(keyboard, (height) => {
+  if (poster.value && height > 0)
+    void nextTick(() => {
+      const focused = document.activeElement
+      if (focused && sheet.value?.$el.contains(focused))
+        focused.scrollIntoView({ block: 'center', inline: 'nearest' })
+    })
+})
 function focus(selector: string) {
   void nextTick(() => sheet.value?.$el.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }))
 }
 watch(channel, (kind, previous) => {
   focus(kind ? '.share-search input' : previous === 'event' ? '.share-group' : '.share-direct')
 })
-watch(poster, (open) => focus(open ? '.poster-theme' : '.share-poster'))
+watch(poster, (open) => focus(open ? '.poster-switch .active, .poster-theme' : '.share-poster'))
 function keydown(event: KeyboardEvent) {
   const root = sheet.value?.$el
   if (!root || event.isComposing) return
@@ -104,7 +112,7 @@ function keydown(event: KeyboardEvent) {
     else if (!sending.value) close()
   } else if (event.key === 'Tab') {
     const buttons = root.querySelectorAll<HTMLElement>(
-      'input:not([disabled]), [tabindex="0"]:not([disabled])',
+      'input:not([disabled]), textarea:not([disabled]), [tabindex="0"]:not([disabled])',
     )
     const first = buttons[0]
     const last = buttons[buttons.length - 1]
@@ -314,7 +322,7 @@ async function send() {
         </button>
       </view>
       <ShareCard v-if="!poster && (!channel || !keyboard)" :target="target" />
-      <SharePoster v-if="poster" :target="target" />
+      <SharePoster v-if="poster" :target="target" :class="{ 'poster-typing': keyboard > 0 }" />
       <template v-else-if="!channel">
         <button v-if="url" class="row share-poster" role="button" tabindex="0" @tap="poster = true">
           <view class="poster-stack" aria-hidden="true">
@@ -322,8 +330,24 @@ async function send() {
             <view class="mini-card mini-day" />
           </view>
           <view class="share-identity">
-            <view class="poster-label">生成分享海报</view>
-            <view class="poster-caption">九款杭州插画，也能用自己的照片</view>
+            <view class="poster-label">
+              {{
+                target.kind === 'event'
+                  ? '制作活动海报'
+                  : target.kind === 'topic'
+                    ? '制作话题海报'
+                    : '生成分享海报'
+              }}
+            </view>
+            <view class="poster-caption">
+              {{
+                target.kind === 'event'
+                  ? '带上活动信息，简介和地点可调整'
+                  : target.kind === 'topic'
+                    ? '展示话题摘要和进度，可编辑简介'
+                    : '九款杭州插画，也能用自己的照片'
+              }}
+            </view>
           </view>
           <DnIcon name="chevron-right" color="green" :size="36" />
         </button>
@@ -705,8 +729,8 @@ async function send() {
 }
 @media screen and (min-width: 780px) {
   .share-sheet.poster-mode {
-    max-width: 840px;
-    padding: 14px 26px 28px;
+    max-width: 924px;
+    padding: 12px 26px 18px;
   }
 }
 /* #endif */

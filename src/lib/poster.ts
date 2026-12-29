@@ -1,53 +1,110 @@
 import type { Entry, Listing } from './model'
 import { priceLabel } from './money'
 import { dateBadge } from './presentation'
-import { topicTypeLabels, topicTypeOf } from './topics'
-import { shareLabels, sharePath, type ShareTarget } from './shareTarget'
+import { topicStatusLabels, topicTypeLabels, topicTypeOf } from './topics'
+import { sharePath, type ShareTarget } from './shareTarget'
 
 export type PosterTheme = 'lake' | 'sunset' | 'night'
+type Heading = { title: string; detail: string }
+type Story = Heading & { category: string; intro: string }
+export type PosterSummary =
+  | (Heading & { kind: 'listing' | 'note' })
+  | (Story & { kind: 'topic'; status: string })
+  | (Story & {
+      kind: 'event'
+      location: string
+      price: string
+      limit: string
+      mode: string
+      deadline: string
+    })
 export interface PosterContent {
   theme: PosterTheme
   url: string
-  summary?: {
-    kind: ShareTarget['kind']
-    title: string
-    detail: string
-  }
+  summary?: PosterSummary
 }
 
 type Item = Entry | Listing
-function cleanTitle(title: string) {
-  return title.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim()
+export const introLimit = { event: 60, topic: 100 }
+
+export function posterText(value: string) {
+  return value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim()
 }
 
-export function canAddSummary(item: Item, viewer: string) {
-  return !!viewer && viewer === item.authorId && !!cleanTitle(item.title)
+// Only auto-fill short, readable text. Don't carry links, obvious contact details
+// or entry codes from member-only prose into the public image.
+function extract(text: string, limit: number) {
+  const clean = posterText(
+    text
+      // Remove labels and values before standalone numbers. Never consume the
+      // next field's label as the value of a phone number we just removed.
+      .replace(
+        /(?:微信号?|电话|手机号?|入群码|邀请码|入驻码|登[录陆]码|验证码|门禁码|口令|密码|配对码)[ \t]*(?:[:：=]|[是为](?=\s*[a-z0-9])|(?=[a-z0-9+]))[ \t]*(?:\r?\n[ \t]*)?[^\r\n，。！？、；;]*/gi,
+        ' ',
+      )
+      .replace(/(?:https?:\/\/|www\.)[^\s，。！？、]+|[\w.+-]+@[\w.-]+\.\w+|1[3-9]\d{9}/gi, ' '),
+  )
+  if (clean.length <= limit) return clean
+  const prefix = clean.slice(0, limit - 1).replace(/[\ud800-\udbff，、。！？\s]+$/, '')
+  const end = prefix.search(/[。？！][^。？！]*$/)
+  return end >= limit * 0.6 ? prefix.slice(0, end + 1) : prefix + '…'
 }
 
-function detail(item: Item) {
-  if (!('kind' in item)) return item.category + '  ·  ' + priceLabel(item.priceFen)
-  if (item.kind === 'event') {
-    const time = item.startsAt
-    const price = item.feeFen ? priceLabel(item.feeFen) + '/人' : '免费'
-    if (!time) return price
-    const { month, day, weekday } = dateBadge(new Date(time).toISOString())
-    const local = new Date(time + 8 * 3600000)
-    return (
-      local.getUTCFullYear() +
-      '.' +
-      month +
-      '.' +
-      day +
-      '  ' +
-      weekday +
-      ' ' +
-      local.toISOString().slice(11, 16) +
-      '  ·  ' +
-      price
-    )
+function localTime(time: number) {
+  const iso = new Date(time + 8 * 3600000).toISOString()
+  return { day: iso.slice(0, 10).replace(/-/g, '.'), clock: iso.slice(11, 16) }
+}
+
+function schedule(item: Entry) {
+  if (!item.startsAt) return ''
+  const start = localTime(item.startsAt)
+  const { weekday } = dateBadge(new Date(item.startsAt).toISOString())
+  const end = item.program?.endsAt && localTime(item.program.endsAt)
+  return (
+    start.day +
+    '  ' +
+    weekday +
+    '  ' +
+    start.clock +
+    (end ? ' – ' + (end.day === start.day ? '' : end.day + ' ') + end.clock : '')
+  )
+}
+
+function describe(item: Item, viewer: string): PosterSummary | undefined {
+  const title = extract(item.title, 60)
+  const { category } = item
+  if (!('kind' in item) || item.kind === 'note') {
+    if (!title || viewer !== item.authorId) return
+    return 'kind' in item
+      ? { kind: 'note', title, detail: '社区动态  ·  ' + category }
+      : { kind: 'listing', title, detail: category + '  ·  ' + priceLabel(item.priceFen) }
   }
-  const purpose = item.kind === 'topic' ? topicTypeLabels[topicTypeOf(item)] : '社区动态'
-  return purpose + '  ·  ' + item.category
+  if (item.kind === 'topic') {
+    const status = item.topic?.status
+    return {
+      kind: 'topic',
+      title: title || '社区话题',
+      category,
+      detail: topicTypeLabels[topicTypeOf(item)],
+      status: status ? topicStatusLabels[status] : '',
+      intro: extract(item.body, introLimit.topic),
+    }
+  }
+  const mode = item.program?.rules.mode
+  const deadline = item.deadline && localTime(item.deadline)
+  const body = item.body.trim() || item.program?.blocks.find((b) => b.type === 'text' && b.text?.trim())?.text
+  return {
+    kind: 'event',
+    title: title || '社区活动',
+    category,
+    intro: extract(body || '', introLimit.event),
+    location: extract(item.location || '', 80),
+    detail: schedule(item),
+    price: item.feeFen ? priceLabel(item.feeFen) + '/人' : '免费',
+    limit: item.capacity ? '限 ' + item.capacity + ' 人' : '',
+    mode: mode === 'invite' ? '仅限受邀' : mode === 'review' ? '报名需审核' : '直接报名',
+    deadline: deadline ? deadline.day + ' ' + deadline.clock + ' 截止报名' : '',
+  }
 }
 
 // This is the only data handed to the renderer. A generic invitation has no post metadata.
@@ -69,14 +126,9 @@ export function makePoster(
   )
     return
   const result: PosterContent = { theme, url }
-  if (includeSummary && canAddSummary(item, viewer)) {
-    result.summary = { kind: target.kind, title: cleanTitle(item.title), detail: detail(item) }
+  if (includeSummary) {
+    const summary = describe(item, viewer)
+    if (summary) result.summary = summary
   }
   return result
-}
-
-export function summaryHint(kind: ShareTarget['kind']) {
-  if (kind === 'event') return '显示活动标题、时间和费用'
-  if (kind === 'listing') return '显示橱窗标题、分类和价格'
-  return '显示' + shareLabels[kind] + '标题和分类'
 }
