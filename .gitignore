@@ -41,6 +41,12 @@ id_rsa
 id_ecdsa
 id_ed25519
 
+# Local gateway renders, site backups and operator rollback scripts
+/scripts/nginx/*.conf*
+/scripts/nginx/*.local*
+/scripts/nginx/dn-gateway-*/
+/scripts/nginx/rollback.sh
+
 # Local databases, journals and backups
 *.sqlite
 *.sqlite3

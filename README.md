@@ -114,7 +114,7 @@ npm start
 
 本地版和共享版默认都从社区服务读取签名图片，无需配置对象存储或 CDN。共享版可选用[腾讯云图片加速](docs/shared.md#腾讯云图片加速)，通过私有 COS 和 CDN 分发加密副本。
 
-[共享版维护说明](docs/shared.md) 包含微信域名与 AppID 配置、长轮询和 WebSocket 的区别，以及无需真实微信账号的本地联调命令。
+[共享版维护说明](docs/shared.md) 包含微信域名与 AppID 配置、长轮询和 WebSocket 的区别，以及无需真实微信账号的本地联调命令。使用独立网关时，参见 [Nginx 安装、升级与头像同步排查](docs/nginx.md)。
 
 ## 用 Agent 操作共享社区
 
