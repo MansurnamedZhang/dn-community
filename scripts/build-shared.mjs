@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { copyFile, mkdir, writeFile, readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { WorkerConfigSchema } from '@cloudflare/config'
@@ -13,6 +13,7 @@ import {
   readBuildOutput,
 } from '@cloudflare/build-output-utils'
 import config from '../cloudflare.config.ts'
+import { retainAssets } from './release-assets.mjs'
 import { imageOriginForBuild } from '../src/lib/imageOrigin.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -41,6 +42,10 @@ if (process.argv.slice(2).some((arg) => arg !== '--admin-recovery')) throw Error
   Service-Worker-Allowed: /
 /index.html
   Cache-Control: public, no-cache, no-transform
+/version.json
+  Cache-Control: no-store
+/asset-history.json
+  Cache-Control: no-store
 /offline.html
   Cache-Control: public, no-cache, no-transform
 /manifest.webmanifest
@@ -65,6 +70,12 @@ if (process.argv.includes('--admin-recovery')) {
 if (!JSON.parse(await readFile(join(sourceDirectory, 'manifest.webmanifest'), 'utf8')).start_url)
   throw Error('缺少应用清单')
 const worker = WorkerConfigSchema.parse(config.worker)
+// Read the old static bundle before cleanBuildOutputDir removes it. Clean build
+// machines can supply verified prior web roots in newest-first order.
+const history = process.env.DN_WEB_ASSET_HISTORY?.split(delimiter).filter(Boolean)
+const [previous, ...seeds] = history?.length ? history : [resolve(getWorkerBundleDir(root), '../assets')]
+const retained = await retainAssets({ current: sourceDirectory, previous, seeds })
+console.log('Shared web assets:', retained.versions, 'versions,', retained.copied, 'older files retained')
 await cleanBuildOutputDir(root)
 const dir = getWorkerBundleDir(root)
 await mkdir(dir, { recursive: true })

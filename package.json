@@ -10,6 +10,7 @@
     "build:web": "uni build -p h5 && node scripts/pwa.mjs",
     "build:shared": "node scripts/build-shared.mjs",
     "test:shared": "node tests/shared-ui.mjs",
+    "test:recovery": "node tests/page-recovery-ui.mjs",
     "build:mp:shared": "node scripts/build-mp-shared.mjs",
     "test:mp:shared": "node scripts/check-mp.mjs --shared",
     "test:cross": "node tests/cross-platform.mjs",

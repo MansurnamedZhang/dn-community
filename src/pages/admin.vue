@@ -23,6 +23,7 @@ import DnIcon from '@/components/Icon.vue'
 import MemberName from '@/components/MemberName.vue'
 // #ifdef H5
 import { useDesktop } from '@/lib/webLayout'
+import { protectPageDraft } from '@/lib/pageRecovery'
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 
@@ -39,6 +40,9 @@ const invite = ref('')
 const loginCode = ref<{ memberId: string; code: string; expires: number }>()
 const registeredId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const announcement = ref('')
+// #ifdef H5
+protectPageDraft(() => allowed.value && announcement.value !== state.announcement)
+// #endif
 const pending = ref(false)
 const editing = ref<{ adminId: string; memberId: string; version: number }>()
 const confirmingBadge = ref(false)

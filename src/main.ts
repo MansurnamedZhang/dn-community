@@ -2,6 +2,8 @@ import { createSSRApp } from 'vue'
 import App from './App.vue'
 
 // #ifdef H5
+import PageLoadError from './components/web/PageLoadError.vue'
+
 async function registerWorker() {
   // Leave activation to the browser so an update never reloads an open editor.
   try {
@@ -14,5 +16,12 @@ if (import.meta.env.PROD && typeof window !== 'undefined' && window.isSecureCont
 // #endif
 
 export function createApp() {
-  return { app: createSSRApp(App) }
+  const app = createSSRApp(App)
+  // #ifdef H5
+  // Register in the entry bundle, before uni-app installs the default async page fallback.
+  if (import.meta.env.PROD && import.meta.env.VITE_DN_MODE === 'shared') {
+    app.component('AsyncError', PageLoadError)
+  }
+  // #endif
+  return { app }
 }

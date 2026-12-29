@@ -73,6 +73,12 @@ write('offline.html', offline)
 // Only this self-contained public page is ever written to Cache Storage.
 // The normal worker lifecycle preserves open tabs and their unfinished forms.
 const version = createHash('sha256').update(index).update(manifest).update(offline).digest('hex').slice(0, 16)
+if (process.env.VITE_DN_MODE === 'shared') {
+  const html = index.toString()
+  if (!html.includes('<head>')) throw Error('共享网页缺少版本标记位置')
+  write('index.html', html.replace('<head>', `<head>\n  <meta name="dn-build" content="${version}">`))
+  write('version.json', JSON.stringify({ version }))
+}
 const integrity = 'sha256-' + createHash('sha256').update(offline).digest('base64')
 write(
   'sw.js',

@@ -11,15 +11,31 @@ function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'dn-pwa-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const read = (file) => readFileSync(join(dir, file))
-  function build(index = '<html>v1</html>') {
+  function build(index = '<html>v1</html>', mode = '') {
     writeFileSync(join(dir, 'index.html'), index)
     execFileSync(process.execPath, [join(import.meta.dirname, '../scripts/pwa.mjs')], {
-      env: { ...process.env, UNI_OUTPUT_DIR: dir },
+      env: { ...process.env, UNI_OUTPUT_DIR: dir, VITE_DN_MODE: mode },
     })
     return read('sw.js').toString()
   }
   return { read, build }
 }
+
+test('共享网页入口和版本探针一致，同一构建标记稳定，更新资源后版本变化', (t) => {
+  const { read, build } = fixture(t)
+  function version(entry) {
+    const sw = build(`<html><head></head><body><script src="/${entry}.js"></script></body></html>`, 'shared')
+    const json = JSON.parse(read('version.json'))
+    assert.match(json.version, /^[a-f0-9]{16}$/)
+    assert.deepEqual(Object.keys(json), ['version'])
+    assert.ok(read('index.html').toString().includes(`<meta name="dn-build" content="${json.version}">`))
+    assert.ok(sw.includes(json.version))
+    return json.version
+  }
+  const first = version('first')
+  assert.equal(version('first'), first)
+  assert.notEqual(version('second'), first)
+})
 
 test('桌面入口使用本地图标，内容变更才更新离线版本', (t) => {
   const { read, build } = fixture(t)
