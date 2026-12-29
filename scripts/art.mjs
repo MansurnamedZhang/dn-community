@@ -1,8 +1,13 @@
 // Editable vector originals, rasterized once for identical rendering on WeChat and H5.
 import fs from 'node:fs'
 import { Resvg } from '@resvg/resvg-js'
+import sharp from 'sharp'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { avatarGroups } from '../src/lib/avatars.ts'
+import { people } from './avatars/people.mjs'
+import { animals } from './avatars/animals.mjs'
+import { city } from './avatars/city.mjs'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const asset = (name, source, width) => {
   const out = path.join(root, 'src/static', name + '.png')
@@ -36,7 +41,7 @@ const sets = {
   muted:
     'heart message-circle messages-square chevron-right log-out bell calendar-days house user-round map-pin users clock-3 search x chevron-down calendar-range ellipsis check share-2',
   green:
-    'house calendar-days map-pin users image-plus message-circle bell user-round search calendar-range chevron-right arrow-right plus arrow-up-right check-check copy pencil shield-check megaphone hash circle-check messages-square x clock-3 share-2 link',
+    'house calendar-days map-pin users image-plus message-circle bell user-round search calendar-range chevron-right arrow-right plus arrow-up-right check-check copy pencil shield-check megaphone hash circle-check messages-square x clock-3 share-2 link shuffle',
   white:
     'check plus x users calendar-days clock-3 map-pin chevron-right arrow-up-right arrow-right search heart message-circle share-2',
   red: 'heart',
@@ -113,6 +118,21 @@ for (let i = 0; i < 10; i++) {
   `,
     144,
   )
+}
+// Keep the original ten portraits byte-identical. Each new set uses the same
+// 96-unit drawing surface and its own stable ID range from the shared catalog.
+for (const [key, drawings] of Object.entries({ people, animals, city })) {
+  const group = avatarGroups.find((item) => item.key === key)
+  if (!group || drawings.length !== group.names.length) throw new Error('头像清单与图片数量不一致 ' + key)
+  for (const [index, drawing] of drawings.entries()) {
+    const source = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 96 96">${drawing}</svg>`
+    const png = new Resvg(source).render().asPng()
+    // Index the flat colours to keep the WeChat package small without shrinking the portraits.
+    const output = await sharp(png)
+      .png({ palette: true, dither: 0, effort: 7, compressionLevel: 9 })
+      .toBuffer()
+    fs.writeFileSync(path.join(root, 'src/static/art', 'avatar-' + (group.first + index) + '.png'), output)
+  }
 }
 const defs = `<defs>
   <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#fac678"/><stop offset=".65" stop-color="#ffdfa3"/><stop offset="1" stop-color="#fff1c5"/></linearGradient>

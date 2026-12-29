@@ -17,7 +17,7 @@ if (isShared.value) {
   if (!base || !/^https:\/\/[a-z0-9.-]+(?:\/dn-community)?$/.test(base))
     throw new Error('请配置共享小程序 HTTPS 服务地址')
   httpsOnly = import.meta.env.VITE_DN_HTTPS_ONLY === '1'
-  clientHeaders = { 'X-DN-Client': 'weixin' }
+  clientHeaders = { 'X-DN-Client': 'weixin', 'X-DN-Avatars': 'v2' }
 }
 // #endif
 export const isHttpsOnly = httpsOnly

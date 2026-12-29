@@ -7,7 +7,7 @@
 - GET /api/state 及 POST /api/action 均用 Authorization: Bearer <token>。登录成功返回 {token,state}，状态查询和除聊天外的操作成功返回 {state,entryId?,commentId?,invite?,contact?}。错误为非 2xx 且 {error:中文信息}，会话过期 401。停用成员只能读自己的 me 及空列表。隐藏管理字段和其他人的通知。
 - POST /api/action 发送 {type,...参数}。create {kind,category,title,body,images,startsAt?,deadline?,location?,capacity?}，note 可空标题，event 可空正文，topic 标题及正文必填。最多 3 张图，每张 JPEG/PNG/WebP 的 data URL，小于 1.5MB，总 JSON 至多 7MB。活动名额按报名人数计，发起人不自动报名，截止不晚于开始。创建返回 entryId。
 - 免费活动参加 join、退出 leave、发起人取消活动 cancel、切换点赞 like、作者删除 remove 均传 {entryId}。comment {entryId,body,replyTo?}、removeComment {commentId}、report {entryId,commentId?,reason}。
-- 资料 profile {name,bio,avatar,tags,offer,seek}，头像为 1-10。read {} 仅标记本人的站内通知已读，聊天按会话单独标记。
+- 资料 profile {name,bio,avatar,tags,offer,seek,keepAvatar?}，avatar 是 1 至 40 的整数，编号 1 至 10 沿用原图。完整清单见 `src/lib/avatars.ts`。未主动换头像时可传 `keepAvatar: true` 保留服务端最新的有效头像，避免覆盖其他设备上的修改。read {} 仅标记本人的站内通知已读，聊天按会话单独标记。
 - 管理员操作 announcement {text}、membership {memberId,active}、invite {} 返回一次性 invite、resolve {reportId,remove:boolean}，remove 为真时移除被举报帖子或评论。管理员也可 remove/removeComment/cancel。停用会取消其发起的未开始活动并下架其橱窗。未来报名中的免费和未付款名额立即释放，已报转账及已收款的名额待核实或退款后释放。
 - 本地 UI 通过 src/lib/store.ts 的 state (reactive Snapshot)、act(type, params?) => Promise<Result|null>、login(params) => Promise<boolean>、logout()、refresh()、member(id) => Member、detail(entryId)、person(memberId)、go('/pages/...')、back()、toast(message)、confirm(title, content?) => Promise<boolean>、timeAgo(ms)、eventTime(ms)、img(src) 使用。act 统一提示失败、更新 state；下游不要重复提示错误。账号切换应回到主页。页面采用原生导航栏，主页面自定义导航。
 
@@ -26,7 +26,7 @@
 - `topicProgress {entryId, version, status, note?}` 更新状态，可附 200 字以内说明。原状态不变时必须填写说明。新增反馈通知其他在册管理员，其他人更新进度时通知发帖人。通知都可以返回原帖。
 - `topicPin {entryId, version, pinned}` 仅管理员可以操作，`pinned` 必须为布尔值。最多同时置顶 3 条，按置顶时间倒序排列，分类与状态筛选照常生效。
 - 两种操作共用单帖版本，成功后递增。版本不一致返回 409，需重新核对当前记录。扩展数据在 `topics` 和 `topic_updates` 两表，旧库首次启动时自动建表，删除原话题会级联删除记录。
-- 有 `entry.topic` 的话题，删除原帖或通过举报移除原帖时，`remove` 和 `resolve` 需传打开确认框前的 `version`。若期间有新进展或置顶变化，服务会拒绝删除并返回 409。
+- 有 `entry.topic` 的话题，删除原帖或通过举报移除原帖时，`remove` 和 `resolve` 需传打开确认框前的 `version`。若期间有新进展或置顶变化，服务会拒绝删除并返回 409。普通讨论取消置顶后仍保留版本号。旧客户端若不传版本号，请改用新版小程序或网页，重新核对后操作。
 
 ## 聊天
 

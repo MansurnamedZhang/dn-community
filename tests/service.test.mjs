@@ -141,7 +141,15 @@ test('管理员生成一次性邀请码，并发注册只成功一次，不接�
     (await state(admin)).members.find((m) => m.id === newcomer.state.me.id),
     updated.state.me,
   )
-  await act(newcomer.token, 'profile', { ...updated.state.me, avatar: 11 }, 400)
+  for (const avatar of [11, 21, 31, 40, 1]) {
+    const changed = await act(newcomer.token, 'profile', { ...updated.state.me, avatar })
+    assert.equal(changed.state.me.avatar, avatar)
+    assert.equal((await state(admin)).members.find((m) => m.id === newcomer.state.me.id).avatar, avatar)
+  }
+  for (const avatar of [0, -1, 1.5, '11', null, 41]) {
+    await act(newcomer.token, 'profile', { ...updated.state.me, avatar }, 400)
+  }
+  assert.equal((await state(newcomer.token)).me.avatar, 1)
   await act(newcomer.token, 'profile', { ...updated.state.me, tags: ['a'.repeat(13)] }, 400)
   await act(admin, 'announcement', { text: '新公告' })
   assert.equal((await state(newcomer.token)).announcement, '新公告')

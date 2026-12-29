@@ -20,6 +20,11 @@ const headers = {
   'X-Robots-Tag': 'noindex, nofollow',
 }
 const json = (value, status = 200) => Response.json(value, { status, headers })
+// The first WeChat packages only have avatar-1.png through avatar-10.png.
+// A capability flag changes presentation only, never access or identity.
+function classicAvatars(request) {
+  return request.headers.get('X-DN-Client') === 'weixin' && !request.headers.has('X-DN-Avatars')
+}
 function errorResponse(error) {
   if (error instanceof ApiError) return json({ error: error.message }, error.status)
   console.error(
@@ -192,7 +197,7 @@ export class CommunityHub extends DurableObject {
       const result = sql.transaction(() =>
         path === '/api/login'
           ? login(sql, data, { shared: true })
-          : authenticated(sql, auth, data, { shared: true }),
+          : authenticated(sql, auth, data, { shared: true, classicAvatars: classicAvatars(request) }),
       )
       if (path === '/api/login' || !['deviceCode', 'invite', 'listingContact'].includes(data.type)) {
         let recipients
@@ -219,6 +224,11 @@ export class CommunityHub extends DurableObject {
     }
   }
   snapshot(result, request, changed = false) {
+    if (classicAvatars(request)) {
+      for (const member of [result.state.me, ...result.state.members]) {
+        if (member.avatar > 10) member.avatar = 1
+      }
+    }
     const response = withImageMetadata(this.sql, result, request.headers.get('Authorization'))
     if (this.delivery && (changed || Date.now() >= this.nextSweep)) {
       // Persist a wake-up before uploading. The API response never waits on COS.

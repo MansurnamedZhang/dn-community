@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { categories } from '../src/lib/model.ts'
+import { isAvatar } from '../src/lib/avatars.ts'
 import { topicStatuses, topicTypes } from '../src/lib/topics.ts'
 
 export class ApiError extends Error {
@@ -25,7 +26,7 @@ export function text(value, field, max, required = true) {
 
 export function profile(input) {
   const { avatar, tags } = input
-  check(Number.isInteger(avatar) && avatar >= 1 && avatar <= 10, '请选择有效头像')
+  check(isAvatar(avatar), '请选择有效头像')
   check(Array.isArray(tags) && tags.length <= 6, '最多添加 6 个标签')
   return {
     avatar,

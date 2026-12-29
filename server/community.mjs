@@ -5,6 +5,7 @@ import { check, text, profile, publication } from './input.mjs'
 import { hideMemberListings, listingAction } from './listings.mjs'
 import { beginAttendance, membershipChanged } from './chat.mjs'
 import { handleTopic, notifyFeedback } from './topics.mjs'
+import { isAvatar } from '../src/lib/avatars.ts'
 import { saveFee, reserveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
 
 export { authorizeSession } from './access.mjs'
@@ -105,10 +106,16 @@ export function logout(sql, authorization) {
   return { ok: true }
 }
 
-export function authenticated(sql, authorization, input, { shared = false } = {}) {
+export function authenticated(sql, authorization, input, { shared = false, classicAvatars = false } = {}) {
   const { hash, me } = currentSession(sql, authorization)
   if (!input) return { state: snapshot(sql, me, hash) }
   check(me.active, '成员资格已停用，请联系管理员', 403)
+  // Only the old WeChat app sees ID 1 instead of the real selection. A
+  // different legacy value could be a stale draft, so don't silently overwrite.
+  if (classicAvatars && input.type === 'profile' && me.avatar > 10) {
+    check(input.avatar === 1, '头像已在其他设备更新，请使用新版小程序或网页更换头像', 409)
+    input = { ...input, keepAvatar: true }
+  }
   const result = act(sql, me, input, shared)
   return { ...result, state: snapshot(sql, sql.get('SELECT * FROM members WHERE id=?', me.id), hash) }
 }
@@ -409,6 +416,8 @@ function act(sql, me, input, shared) {
       return report(sql, me, input, now)
     case 'profile': {
       const user = profile(input)
+      // A different device may have changed the portrait while this form was open.
+      if (input.keepAvatar === true && isAvatar(me.avatar)) user.avatar = me.avatar
       sql.run(
         'UPDATE members SET name=?, avatar=?, tags=?, bio=?, offer=?, seek=? WHERE id=?',
         user.name,
