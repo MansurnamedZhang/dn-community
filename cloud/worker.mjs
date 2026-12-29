@@ -36,13 +36,15 @@ function errorResponse(error) {
   )
   return json({ error: '社区服务暂时不可用，请稍后重试' }, 500)
 }
-async function inputBody(request, limit) {
+const imageBodyLimit = 7 * 1024 * 1024
+async function inputBody(request, limit, imageBytes) {
+  const streamLimit = imageBytes ? imageBodyLimit : limit
   check(
     /^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || ''),
     '请使用 JSON 请求',
     415,
   )
-  check(Number(request.headers.get('content-length') || 0) <= limit, '请求过大', 413)
+  check(Number(request.headers.get('content-length') || 0) <= streamLimit, '请求过大', 413)
   const reader = request.body?.getReader()
   check(reader, '请求不能为空')
   let size = 0,
@@ -54,7 +56,7 @@ async function inputBody(request, limit) {
       const { value, done } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > limit) {
+      if (size > streamLimit) {
         await reader.cancel()
         throw new ApiError(413, '请求过大')
       }
@@ -63,9 +65,12 @@ async function inputBody(request, limit) {
     data = JSON.parse(body + decoder.decode())
   } catch (error) {
     if (error instanceof ApiError) throw error
+    check(size <= limit, '请求过大', 413)
     throw new ApiError(400, '请求格式不正确')
   }
-  check(data && typeof data === 'object' && !Array.isArray(data), '请求参数应为对象')
+  const object = data && typeof data === 'object' && !Array.isArray(data)
+  if (size > limit) check(object && size - imageBytes(data) <= limit, '请求过大', 413)
+  check(object, '请求参数应为对象')
   return data
 }
 export default {
@@ -183,7 +188,7 @@ export class CommunityHub extends DurableObject {
         // chat operations retain separate, tighter limits below.
         this.limit(request, 'action-body', 1500, actor.id)
       } else this.limit(request, 'login', 100)
-      const data = await inputBody(request, path === '/api/login' ? 4096 : 7 * 1024 * 1024)
+      const data = await inputBody(request, path === '/api/login' ? 4096 : imageBodyLimit)
       if (actor && data.type === 'chat') {
         // The whole community can share one Wi-Fi network or WeChat gateway.
         if (data.op === 'list') this.limit(request, 'chat-list', 360, actor.id)
@@ -231,14 +236,18 @@ export class CommunityHub extends DurableObject {
       }
     }
     const response = withImageMetadata(this.sql, result, request.headers.get('Authorization'))
-    if (this.delivery && (changed || Date.now() >= this.nextSweep)) {
-      // Persist a wake-up before uploading. The API response never waits on COS.
-      this.nextSweep = Date.now() + 30000
-      this.ctx.waitUntil(this.wakeAt(Date.now() + 500))
-    }
+    if (changed || Date.now() >= this.nextSweep) this.queueMirrors()
     return json(
       addDelivery(this.sql, response, this.delivery, request.headers.get('X-DN-Client') === 'weixin'),
     )
+  }
+  queueMirrors() {
+    if (!this.delivery) return
+    // Persist a wake-up before uploading. The API response never waits on COS.
+    this.nextSweep = Date.now() + 30000
+    // A committed Agent post may have no subsequent member snapshot. Retry one
+    // transient alarm failure now. wakeAt leaves the next sweep due on failure.
+    this.ctx.waitUntil(this.wakeAt(Date.now() + 500).catch(() => this.wakeAt(Date.now() + 500)))
   }
   // A hub has one alarm. Serialize read/modify/write so neither reminders nor
   // a concurrent upload can move an earlier deadline into the future.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { Resvg } from '@resvg/resvg-js'
 import { openDatabase, blankSeed } from '../server/database.mjs'
 import { authenticated, login } from '../server/community.mjs'
 import { bootstrap } from '../server/access.mjs'
@@ -107,6 +108,82 @@ test('预览、事务失败无副作用，显式幂等键按令牌隔离，重�
   assert.equal(call(grant, 'create_event', created).data.entryId, auto.data.entryId)
   t.mock.timers.tick(120000)
   assert.ok(call(grant, 'create_event', created).changed)
+})
+
+const photo = (width) =>
+  'data:image/png;base64,' +
+  new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="4"/>')
+    .render()
+    .asPng()
+    .toString('base64')
+
+test('活动、话题和动态配图需上传与对应发布双授权，旧令牌、只读权限和评论不能带图', (t) => {
+  const { issue, call, member, manage, sql } = scenario(t)
+  const images = [photo(7)]
+  for (const scopes of [[], ['events:read'], ['events:rsvp'], ['posts:read', 'comments:create']])
+    denied(() => issue([...scopes, 'images:upload']), 400)
+  const legacy = issue(['events:create', 'posts:create'])
+  const eventOnly = issue(['events:create', 'images:upload'])
+  const postsOnly = issue(['posts:create', 'images:upload', 'comments:create'])
+  const note = { kind: 'note', body: '晚霞', images }
+  denied(() => call(legacy, 'create_event', { ...created, images }), 403)
+  denied(() => call(legacy, 'create_post', { ...note, dryRun: true }), 403)
+  denied(() => call(postsOnly, 'create_event', { ...created, images }), 403)
+  denied(() => call(eventOnly, 'create_post', note), 403)
+  const event = call(eventOnly, 'create_event', { ...created, images })
+  assert.ok(event.changed && event.remind && event.imagesChanged)
+  denied(() => call(postsOnly, 'comment', { entryId: event.data.entryId, body: '评论', images }), 400)
+  const post = call(postsOnly, 'create_post', note)
+  assert.equal(post.data.imageCount, 1)
+  assert.ok(post.imagesChanged && !post.remind)
+  assert.equal(sql.get('SELECT COUNT(*) AS n FROM entries WHERE authorId=?', member.state.me.id).n, 2)
+  manage(member, { action: 'revoke', id: postsOnly.keys[0].id })
+  denied(() => call(postsOnly, 'create_post', note), 401)
+  assert.equal(sql.get('SELECT COUNT(*) AS n FROM images').n, 2)
+})
+
+test('图片与正文一起提交，预览、无效配图和回执写入失败均不留文件，重试核对内容及顺序', (t) => {
+  const { sql, issue, call } = scenario(t)
+  const grant = issue(['posts:create', 'images:upload'])
+  const images = [photo(5), photo(6)]
+  const input = { title: '相册', body: '两张照片', images, idempotencyKey: 'album.001' }
+  const publish = (extra) => call(grant, 'create_post', { ...input, ...extra })
+  const count = (table) => sql.get('SELECT COUNT(*) AS n FROM ' + table).n
+  const preview = publish({ dryRun: true })
+  assert.equal(preview.data.preview.imageCount, 2)
+  assert.ok(!preview.changed && !preview.imagesChanged && !preview.data.entryId)
+  for (const bad of [
+    '/api/images/local',
+    'file:///a.png',
+    'data:image/gif;base64,AAAA',
+    images[0].replace('png', 'jpeg'),
+    images[0] + '!',
+    'data:image/png;base64,AAAA',
+  ])
+    denied(() => publish({ images: [images[0], bad] }), 400)
+  const tooBig = 'data:image/jpeg;base64,' + Buffer.alloc(1.5 * 1024 * 1024).toString('base64')
+  denied(() => publish({ images: [tooBig] }), 413)
+  const run = sql.run
+  sql.run = (query, ...params) => {
+    if (query.startsWith('INSERT INTO agent_receipts')) throw new Error('simulated receipt failure')
+    return run(query, ...params)
+  }
+  assert.throws(() => publish(), /simulated receipt failure/)
+  sql.run = run
+  for (const table of ['images', 'entries', 'agent_receipts']) assert.equal(count(table), 0)
+  const saved = publish()
+  const replay = publish()
+  assert.equal(saved.data.entryId, replay.data.entryId)
+  assert.ok(saved.imagesChanged && !replay.imagesChanged && replay.data.replayed)
+  denied(() => publish({ images: images.toReversed() }), 409)
+  denied(() => publish({ images: [images[0], photo(8)] }), 409)
+  assert.equal(count('images'), 2)
+  assert.equal(count('agent_receipts'), 1)
+  const receipt = sql.get('SELECT * FROM agent_receipts')
+  assert.doesNotMatch(
+    JSON.stringify([preview, saved, replay, receipt]),
+    /data:image|iVBOR|\/api\/images|access=|dn_agent_/,
+  )
 })
 
 test('成员停用、恢复登录和过期立即阻断 Agent，普通换机保留授权', (t) => {

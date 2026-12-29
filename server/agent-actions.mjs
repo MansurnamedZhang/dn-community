@@ -6,8 +6,18 @@ const fields = {
   list_posts: ['query', 'limit'],
   get_event: ['entryId'],
   get_post: ['entryId'],
-  create_event: ['title', 'body', 'startsAt', 'deadline', 'location', 'capacity', 'category', 'dryRun'],
-  create_post: ['kind', 'title', 'body', 'category', 'dryRun'],
+  create_event: [
+    'title',
+    'body',
+    'startsAt',
+    'deadline',
+    'location',
+    'capacity',
+    'category',
+    'images',
+    'dryRun',
+  ],
+  create_post: ['kind', 'title', 'body', 'category', 'images', 'dryRun'],
   comment: ['entryId', 'body', 'replyTo', 'dryRun'],
   join_event: ['entryId', 'version', 'dryRun'],
   leave_event: ['entryId', 'dryRun'],
@@ -107,6 +117,7 @@ function create(sql, me, name, args) {
     category,
     title: args.title,
     body: args.body,
+    images: args.images,
   }
   if (event) {
     const startsAt = eventTime(args.startsAt, '开始时间')
@@ -115,6 +126,7 @@ function create(sql, me, name, args) {
   }
   const { entryId } = applyAgentAction(sql, me, action)
   const summary = { kind: action.kind, category, title: action.title?.trim() || '' }
+  if (action.images?.length) summary.imageCount = action.images.length
   if (event) {
     Object.assign(summary, {
       startsAt: beijing(action.startsAt),

@@ -5,6 +5,15 @@ const category = (value) => ({ type: 'string', enum: [...categories], default: v
 const entryId = string(80, '活动或帖子的编号')
 const title = string(60, '标题')
 const body = string(2000, '正文')
+export const imageScope = 'images:upload'
+const images = {
+  type: 'array',
+  minItems: 1,
+  maxItems: 3,
+  description:
+    '另需 images:upload。每张小于 1.5 MiB，按展示顺序传入 JPEG、PNG 或 WebP 的 Base64 数据地址。请直接写入 Base64 字符，不额外转义。活动首图作封面。无图时省略此字段。',
+  items: { type: 'string', pattern: '^data:image/(?:jpeg|png|webp);base64,' },
+}
 const time = {
   type: 'string',
   description: '北京时间 YYYY-MM-DD HH:mm 或带时区的 ISO 8601 时间，如 2030-05-01T09:00:00+08:00。',
@@ -66,6 +75,7 @@ export const operations = [
       startsAt: time,
       location: string(80, '活动地点'),
       body,
+      images,
       capacity: { type: 'integer', minimum: 1, maximum: 500, default: 12 },
       category: category('兴趣生活'),
       deadline: time,
@@ -82,6 +92,7 @@ export const operations = [
       kind: { type: 'string', enum: ['topic', 'note'], default: 'topic' },
       title,
       body,
+      images,
       category: category('日常闲聊'),
     },
     ['body'],
@@ -123,6 +134,13 @@ export const operations = [
   ),
 ]
 
+// Upload is an additional grant on a particular publication, never a standalone tool.
+export function canUploadImages(scopes, operation) {
+  if (!scopes.includes(imageScope)) return false
+  const allowed = (op) => !!op.inputSchema.properties.images && scopes.includes(op.scope)
+  return operation ? allowed(operation) : operations.some(allowed)
+}
+
 const json = (schema) => ({ 'application/json': { schema } })
 const object = (properties) => ({ type: 'object', properties })
 const array = (items) => ({ type: 'array', items })
@@ -158,7 +176,15 @@ function resultSchema(name, method) {
     }[name]
     let preview = { entryId, ...summary }
     if (name === 'comment') preview = { entryId, body: text, replyTo: text }
-    if (name.startsWith('create_')) preview = { ...summary, body }
+    if (name.startsWith('create_')) {
+      summary.imageCount = {
+        type: 'integer',
+        minimum: 1,
+        maximum: images.maxItems,
+        description: '有配图时返回张数。',
+      }
+      preview = { ...summary, body }
+    }
     return object({
       dryRun: flag,
       replayed: flag,
@@ -250,7 +276,7 @@ export function openapi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'DN 杭州创营社区',
-      version: '1.0.0',
+      version: '1.1.0',
       description:
         '使用独立的智能体令牌。仅代表令牌所属成员操作。写入前可用 dryRun 预览，幂等键也可通过 Idempotency-Key 请求头提供。',
     },

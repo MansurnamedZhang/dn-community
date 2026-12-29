@@ -156,6 +156,41 @@ async function checkMode(name, config, mirror, webDelivery) {
   }
 }
 
+async function checkAgentMirrors(call, session, photo) {
+  const { token } = await call('/api/agent/keys', session, {
+    action: 'create',
+    requestId: crypto.randomUUID(),
+    name: '配图验收',
+    days: 7,
+    scopes: ['posts:create', 'images:upload'],
+  })
+  const input = {
+    kind: 'note',
+    body: '沿途风景',
+    images: ['data:image/png;base64,' + photo.toString('base64')],
+  }
+  const publish = (extra) => call('/api/agent/v1/posts', token, { ...input, ...extra })
+  const before = puts.length
+  const draft = await publish({ dryRun: true })
+  assert.equal(draft.preview.imageCount, 1)
+  await sleep(700)
+  assert.equal(puts.length, before)
+  const created = await publish()
+  assert.equal(created.imageCount, 1)
+  assert.equal((await publish()).replayed, true)
+  // No /state read until the alarm has independently picked up all three renditions.
+  await until(() => objects.size === 3, 'Agent original, thumbnail or preview not mirrored')
+  assert.equal(puts.length, before + 3)
+  const { state } = await call('/api/state', session)
+  const original = state.entries.find((item) => item.id === created.entryId).images[0]
+  const { thumb, preview } = state.imageMeta[idOf(original)]
+  assert.deepEqual([...objects.keys()].sort(), [original, thumb, preview].map(idOf).sort())
+  assert.ok((await call(original)).equals(photo))
+  await call('/api/action', session, { type: 'remove', entryId: created.entryId })
+  await until(() => objects.size === 0, 'Agent image cleanup did not complete')
+  console.log('PASS Agent dry run, single publication, automatic image variants, mirror and cleanup')
+}
+
 async function browserCheck(site, invite, ids) {
   const { chromium } = await import('playwright-core')
   const browser = await chromium.launch({
@@ -339,6 +374,7 @@ try {
   assert.deepEqual(deletes.sort(), [...ids].sort())
   if (interceptorError) throw interceptorError
   console.log('PASS deletion revoked all three image paths and removed their simulated COS objects')
+  await checkAgentMirrors(call, token, photo)
 } finally {
   release.resolve()
   await site.close()

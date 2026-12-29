@@ -7,7 +7,7 @@ import { categories } from '../src/lib/model.ts'
 const request = (method, params = {}) => ({ jsonrpc: '2.0', id: 0, method, params })
 const call = (name, args) => request('tools/call', { name, arguments: args })
 const never = () => assert.fail('不应执行业务操作')
-const all = [...new Set(operations.map((op) => op.scope).filter(Boolean))]
+const all = [...new Set(operations.map((op) => op.scope).filter(Boolean)), 'images:upload']
 const event = { title: '读书会', startsAt: '2030-02-03 12:00', location: '杭州' }
 
 test('MCP 协商客户端版本，初始化通知不返回正文，无会话 ping 保留请求编号', () => {
@@ -72,6 +72,46 @@ test('令牌只可发现和执行已授权的工具，agent_info 也由上层认
     return { name }
   })
   assert.equal(info.body.result.structuredContent.name, 'agent_info')
+})
+
+test('上传权限只扩展已授权的发布工具，交替查询不会污染其他令牌的 schema', () => {
+  const tools = (scopes) => mcpCall(request('tools/list'), scopes, never).body.result.tools
+  const withImages = (scopes) =>
+    tools(scopes)
+      .filter((x) => x.inputSchema.properties.images)
+      .map((x) => x.name)
+  assert.deepEqual(withImages(all), ['create_event', 'create_post'])
+  assert.deepEqual(withImages(['events:create', 'posts:create']), [])
+  assert.deepEqual(withImages(['posts:create', 'comments:create', 'images:upload']), ['create_post'])
+  assert.deepEqual(withImages(['events:create', 'images:upload']), ['create_event'])
+  assert.deepEqual(withImages(['images:upload']), [])
+  const op = operations.find((item) => item.name === 'create_event')
+  const schema = op.inputSchema.properties.images
+  assert.equal(schema.type, 'array')
+  assert.equal(schema.minItems, 1)
+  assert.equal(schema.maxItems, 3)
+  const image = 'data:image/png;base64,AAAA'
+  const input = { ...event, images: [image], dryRun: true }
+  const denied = mcpCall(call('create_event', input), ['events:create'], never)
+  assert.equal(denied.body.result.isError, true)
+  assert.match(denied.body.result.content[0].text, /上传图片/)
+  for (const images of [
+    [],
+    null,
+    image,
+    [null],
+    [1],
+    [{}],
+    [[image]],
+    ['https://example.org/photo.png'],
+    Array(4).fill(image),
+  ]) {
+    assert.equal(mcpCall(call('create_event', { ...event, images }), all, never).body.result.isError, true)
+  }
+  assert.equal(
+    mcpCall(call('comment', { entryId: 'x', body: '图', images: [image] }), all, never).body.result.isError,
+    true,
+  )
 })
 
 test('工具只调用一次，原样转交预览和幂等参数，结构化数据与文本一致', () => {
@@ -165,6 +205,15 @@ test('OpenAPI 使用独立 Bearer 鉴权，十个操作与 MCP 输入一致，�
       assert.ok(op.parameters.some((p) => p.in === 'header' && p.name === 'Idempotency-Key'))
       assert.equal(schema.properties.dryRun.default, false)
       assert.equal(schema.additionalProperties, false)
+      if (name === 'create_event' || name === 'create_post') {
+        const count = result.properties.imageCount
+        assert.equal(count.type, 'integer')
+        assert.equal(count.maximum, schema.properties.images.maxItems)
+        assert.deepEqual(result.properties.preview.properties.imageCount, count)
+      } else {
+        assert.equal(schema.properties.images, undefined)
+        assert.equal(result.properties.imageCount, undefined)
+      }
     }
     if (path.includes('{entryId}')) {
       assert.ok(op.parameters.some((p) => p.in === 'path' && p.name === 'entryId' && p.required))

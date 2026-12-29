@@ -23,7 +23,7 @@ export function executeAgent(sql, transaction, auth, name, input) {
     return transaction(() => {
       const grant = currentAgent(sql, auth)
       check(!op.scope || grant.scopes.includes(op.scope), '该 Agent 没有此权限', 403)
-      validateAgentArgs(op, input)
+      validateAgentArgs(op, input, grant.scopes)
       const now = Date.now()
       const { idempotencyKey, ...args } = input
       // Use the exact same identifiers for the signature, lookup and actual mutation.
@@ -42,13 +42,13 @@ export function executeAgent(sql, transaction, auth, name, input) {
       if (args.dryRun) throw new Preview(run())
       delete args.dryRun
 
-      // Validation limits arguments to scalars, so a sorted list of pairs is stable across transports.
+      // Hash each image in display order. Keep the scalar-only signature stable for old retries.
       const signature = digest(
         JSON.stringify([
           name,
           Object.keys(args)
             .sort()
-            .map((k) => [k, args[k]]),
+            .map((k) => [k, k === 'images' ? args.images.map(digest) : args[k]]),
         ]),
       )
       const requestHash = digest(idempotencyKey ? 'key/' + idempotencyKey : 'auto/' + signature)
@@ -85,7 +85,12 @@ export function executeAgent(sql, transaction, auth, name, input) {
         JSON.stringify(data),
         Math.min(grant.expiresAt, now + (idempotencyKey ? day : twoMinutes)),
       )
-      return { data, changed: true, remind: name === 'create_event' || name === 'join_event' }
+      return {
+        data,
+        changed: true,
+        remind: name === 'create_event' || name === 'join_event',
+        imagesChanged: data.imageCount > 0,
+      }
     })
   } catch (error) {
     // Throwing inside transactionSync rolls back entries, notices, signups and receipts together.

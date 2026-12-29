@@ -3,13 +3,31 @@ import { currentSession } from '../server/access.mjs'
 import { currentAgent, manageAgentKeys } from '../server/agent-keys.mjs'
 import { executeAgent } from '../server/agent.mjs'
 import { operations, mcpCall, openapi } from '../server/agent-protocol.mjs'
+import { canUploadImages } from '../server/agent-spec.mjs'
+import { indexEntryImages } from '../server/image-index.mjs'
 
 const base = '/api/agent/v1'
 const mcp = '/api/agent/mcp'
+const bodyLimit = 16 * 1024
 const routes = operations.map((op) => ({
   op,
   match: new RegExp('^' + base + op.path.replace('{entryId}', '([a-zA-Z0-9_-]{1,80})') + '$'),
 }))
+
+// Valid data URLs are ASCII. Count only their characters so JSON escapes,
+// whitespace, duplicate fields and the entire RPC envelope still cost bytes.
+function imageBytes(op, args) {
+  const images = args?.images
+  const { maxItems, items } = op.inputSchema.properties.images
+  if (!Array.isArray(images) || images.length > maxItems) return 0
+  const prefix = new RegExp(items.pattern)
+  let bytes = 0
+  for (const image of images) {
+    if (typeof image !== 'string' || !prefix.test(image)) return 0
+    bytes += image.length
+  }
+  return bytes
+}
 
 function parameters(op, url, body, entryId, key) {
   if (op.method === 'GET') {
@@ -82,12 +100,27 @@ export async function handleAgent(request, url, hub, inputBody, json, headers) {
     )
   }
   hub.limit(request, 'agent:' + grant.id, 120)
+  const readBody = (op) => {
+    if (!canUploadImages(grant.scopes, op)) return inputBody(request, bodyLimit)
+    return inputBody(request, bodyLimit, (body) => {
+      if (op) return imageBytes(op, body)
+      // MCP identifies the operation inside the request body.
+      if (body.method !== 'tools/call') return 0
+      const tool = operations.find((x) => x.name === body.params?.name)
+      if (!tool || !canUploadImages(grant.scopes, tool)) return 0
+      return imageBytes(tool, body.params.arguments)
+    })
+  }
   const execute = (name, args) => {
     const op = operations.find((x) => x.name === name)
     if (op?.method === 'POST') hub.limit(request, 'agent-write:' + grant.me.id, 30)
     const result = executeAgent(sql, (fn) => sql.transaction(fn), auth, name, args)
     if (result.changed) hub.invalidate()
     if (result.remind) hub.queueReminder()
+    if (result.imagesChanged) {
+      indexEntryImages(sql, result.data.entryId)
+      hub.queueMirrors()
+    }
     return links(result.data, origin)
   }
   if (path === mcp) {
@@ -96,7 +129,7 @@ export async function handleAgent(request, url, hub, inputBody, json, headers) {
     check(!version || ['2025-03-26', '2025-06-18', '2025-11-25'].includes(version), '暂不支持该 MCP 版本')
     let body
     try {
-      body = await inputBody(request, 16384)
+      body = await readBody()
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 400) throw error
       const parse = error.message === '请求格式不正确' || error.message === '请求不能为空'
@@ -116,7 +149,7 @@ export async function handleAgent(request, url, hub, inputBody, json, headers) {
   const route = matching.find(({ op }) => op.method === method)
   check(route, '请求方式有误', 405)
   const entryId = route.match.exec(path)[1]
-  const body = method === 'POST' && request.body ? await inputBody(request, 16384) : {}
+  const body = method === 'POST' && request.body ? await readBody(route.op) : {}
   const args = parameters(route.op, url, body, entryId, request.headers.get('Idempotency-Key'))
   return json(execute(route.op.name, args))
 }

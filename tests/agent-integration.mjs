@@ -1,6 +1,7 @@
 // Only talk to the isolated, freshly built Worker. Use the actual compiled MP transport.
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
+import sharp from 'sharp'
 import WebSocket from 'ws'
 import { runtimeSite } from './runtime.mjs'
 import { weixinFixture } from './weixin-fixture.mjs'
@@ -19,14 +20,26 @@ async function send(path, token, body, status = 200, extra = {}) {
       ...(token && { Authorization: 'Bearer ' + token }),
       ...extra,
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: typeof body === 'string' ? body : body ? JSON.stringify(body) : undefined,
     redirect: 'error',
     signal: AbortSignal.timeout(6000),
   })
   assert.equal(response.status, status, path + ' returned ' + response.status + ', expected ' + status)
   assert.match(response.headers.get('cache-control'), /no-store/)
   if (status === 202 || status === 405) return
-  return response.json()
+  // The Worker can reject Content-Length before the client finishes sending a
+  // large body. The loopback connection may then close after the 413 headers.
+  if (status === 413) {
+    await response.body?.cancel()
+    return
+  }
+  const result = await response.json()
+  if ((path.startsWith(base) && path !== base + 'openapi.json') || body?.method === 'tools/call') {
+    // Include MCP text and structured results. Never print a failing payload.
+    const leaked = /dn_agent_|data:image\/|\/api\/images\/|[?&](?:access|sign)=|[A-Za-z0-9+/]{128,}/i
+    assert.ok(!leaked.test(JSON.stringify(result)), 'Agent response exposed image data or credentials')
+  }
+  return result
 }
 
 async function until(condition, what) {
@@ -60,14 +73,128 @@ const tool = async (token, name, args) => {
   assert.ok(result && !result.isError, 'MCP ' + name)
   return result.structuredContent
 }
-const grant = (session, scopes) =>
-  send('agent/keys', session, {
-    action: 'create',
-    name: '活动助手',
-    days: 7,
-    scopes,
-    requestId: crypto.randomUUID(),
+const grant = (session, scopes, status = 200) =>
+  send(
+    'agent/keys',
+    session,
+    {
+      action: 'create',
+      name: '活动助手',
+      days: 7,
+      scopes,
+      requestId: crypto.randomUUID(),
+    },
+    status,
+  )
+
+async function checkImagePublishing(member, originalToken, event, entryId) {
+  await grant(member.token, ['images:upload'], 400)
+  const { token, keys } = await grant(member.token, [
+    'events:create',
+    'posts:create',
+    'comments:create',
+    'images:upload',
+  ])
+  for (const key of [token, originalToken]) {
+    const { result } = await rpc(key, 'tools/list', {})
+    for (const name of ['create_event', 'create_post']) {
+      const schema = result.tools.find((t) => t.name === name).inputSchema
+      assert.equal(Object.hasOwn(schema.properties, 'images'), key === token)
+    }
+  }
+
+  // An uncompressed PNG exceeds the old request limit even without Base64 overhead.
+  const source = sharp({ create: { width: 96, height: 96, channels: 3, background: '#347ac2' } })
+  const png = await source.clone().png({ compressionLevel: 0 }).toBuffer()
+  const jpeg = await source.clone().jpeg().toBuffer()
+  const webp = await source.clone().webp().toBuffer()
+  const images = [
+    'data:image/png;base64,' + png.toString('base64'),
+    'data:image/jpeg;base64,' + jpeg.toString('base64'),
+    'data:image/webp;base64,' + webp.toString('base64'),
+  ]
+  assert.ok(png.length > 16384 && images[1].length < 1024)
+  const outing = { ...event, title: '带图散步活动', images: [images[0]] }
+  const post = { title: '路线图', body: '沿河三景', images }
+  await send(base + 'events', originalToken, { ...outing, images: [images[1]] }, 403)
+  const denied = await rpc(originalToken, 'tools/call', {
+    name: 'create_post',
+    arguments: { ...post, images: [images[1]] },
   })
+  assert.equal(denied.result?.isError, true)
+
+  // Neither unrelated tools nor the text alongside real images get a larger budget.
+  const body = '字'.repeat(6000)
+  await send(base + 'comments', token, { entryId, body }, 413)
+  await rpc(token, 'tools/call', { name: 'comment', arguments: { entryId, body } }, 413)
+  await send(base + 'posts', token, { ...post, body }, 413)
+  await rpc(token, 'tools/call', { name: 'create_event', arguments: { ...outing, body } }, 413)
+  await rpc(token, 'tools/call', { name: 'create_event', arguments: outing, _meta: { note: body } }, 413)
+  await send(base + 'posts', originalToken, post, 413)
+  // The 16 KiB budget is measured on the wire, including extra JSON escaping.
+  const escaped = (count) => {
+    const encoded = images[0].split(',')[1]
+    const prefix = encoded.slice(0, count)
+    const escapedPrefix = prefix.replace(/./g, (c) => '\\u00' + c.charCodeAt(0).toString(16))
+    return JSON.stringify({ ...outing, dryRun: true }).replace(prefix, () => escapedPrefix)
+  }
+  const small = await send(base + 'events', token, escaped(100))
+  assert.equal(small.preview.imageCount, 1)
+  await send(base + 'events', token, escaped(3300), 413)
+  const oversized = { ...outing, images: ['data:image/png;base64,' + 'A'.repeat(7 * 1024 * 1024)] }
+  await send(base + 'events', token, oversized, 413)
+  await rpc(token, 'tools/call', { name: 'create_event', arguments: oversized }, 413)
+
+  const changes = () => frames.filter((frame) => frame === 'changed').length
+  const before = changes()
+  const preview = await tool(token, 'create_event', { ...outing, dryRun: true })
+  assert.ok(preview.dryRun && preview.preview.imageCount === 1 && !preview.entryId)
+  const draft = await send(base + 'posts', token, { ...post, dryRun: true })
+  assert.ok(draft.dryRun && draft.preview.imageCount === 3 && !draft.entryId)
+  assert.equal((await send('state', member.token)).state.entries.length, 2)
+  assert.equal(changes(), before)
+
+  const lookup = (id) => mp.store.state.entries.find((e) => e.id === id)
+  const visible = (result) => lookup(result.entryId)?.authorId === member.state.me.id
+  const created = await sync(() => tool(token, 'create_event', outing), visible)
+  const retry = await send(base + 'events', token, outing)
+  assert.ok(!created.replayed && created.imageCount === 1)
+  assert.ok(retry.replayed && retry.entryId === created.entryId && retry.imageCount === 1)
+  const idempotencyKey = 'photos:local:01'
+  const published = await sync(
+    () => send(base + 'posts', token, post, 200, { 'Idempotency-Key': idempotencyKey }),
+    visible,
+  )
+  const replay = await tool(token, 'create_post', { ...post, idempotencyKey })
+  assert.ok(!published.replayed && published.imageCount === 3)
+  assert.ok(replay.replayed && replay.entryId === published.entryId && replay.imageCount === 3)
+  await send(base + 'events/' + created.entryId, originalToken)
+  await tool(originalToken, 'get_post', { entryId: published.entryId })
+  const { state } = await send('state', member.token)
+  const signed = state.entries.find((e) => e.id === created.entryId).images[0]
+  assert.ok(signed.startsWith('/api/images/') && signed !== lookup(created.entryId).images[0])
+  const photo = await fetch(site.origin + signed, { redirect: 'error', signal: AbortSignal.timeout(6000) })
+  assert.equal(photo.status, 200)
+  assert.ok(Buffer.from(await photo.arrayBuffer()).equals(png), 'Member signed image content mismatch')
+  await send(signed.split('?')[0].slice('/api/'.length), token, null, 403)
+
+  for (const [receipt, originals] of [
+    [created, [png]],
+    [published, [png, jpeg, webp]],
+  ]) {
+    const paths = lookup(receipt.entryId).images
+    assert.equal(paths.length, originals.length)
+    for (const [index, path] of paths.entries()) {
+      assert.ok((await mp.loadImage(path)).equals(originals[index]), 'MP signed image content mismatch')
+    }
+  }
+  assert.equal(changes(), before + 2)
+  assert.equal(mp.store.state.entries.length, 4)
+  assert.deepEqual(mp.errors, [])
+  await send('agent/keys', member.token, { action: 'revoke', id: keys[0].id })
+  await send(base + 'posts', token, post, 401)
+  console.log('PASS image scopes, body limits, previews, HTTP ↔ MCP retries and MP signed image bytes')
+}
 
 try {
   const api = await send(base + 'openapi.json')
@@ -175,6 +302,7 @@ try {
   console.log(
     'PASS preview, MCP → HTTP retry, RSVP, concurrent comment deduplication, web socket and MP sync',
   )
+  await checkImagePublishing(member, token, event, post.entryId)
   // Exhaust a member's listing budget. They can still revoke, and others can still list.
   for (let i = 0; i < 120; i++) await send('agent/keys', member.token, { action: 'list' })
   await send('agent/keys', member.token, { action: 'list' }, 429)
@@ -182,7 +310,7 @@ try {
   await send('agent/keys', member.token, { action: 'revoke', id: keys[0].id })
   await send(base + 'events', token, event, 401)
   await rpc(token, 'tools/list', {}, 401)
-  assert.equal((await send('state', member.token)).state.entries.length, 2)
+  assert.equal((await send('state', member.token)).state.entries.length, 4)
   assert.equal((await send(base + 'me', guest.token)).name, host.state.me.name)
   console.log(
     'PASS immediate revocation on both protocols without interrupting another member or the web session',

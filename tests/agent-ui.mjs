@@ -1,6 +1,6 @@
 // Exercise the built H5 + Worker against an isolated local database and fresh Chrome contexts.
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { runtimeSite } from './runtime.mjs'
 
@@ -11,16 +11,26 @@ let browser
 let stage = 'launch'
 let errors = 0
 
-async function register(mobile, code, name) {
+async function register(mobile, code, name, fault = {}) {
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 },
     isMobile: mobile,
     hasTouch: mobile,
     serviceWorkers: 'block',
   })
-  await context.route('**/*', (route) =>
-    new URL(route.request().url()).origin === site.origin ? route.continue() : route.abort(),
-  )
+  // Keep a single handler through reloads, including the simulated lost response.
+  await context.route('**/*', async (route) => {
+    const request = route.request()
+    if (new URL(request.url()).origin !== site.origin) return route.abort()
+    if (fault.dropGrant && request.url() === keysUrl && request.postDataJSON()?.action === 'create') {
+      fault.dropGrant = false
+      const response = await route.fetch({ maxRedirects: 0 })
+      fault.issued = response.status() === 200
+      await response.dispose()
+      return route.abort('failed')
+    }
+    return route.continue()
+  })
   await context.routeWebSocket(
     (url) => url.href !== site.origin.replace('http:', 'ws:') + '/api/live',
     (ws) => ws.close(),
@@ -87,6 +97,61 @@ async function checkSecret(page, visible = false) {
   )
 }
 
+async function publishSamples(token) {
+  stage = 'publish Agent gallery and two-photo event'
+  const image = (name) =>
+    'data:image/png;base64,' + readFileSync('src/static/art/' + name + '.png').toString('base64')
+  const post = async (path, body) => {
+    const response = await fetch(site.origin + '/api/agent/' + path, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'error',
+    })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const event = await post('v1/events', {
+    title: '手冲咖啡体验',
+    location: '创营咖啡角',
+    startsAt: new Date(Date.now() + 86400000).toISOString(),
+    images: [image('coffee'), image('lake')],
+  })
+  assert.equal(event.imageCount, 2)
+  const note = await post('mcp', {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: {
+      name: 'create_post',
+      arguments: { kind: 'note', body: '今天的工作台', images: [image('studio')] },
+    },
+  })
+  assert.equal(note.result.structuredContent.imageCount, 1)
+}
+
+async function checkSamples(page) {
+  stage = 'member sees first photo as event cover and MCP note image'
+  const visibleImage = async (selector, title, art) => {
+    const img = page
+      .locator(selector)
+      .filter({ hasText: title })
+      .locator('img[src$="/static/art/' + art + '.png"]')
+    await img.waitFor({ state: 'attached' })
+    assert.ok(
+      await img.evaluate(async (el) => {
+        await el.decode()
+        const display = getComputedStyle(el.parentElement.firstElementChild)
+        return el.naturalWidth > 0 && display.backgroundImage.includes(el.src)
+      }),
+    )
+  }
+  await visibleImage('.poster', '手冲咖啡体验', 'coffee')
+  await page.getByText('新鲜动态', { exact: true }).click()
+  await visibleImage('.post', '今天的工作台', 'studio')
+  console.log('PASS member page renders first Agent cover and MCP note image after grant revocation')
+}
+
 async function exercise(page, layout, days) {
   stage = layout + ' defaults'
   const name = '社区活动助手'
@@ -97,7 +162,7 @@ async function exercise(page, layout, days) {
     page
       .locator('.agent-scope[aria-pressed="true"]')
       .evaluateAll((nodes) => nodes.map((node) => node.dataset.scope))
-  assert.equal(await page.locator('.agent-scope').count(), 6)
+  assert.equal(await page.locator('.agent-scope').count(), 7)
   assert.deepEqual(await selected(), defaults)
   assert.equal(await page.locator('.agent-days').inputValue(), '30')
   assert.equal(await page.locator('.agent-create[disabled]').count(), 1)
@@ -108,8 +173,36 @@ async function exercise(page, layout, days) {
   await page.locator('.agent-create[disabled]').waitFor()
   await page.locator('.agent-name input').fill(name)
   await page.locator('.agent-days').selectOption(String(days))
+  stage = layout + ' image permission and publishing destinations'
+  const scope = (id) => page.locator(`.agent-scope[data-scope="${id}"]`)
+  const images = scope('images:upload')
+  const hint = page.locator('#agent-image-hint')
+  assert.match(await hint.innerText(), /活动配图/)
+  if (layout === 'desktop') await images.press('Space')
+  else await images.click()
+  assert.deepEqual(await selected(), [...defaults, 'images:upload'])
+  await scope('posts:create').click()
+  assert.match(await hint.innerText(), /活动、话题和动态配图/)
+  await scope('events:create').click()
+  assert.deepEqual(await selected(), ['events:read', 'posts:create', 'images:upload'])
+  assert.match(await hint.innerText(), /话题和动态配图/)
+  assert.doesNotMatch(await hint.innerText(), /活动封面/)
+  await scope('comments:create').click()
+  await scope('posts:create').click()
+  assert.ok(await images.evaluate((node) => node.hasAttribute('disabled')))
+  assert.match(await hint.innerText(), /先选择/)
+  await images.press('Enter')
+  assert.deepEqual(await selected(), ['events:read', 'comments:create'])
+  await scope('comments:create').click()
+  await scope('events:create').click()
+  assert.deepEqual(await selected(), defaults)
   await page.locator('.agent-scope[data-scope="events:rsvp"]').click()
   const expected = [...defaults, 'events:rsvp']
+  if (layout === 'desktop') {
+    await scope('posts:create').click()
+    await images.press('Enter')
+    expected.push('posts:create', 'images:upload')
+  }
   assert.deepEqual(await selected(), expected)
   stage = layout + ' connection guide and layout'
   await page.locator('.agent-guide').click()
@@ -121,6 +214,9 @@ async function exercise(page, layout, days) {
   assert.ok(
     (await page.locator('.instructions').innerText()).includes('bearer_token_env_var = "DN_COMMUNITY_TOKEN"'),
   )
+  const guide = await page.locator('.image-guide').innerText()
+  for (const part of ['create_event', 'create_post', 'images', '3 张', '1.5 MiB', 'data:image/png;base64,'])
+    assert.ok(guide.includes(part))
   await checkWidth(page)
   // Capture only the form, before any Agent credential exists.
   await page.locator('.agent-guide').click()
@@ -140,8 +236,11 @@ async function exercise(page, layout, days) {
   stage = layout + ' hide and refresh'
   await page.locator('.agent-hide').click()
   await checkSecret(page)
+  if (layout === 'desktop') await publishSamples(token)
+  assert.deepEqual(await selected(), defaults)
   const refreshed = await action(page, '.agent-refresh', 'list')
   assert.ok(refreshed.keys[0].lastUsedAt)
+  assert.deepEqual(refreshed.keys[0].scopes, expected)
   await page.locator('.agent-refresh:not([disabled])').waitFor()
   assert.ok(!(await page.locator('.agent-key').innerText()).includes('暂无记录'))
   await checkSecret(page)
@@ -149,6 +248,11 @@ async function exercise(page, layout, days) {
   await account(page)
   await action(page, '.agent-open', 'list')
   await page.locator('.agent-key').filter({ hasText: name }).waitFor()
+  assert.equal(
+    (await page.locator('.agent-key .granted-scopes').innerText()).includes('上传图片'),
+    expected.includes('images:upload'),
+  )
+  assert.match(await page.locator('.agent-renew').innerText(), /换用新令牌.*撤销旧授权/)
   await checkSecret(page)
   await checkWidth(page)
   stage = layout + ' revoke'
@@ -166,25 +270,14 @@ async function exercise(page, layout, days) {
   )
 }
 
-async function lostResponse(page) {
+async function lostResponse(page, fault) {
   stage = 'interrupted grant and reload'
   const name = '临时活动助手'
   await page.locator('.agent-name input').fill(name)
-  let issued = false
-  await page.route(
-    keysUrl,
-    async (route) => {
-      if (route.request().postDataJSON()?.action !== 'create') return route.continue()
-      const response = await route.fetch({ maxRedirects: 0 })
-      issued = response.status() === 200
-      await response.dispose()
-      await route.abort('failed')
-    },
-    { times: 1 },
-  )
+  fault.dropGrant = true
   await page.locator('.agent-create').click()
   await page.locator('.agent-key .error').waitFor()
-  assert.ok(issued)
+  assert.ok(fault.issued)
   await checkSecret(page)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await account(page)
@@ -216,9 +309,11 @@ try {
   await desktop.locator('.management').click()
   await desktop.getByText('生成邀请码', { exact: true }).click()
   const invite = (await desktop.locator('.invitation .code').innerText()).trim()
-  const mobile = await register(true, invite, '在地伙伴')
+  const fault = {}
+  const mobile = await register(true, invite, '在地伙伴', fault)
+  await checkSamples(mobile)
   await exercise(mobile, 'mobile', 90)
-  await lostResponse(mobile)
+  await lostResponse(mobile, fault)
 } catch (error) {
   // Playwright exceptions can include rendered DOM or filled values. Print only the test location.
   console.error('FAIL', stage, String(error.stack).match(/agent-ui\.mjs:\d+:\d+/)?.[0] || '')

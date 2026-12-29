@@ -70,6 +70,21 @@ function indexPhoto(sql, { id, data, mime }, listing) {
   )
 }
 
+// Agent writes have no member snapshot. Prepare fresh renditions after commit so
+// all three images can be mirrored even before the first member opens the post.
+export function indexEntryImages(sql, entryId) {
+  try {
+    const entry = sql.get('SELECT images FROM entries WHERE id=?', entryId)
+    for (const path of JSON.parse(entry.images)) {
+      const id = path.slice('/api/images/'.length)
+      const file = sql.get('SELECT * FROM images WHERE id=? AND entryId=?', id, entryId)
+      if (file) indexPhoto(sql, file, false)
+    }
+  } catch {
+    // The original is already committed. A later member snapshot can retry missing renditions.
+  }
+}
+
 // Never include other members' hidden listings. Load just the authorized IDs, in
 // bounded batches, without pulling every blurred placeholder into the Worker.
 function imageMetadata(sql, session, { state, entryId }) {

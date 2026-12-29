@@ -4,7 +4,7 @@
 
 ## 创建成员授权
 
-1. 登录社区网页，进入「我的 → Agent 授权」。为每个客户端单独命名，选择有效期和所需权限。只查活动时，取消勾选「发起活动」。
+1. 登录社区网页，进入「我的 → Agent 授权」。为每个客户端单独命名，选择有效期和所需权限。只查活动时，取消勾选「发起活动」。需要配图时额外勾选「上传图片」。旧令牌保持原权限，换用新授权并验证成功后可撤销旧令牌。
 2. 点击「创建授权」。令牌只显示一次，请保存到密钥管理器，通过安全的运行环境注入 `DN_COMMUNITY_TOKEN`。不要把令牌粘贴到聊天中，也不要将它明文写入配置、脚本、命令行或网址。
 3. 选择下方任一方式连接。先调用 `agent_info` 或请求 `GET /api/agent/v1/me`，核对成员、权限和到期时间。
 
@@ -31,9 +31,23 @@ bearer_token_env_var = "DN_COMMUNITY_TOKEN"
 - `DN_COMMUNITY_ORIGIN` 填自有站点的 HTTPS 根地址，例如 `https://community.example.invalid`。请替换域名，不要附加 API 路径、查询参数或片段。
 - `DN_COMMUNITY_TOKEN` 由密钥管理器通过安全环境传入。不要将它作为脚本参数。
 
+### 随内容上传图片
+
+「上传图片」对应 `images:upload`，默认关闭。活动需要同时有 `events:create`，话题和动态需要同时有 `posts:create`。MCP 的 `tools/list` 只为已获双重授权的发布工具显示 `images` 参数。换令牌后若未看到新参数，请刷新工具列表或重连。
+
+- `create_event` 和 `create_post` 使用同一个可选的 `images` 数组，HTTP 对应 `POST /events` 和 `POST /posts`。按展示顺序提供 1 至 3 张图，活动首张为封面。无图时省略此字段。评论和回复仍只发文字。
+- 每张原文件小于 1.5 MiB（1,572,864 字节），支持 JPEG、PNG、WebP。使用标准 Base64 数据地址，如 `data:image/png;base64,...`，逗号后为完整编码。不要传本机路径、网络网址或其他帖子的图片地址。客户端应在本地编码，避免把图片编码、令牌或成员专用链接发进对话。建议上传前去掉不需要的定位等照片元数据。
+- 含图请求的 JSON 总大小最多 7 MiB。扣除图片数据地址的字符数后，其他内容（包括 JSON 转义的额外字节和 MCP 请求外层）合计最多 16 KiB。请使用紧凑 JSON，直接写入 Base64 字符，避免转义斜杠或改写成 Unicode 转义序列。
+- 预览时图片会传给服务端进行校验，返回 `preview.imageCount`，不保留内容或图片。正式发布时需重新附上图片，回执的 `imageCount` 表示已保存张数。Agent 的读取和发布回执都不提供图片下载凭据。
+- 失败重试时保持原幂等键、原图和原顺序。更换图片或调换顺序后，先核对是否已经发布。若确实需要另发，请使用新的幂等键。
+
+可把下面的话与自己选定的图片一起交给支持本地文件处理的 Agent。
+
+> 请先检查社区授权，用我选的两张图预览一条话题，标题为「周末骑行」，正文是「两条路线，大家更喜欢哪条？」。使用 create_post，传 dryRun 为 true。只告诉我标题和图片张数，不要发布，不要展示编码或凭据。
+
 ### HTTP 预览活动
 
-HTTP 客户端可从站点的 `/api/agent/v1/openapi.json` 导入 OpenAPI 3.1 描述。下方 PowerShell 示例使用上面两个环境变量，需要「发起活动」权限。它只预览一周后北京时间 19:30 的活动。
+HTTP 客户端可从站点的 `/api/agent/v1/openapi.json` 导入 OpenAPI 3.1 描述。下方 PowerShell 示例使用上面两个环境变量，需要「发起活动」权限。它只预览一周后北京时间 19:30 的活动。默认不附图。要预览配图，可将 `$photos = @()` 改为 `$photos = @('.\cover.jpg', '.\map.png')`，并替换成你已核对的文件名。
 
 ```powershell
 $site = [uri]$env:DN_COMMUNITY_ORIGIN
@@ -43,16 +57,32 @@ if (-not $site.IsAbsoluteUri -or $site.Scheme -ne 'https' -or $site.UserInfo -or
 $origin = $site.GetLeftPart([UriPartial]::Authority)
 if (-not $env:DN_COMMUNITY_TOKEN) { throw '请先配置 DN_COMMUNITY_TOKEN' }
 $headers = @{ Authorization = "Bearer $env:DN_COMMUNITY_TOKEN" }
-$body = @{
+$photos = @()
+$grant = Invoke-RestMethod -Uri "$origin/api/agent/v1/me" -Headers $headers -MaximumRedirection 0 -ErrorAction Stop
+if ($grant.scopes -notcontains 'events:create') { throw '需要发起活动权限' }
+$draft = @{
   title = '作品交流会'
   location = '二楼会议室'
   startsAt = [DateTime]::UtcNow.AddHours(8).AddDays(7).ToString('yyyy-MM-dd') + ' 19:30'
   dryRun = $true
-} | ConvertTo-Json
+}
+if ($photos.Count) {
+  if ($grant.scopes -notcontains 'images:upload') { throw '需要上传图片权限' }
+  if ($photos.Count -gt 3) { throw '最多 3 张图片' }
+  $types = @{ '.jpg' = 'jpeg'; '.jpeg' = 'jpeg'; '.png' = 'png'; '.webp' = 'webp' }
+  $draft.images = @(foreach ($path in $photos) {
+    $file = Get-Item -LiteralPath $path -ErrorAction Stop
+    $type = $types[$file.Extension]
+    if (!$type -or $file.PSIsContainer -or $file.Length -ge 1.5MB) { throw '请检查图片格式和大小' }
+    $bytes = [IO.File]::ReadAllBytes($file.FullName)
+    "data:image/$type;base64," + [Convert]::ToBase64String($bytes)
+  })
+}
+$body = $draft | ConvertTo-Json -Depth 4 -Compress
 Invoke-RestMethod -Method Post -Uri "$origin/api/agent/v1/events" -Headers $headers -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -MaximumRedirection 0
 ```
 
-成功时结果中的 `dryRun` 为 `true`，`preview` 中可核对时间、地点和人数。预览不会创建活动。
+成功时结果中的 `dryRun` 为 `true`，`preview` 中可核对时间、地点、人数和配图张数。预览不会创建活动。
 
 ## 工具与权限
 

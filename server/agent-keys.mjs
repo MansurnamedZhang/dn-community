@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { currentSession, digest } from './access.mjs'
 import { check, text } from './input.mjs'
-import { operations } from './agent-spec.mjs'
+import { canUploadImages, imageScope, operations } from './agent-spec.mjs'
 
 const scopes = new Set(operations.map((op) => op.scope).filter(Boolean))
+scopes.add(imageScope)
 const day = 86400000
 
 // Only the member session can issue or revoke grants. Never include grants in snapshots.
@@ -40,6 +41,10 @@ export function manageAgentKeys(sql, authorization, input) {
         input.scopes.every((s) => scopes.has(s)) &&
         new Set(input.scopes).size === input.scopes.length,
       '请选择允许的操作',
+    )
+    check(
+      !input.scopes.includes(imageScope) || canUploadImages(input.scopes),
+      '上传图片需要同时允许发起活动或发布话题、动态',
     )
     // Never reissue the secret on retry, including after a grant has just been revoked.
     sql.run('DELETE FROM agent_issue_requests WHERE expiresAt<=?', now)
