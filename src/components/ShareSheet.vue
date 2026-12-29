@@ -6,6 +6,7 @@ import { canShare, shareBody, shareTitle, shareUrl, type ShareTarget } from '@/l
 import Avatar from '@/components/Avatar.vue'
 import DnIcon from '@/components/Icon.vue'
 import ShareCard from '@/components/ShareCard.vue'
+import SharePoster from '@/components/SharePoster.vue'
 // #ifdef H5
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
@@ -23,8 +24,11 @@ const valid = computed(
 )
 const url = computed(() => (valid.value ? shareUrl(props.target) : ''))
 const channel = ref<ChatKind>()
+const poster = ref(false)
 const group = computed(() => channel.value === 'event')
-const heading = computed(() => (!channel.value ? '分享' : group.value ? '选择活动群' : '选择私聊成员'))
+const heading = computed(() =>
+  poster.value ? '分享海报' : !channel.value ? '分享' : group.value ? '选择活动群' : '选择私聊成员',
+)
 const placeholder = computed(() => (group.value ? '搜索活动名称' : '搜索成员昵称或标签'))
 const query = ref('')
 const feedback = ref('')
@@ -87,13 +91,15 @@ function focus(selector: string) {
 watch(channel, (kind, previous) => {
   focus(kind ? '.share-search input' : previous === 'event' ? '.share-group' : '.share-direct')
 })
+watch(poster, (open) => focus(open ? '.poster-theme' : '.share-poster'))
 function keydown(event: KeyboardEvent) {
   const root = sheet.value?.$el
   if (!root || event.isComposing) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
-    if (!sending.value) close()
+    if (poster.value) poster.value = false
+    else if (!sending.value) close()
   } else if (event.key === 'Tab') {
     const buttons = root.querySelectorAll<HTMLElement>(
       'input:not([disabled]), [tabindex="0"]:not([disabled])',
@@ -273,7 +279,7 @@ async function send() {
     <view
       ref="sheet"
       class="share-sheet"
-      :class="{ picking: channel }"
+      :class="{ picking: channel, 'poster-mode': poster }"
       role="dialog"
       aria-modal="true"
       :aria-label="heading"
@@ -281,12 +287,12 @@ async function send() {
     >
       <view class="row share-heading">
         <button
-          v-if="channel"
+          v-if="channel || poster"
           class="share-back"
           role="button"
           tabindex="0"
           :disabled="sending"
-          @tap="choose()"
+          @tap="poster ? (poster = false) : choose()"
         >
           返回
         </button>
@@ -302,8 +308,20 @@ async function send() {
           <DnIcon name="x" color="muted" :size="36" />
         </button>
       </view>
-      <ShareCard v-if="!channel || !keyboard" :target="target" />
-      <template v-if="!channel">
+      <ShareCard v-if="!poster && (!channel || !keyboard)" :target="target" />
+      <SharePoster v-if="poster" :target="target" />
+      <template v-else-if="!channel">
+        <button v-if="url" class="row share-poster" role="button" tabindex="0" @tap="poster = true">
+          <view class="poster-stack" aria-hidden="true">
+            <view class="mini-card mini-night" />
+            <view class="mini-card mini-day" />
+          </view>
+          <view class="share-identity">
+            <view class="poster-label">生成分享海报</view>
+            <view class="poster-caption">九款杭州插画，也能用自己的照片</view>
+          </view>
+          <DnIcon name="chevron-right" color="green" :size="36" />
+        </button>
         <view class="share-options">
           <!-- #ifdef MP-WEIXIN -->
           <button
@@ -475,6 +493,56 @@ async function send() {
   justify-content: space-evenly;
   margin: 32rpx -18rpx 22rpx;
 }
+.share-poster {
+  flex: none;
+  width: 100%;
+  margin-top: 20rpx;
+  padding: 19rpx 22rpx;
+  gap: 22rpx;
+  border-radius: 22rpx;
+  border: 1px solid #d6e9df;
+  background: #f3faf6;
+  color: #126148;
+  text-align: left;
+}
+.poster-label {
+  font-size: 30rpx;
+  font-weight: 650;
+}
+.poster-caption {
+  font-size: 24rpx;
+  color: #527060;
+  margin-top: 3rpx;
+}
+.poster-stack {
+  position: relative;
+  width: 96rpx;
+  height: 94rpx;
+  flex: none;
+}
+.mini-card {
+  position: absolute;
+  width: 64rpx;
+  height: 86rpx;
+  top: 4rpx;
+  border-radius: 7rpx;
+  border: 2rpx solid #fff;
+  box-shadow: 0 2rpx 8rpx #17362722;
+}
+.mini-night {
+  right: 4rpx;
+  transform: rotate(12deg);
+  background: linear-gradient(#20395c, #45738a 78%, #fffdeb 78%);
+}
+.mini-day {
+  left: 8rpx;
+  transform: rotate(-9deg);
+  background:
+    radial-gradient(circle at 68% 28%, #ffa863 0 11%, transparent 12%),
+    linear-gradient(157deg, transparent 0 48%, #3e907a 49% 62%, transparent 63%),
+    linear-gradient(20deg, transparent 0 44%, #92bd8f 45% 56%, transparent 57%),
+    linear-gradient(#c5ebdc, #fff3c8 57%, #7cc4b8 57% 78%, #fffdeb 78%);
+}
 .share-option {
   flex: 1;
   font-size: 25rpx;
@@ -587,6 +655,7 @@ async function send() {
 .share-recipient:focus-visible,
 .share-close:focus-visible,
 .share-option:focus-visible,
+.share-poster:focus-visible,
 .share-back:focus-visible,
 .share-send:focus-visible {
   outline: 2px solid #379269;
@@ -601,6 +670,15 @@ async function send() {
     border-radius: 22px;
     padding: 12px 24px 24px;
     font-size: 15px;
+  }
+  .poster-label {
+    font-size: 16px;
+  }
+  .poster-caption {
+    font-size: 13px;
+  }
+  .share-poster:hover {
+    border-color: #76b396;
   }
   .share-option,
   .share-note {
@@ -617,6 +695,12 @@ async function send() {
   .share-send {
     min-height: 44px;
     font-size: 15px;
+  }
+}
+@media screen and (min-width: 780px) {
+  .share-sheet.poster-mode {
+    max-width: 840px;
+    padding: 14px 26px 28px;
   }
 }
 /* #endif */

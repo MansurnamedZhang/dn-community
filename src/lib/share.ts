@@ -57,19 +57,38 @@ export function canShare(target: ShareTarget) {
 
 // A page owns one sheet even when there are hundreds of feed items. Never
 // reuse another page's selection in the native WeChat menu.
-const sheetKey: InjectionKey<(target: ShareTarget) => void> = Symbol('share')
+interface SheetActions {
+  open: (target: ShareTarget) => void
+  beginPicking: () => () => void
+}
+const sheetKey: InjectionKey<SheetActions> = Symbol('share')
 export function useOpenShare() {
-  return inject(sheetKey)
+  return inject(sheetKey)?.open
+}
+export function usePosterPicker() {
+  return inject(sheetKey)?.beginPicking
 }
 export function usePageShare(current?: () => ShareItem | undefined) {
   const sharing = ref<ShareTarget>()
   const available = computed(() => sharing.value && canShare(sharing.value))
+  let picker: symbol | undefined
   function closeShare() {
+    picker = undefined
     sharing.value = undefined
   }
-  provide(sheetKey, (target) => {
-    if (!canShare(target)) return toast('这条内容已无法分享')
-    sharing.value = target
+  provide(sheetKey, {
+    open(target) {
+      if (!canShare(target)) return toast('这条内容已无法分享')
+      picker = undefined
+      sharing.value = target
+    },
+    beginPicking() {
+      const id = Symbol()
+      picker = id
+      return () => {
+        if (id === picker) picker = undefined
+      }
+    },
   })
   watch(() => state.me.id, closeShare)
   watch(available, (allowed) => {
@@ -78,7 +97,11 @@ export function usePageShare(current?: () => ShareItem | undefined) {
       if (state.me.active) toast('这条内容已无法分享')
     }
   })
-  onHide(closeShare)
+  // Opening the OS photo picker can hide the page. All membership and content
+  // checks above still apply, and an old picker cannot keep a new sheet open.
+  onHide(() => {
+    if (!picker || !available.value) closeShare()
+  })
   function shareMessage(options?: { from?: string; target?: { dataset?: Record<string, unknown> } }) {
     const item = current?.()
     const dataset = options?.from === 'button' ? options.target?.dataset : undefined

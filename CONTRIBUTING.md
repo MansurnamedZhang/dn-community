@@ -49,6 +49,7 @@ npm start
 | 成员与消息 | `src/components/Inbox.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
 | 会话与交换 | `src/pages/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
 | 分享和登录回跳 | `src/components/ShareSheet.vue`、`src/components/ShareCard.vue`、`src/lib/shareTarget.ts`、`src/pages/share.vue` | 外部预览只用通用信息，站内卡片按接收者权限显示 |
+| 分享海报 | `src/components/SharePoster.vue`、`src/lib/poster.ts`、`posterPhoto.ts`、`posterDraw.ts` | 默认只显示社区邀请，配图在本机处理，原发布者可选择摘要 |
 | 状态和同步 | `src/lib/model.ts`、`store.ts`、`live.ts` | 凭据切换、并发响应和前台恢复 |
 | 业务规则 | `server/community.mjs`、`chat.mjs`、`event-fees.mjs`、`listings.mjs` | 服务端鉴权、成员资格与名额分开处理 |
 | 数据与服务 | `server/repository.mjs`、`server/app.mjs`、`cloud/worker.mjs` | 本地 Node.js + SQLite，共享版 Workers + SQLite Durable Object |
@@ -63,6 +64,7 @@ npm start
 | 聊天接口 | `node --test tests/chat.test.mjs` |
 | 社区话题 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。先运行 `npm run build:web` 和下方双端构建，再运行 `npm run test:topics` |
 | 内容分享 | `node --test tests/share.test.mjs` 检查分享路径和外部卡片。完成下方双端构建后运行 `npm run test:share` |
+| 分享海报 | 完成下方双端构建后运行 `npm run test:poster`，检查自选配图、二维码、内容权限和导出 |
 | 本地网页 | `npm run build:web` 后按需运行 `npm run test:ui`、`npm run test:calendar`、`npm run test:desktop` |
 | 本地微信包 | `npm run build:mp` 后运行 `npm run test:mp` |
 | 共享服务 | `npm run build:shared` 后运行 `npm run test:shared` |
