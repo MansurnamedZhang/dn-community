@@ -51,6 +51,11 @@ export const schema = `
   ${topicSchema}
   ${listingSchema}
   ${feeSchema}
+  CREATE TABLE IF NOT EXISTS topic_conclusions (
+    id TEXT PRIMARY KEY, topic_id TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
+    text TEXT NOT NULL, author TEXT NOT NULL REFERENCES members, created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS topic_conclusions_by_topic ON topic_conclusions(topic_id, created_at);
   CREATE TABLE IF NOT EXISTS images (
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     mime TEXT NOT NULL, data BLOB NOT NULL
@@ -180,6 +185,7 @@ export function snapshot(sql, current, sessionHash) {
       entries: [],
       listings: [],
       comments: [],
+      conclusions: [],
       notices: [],
       chats: [],
       announcement: '',
@@ -190,10 +196,31 @@ export function snapshot(sql, current, sessionHash) {
   const session = sql.get('SELECT rowid, imageKey FROM sessions WHERE hash=?', sessionHash)
   const members = sql.all('SELECT * FROM members').map(member)
   const listings = listingsFor(sql, me, session)
+  const conclusions = sql
+    .all('SELECT * FROM topic_conclusions ORDER BY created_at, rowid')
+    .map(({ id, topic_id, text, author, created_at }) => ({
+      id,
+      topicId: topic_id,
+      text,
+      authorId: author,
+      createdAt: created_at,
+    }))
+  const conclusionsByTopic = new Map()
+  for (const conclusion of conclusions) {
+    const list = conclusionsByTopic.get(conclusion.topicId)
+    if (list) list.push(conclusion)
+    else conclusionsByTopic.set(conclusion.topicId, [conclusion])
+  }
   const entries = sql.all('SELECT * FROM entries ORDER BY createdAt DESC, rowid DESC').map((row) => {
     if (row.kind === 'event') row.cancelled = Boolean(row.cancelled)
     const images = JSON.parse(row.images).map((path) => signImage(session, path))
-    return { ...omitNulls(row), images, likes: [], attendees: [] }
+    const list = conclusionsByTopic.get(row.id) || []
+    const entry = { ...omitNulls(row), images, likes: [], attendees: [] }
+    if (row.kind === 'topic') {
+      entry.conclusionCount = list.length
+      if (list.length) entry.conclusion = list[list.length - 1]
+    }
+    return entry
   })
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
   attachFees(sql, me, byId)
@@ -238,6 +265,7 @@ export function snapshot(sql, current, sessionHash) {
     entries,
     listings,
     comments,
+    conclusions,
     notices,
     chats: chatSummaries(sql, me.id),
     announcement,

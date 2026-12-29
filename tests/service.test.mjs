@@ -523,3 +523,77 @@ test('临时文件库重启后可恢复会话、内容、图片与邀请码，�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('话题结论追加成链，当前结论取最新一条，演变历史按时间保序', async (t) => {
+  const { demo, act, state } = await start(t)
+  const other = await demo('other')
+  await act(other, 'conclusion', { entryId: 'desk', text: '先约五位真实用户聊聊再推广' })
+  const first = await state(other)
+  const topic = find(first, 'desk')
+  assert.equal(topic.conclusion.text, '先约五位真实用户聊聊再推广')
+  assert.equal(topic.conclusionCount, 1)
+  assert.equal(first.conclusions.length, 1)
+  const [record] = first.conclusions
+  assert.equal(record.topicId, 'desk')
+  assert.equal(record.authorId, 'other')
+  assert.equal(record.text, '先约五位真实用户聊聊再推广')
+  assert.equal(typeof record.id, 'string')
+  assert.ok(record.createdAt > 0)
+  await act(other, 'conclusion', { entryId: 'desk', text: '试运行两周后复盘转化数据' })
+  const second = await state(other)
+  assert.deepEqual(
+    second.conclusions.map((item) => item.text),
+    ['先约五位真实用户聊聊再推广', '试运行两周后复盘转化数据'],
+  )
+  assert.equal(find(second, 'desk').conclusion.text, '试运行两周后复盘转化数据')
+  assert.equal(find(second, 'desk').conclusionCount, 2)
+})
+
+test('管理员可管理任意话题的结论，非作者成员无权操作', async (t) => {
+  const { demo, act, state } = await start(t)
+  const admin = await demo('admin')
+  const member = await demo('member')
+  const saved = await act(admin, 'conclusion', { entryId: 'desk', text: '已汇总进资源清单，供后续参考' })
+  const topic = find(saved.state, 'desk')
+  assert.equal(topic.conclusion.text, '已汇总进资源清单，供后续参考')
+  assert.equal(topic.conclusion.authorId, 'admin')
+  assert.match((await act(member, 'conclusion', { entryId: 'desk', text: '蹭一条结论' }, 403)).error, /无权/)
+  assert.equal(find(await state(member), 'desk').conclusion.text, '已汇总进资源清单，供后续参考')
+})
+
+test('只有话题可以设置结论', async (t) => {
+  const { demo, act } = await start(t)
+  const member = await demo('member')
+  for (const entryId of ['lake', 'beans']) {
+    assert.match((await act(member, 'conclusion', { entryId, text: '记录一下' }, 400)).error, /只有话题/)
+  }
+})
+
+test('结论的入参校验，边界长度与空白处理', async (t) => {
+  const { demo, act, state } = await start(t)
+  const member = await demo('member')
+  const { entryId } = await act(member, 'create', { ...note, kind: 'topic', title: '共读书架启动' })
+  const conclusion = (text, expected) => act(member, 'conclusion', { entryId, text }, expected)
+  assert.match((await conclusion('', 400)).error, /请填写结论/)
+  assert.match((await conclusion('   ', 400)).error, /请填写结论/)
+  assert.match((await conclusion('甲'.repeat(301), 400)).error, /最多 300 个字/)
+  assert.match((await conclusion('结论里混入\0字符', 400)).error, /格式不正确/)
+  const padded = await conclusion('  先从小范围试点开始  ')
+  assert.equal(find(padded.state, entryId).conclusion.text, '先从小范围试点开始')
+  await conclusion('乙'.repeat(300))
+  const current = await state(member)
+  assert.equal(find(current, entryId).conclusionCount, 2)
+  assert.equal(find(current, entryId).conclusion.text, '乙'.repeat(300))
+})
+
+test('删除话题时结论记录随外键级联清理', async (t) => {
+  const { demo, act, state } = await start(t)
+  const member = await demo('member')
+  const { entryId } = await act(member, 'create', { ...note, kind: 'topic', title: '周末拼桌' })
+  await act(member, 'conclusion', { entryId, text: '定在周六下午两点' })
+  assert.equal(find(await state(member), entryId).conclusionCount, 1)
+  await act(member, 'remove', { entryId })
+  const after = await state(member)
+  assert.ok(!after.conclusions.some((item) => item.topicId === entryId))
+  assert.ok(!find(after, entryId))
+})

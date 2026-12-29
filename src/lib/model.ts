@@ -36,6 +36,13 @@ export interface EventPayment {
   createdAt: number
   updatedAt: number
 }
+export interface Conclusion {
+  id: string
+  topicId: string
+  text: string
+  authorId: string
+  createdAt: number
+}
 export const categories = ['运动户外', '兴趣生活', '技术分享', '项目合作', '邻里互助', '日常闲聊'] as const
 export interface Member {
   id: string
@@ -68,6 +75,8 @@ export interface Entry {
   feeFen?: number
   payNote?: string
   payments?: EventPayment[]
+  conclusion?: Conclusion
+  conclusionCount?: number
 }
 export interface Reply {
   id: string
@@ -158,6 +167,7 @@ export interface Snapshot {
   entries: Entry[]
   listings: Listing[]
   comments: Reply[]
+  conclusions: Conclusion[]
   notices: Notice[]
   announcement: string
   reports: Report[]
