@@ -2,6 +2,24 @@
 import { onUnmounted, ref, watch } from 'vue'
 import { act, now, toast } from '@/lib/store'
 import DnIcon from '@/components/Icon.vue'
+// #ifdef MP-WEIXIN
+import { scanAccess } from '@/lib/identity'
+import WechatBinding from '@/components/WechatBinding.vue'
+
+const scanning = ref(false)
+async function scan() {
+  if (scanning.value || busy.value) return
+  scanning.value = true
+  clearCode()
+  try {
+    await scanAccess()
+  } catch (reason) {
+    if (!disposed) toast(reason instanceof Error ? reason.message : '扫码失败，请重试')
+  } finally {
+    scanning.value = false
+  }
+}
+// #endif
 // #ifdef H5
 import { useDesktop } from '@/lib/webLayout'
 import WebIcon from '@/components/web/WebIcon.vue'
@@ -57,6 +75,18 @@ function copy() {
 
 <template>
   <view class="panel device">
+    <!-- #ifdef MP-WEIXIN -->
+    <WechatBinding />
+    <view class="scan-section">
+      <button class="between device-scan" :disabled="scanning || busy" @tap="scan">
+        扫码登录电脑
+        <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
+      </button>
+      <view class="device-info">
+        扫描电脑网页上的登录二维码，核对数字后再确认。请勿扫描他人发来的登录码。
+      </view>
+    </view>
+    <!-- #endif -->
     <button
       class="between device-generate"
       role="button"
@@ -73,7 +103,13 @@ function copy() {
       <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
     </button>
     <view class="device-info">
-      在网页或微信小程序中选择「成员登录」，输入这里生成的一次性登录码，即可使用同一账号。本机将保持登录。
+      在新设备上选择「已有账号」，输入这里生成的一次性登录码。本机将保持登录。
+      <!-- #ifdef H5 -->
+      <view v-if="!desktop">
+        已在微信内登录本页？打开微信「扫一扫」，对准电脑登录二维码，核对数字后确认。
+      </view>
+      <view v-else>登录小程序后，可在「我的」绑定微信。</view>
+      <!-- #endif -->
     </view>
     <template v-if="code">
       <view class="between issued">
@@ -140,6 +176,18 @@ function copy() {
   color: #365e4b;
 }
 /* #ifdef MP-WEIXIN */
+.scan-section {
+  padding: 12rpx 0 24rpx;
+  margin-bottom: 12rpx;
+  border-bottom: 1px solid #e6ede8;
+}
+.device-scan {
+  color: #167450;
+  font-weight: 600;
+  width: 100%;
+  font-size: 32rpx;
+  min-height: 88rpx;
+}
 .device-generate,
 .device-copy {
   min-height: 88rpx;

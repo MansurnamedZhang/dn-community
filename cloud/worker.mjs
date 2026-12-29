@@ -12,6 +12,8 @@ import { database } from './sql.mjs'
 import { checkSource } from './source.mjs'
 import { handleAgent } from './agent.mjs'
 import { chatRequest } from '../server/chat.mjs'
+import { identityAction } from '../server/identity.mjs'
+import { enabled as wechatEnabled, wechatIdentity } from './wechat-login.mjs'
 
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -188,8 +190,34 @@ export class CommunityHub extends DurableObject {
         // Bound parsing work, including malformed requests. Normal actions and
         // chat operations retain separate, tighter limits below.
         this.limit(request, 'action-body', 1500, actor.id)
-      } else this.limit(request, 'login', 100)
+      } else this.limit(request, 'login-body', 2400)
       const data = await inputBody(request, path === '/api/login' ? 4096 : imageBodyLimit)
+      if (data.type === 'identity') {
+        const { op } = data
+        const polling = op === 'pairPoll' || op === 'venuePoll'
+        const adminRead = op === 'venueList' || op === 'venueShow' || op === 'profile'
+        this.limit(
+          request,
+          polling ? 'identity-poll' : adminRead ? 'identity-read' : 'identity-write',
+          polling ? 2100 : adminRead ? 240 : 180,
+          actor?.id,
+        )
+        const mp = request.headers.get('X-DN-Client') === 'weixin'
+        const enabled = wechatEnabled(this.env)
+        let identityHash = null
+        if (['wxLogin', 'wxBind', 'wxUnbind'].includes(op) || (op === 'venueJoin' && mp && enabled)) {
+          check(mp, '请在微信小程序中操作', 403)
+          check((op === 'wxBind' || op === 'wxUnbind') === !!actor, '身份操作入口无效', 403)
+          identityHash = await wechatIdentity(this.env, data.wxCode)
+        }
+        const result = sql.transaction(() =>
+          identityAction(sql, auth, data, { memberRoute: !!actor, wechatEnabled: enabled, identityHash }),
+        )
+        if (!result.state) return json(result)
+        if (op === 'venueJoin' || op === 'venuePoll') this.invalidate()
+        return this.snapshot(result, request)
+      }
+      if (!actor) this.limit(request, 'login', 100)
       if (actor && data.type === 'chat') {
         // The whole community can share one Wi-Fi network or WeChat gateway.
         if (data.op === 'list') this.limit(request, 'chat-list', 360, actor.id)

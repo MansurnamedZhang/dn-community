@@ -1,12 +1,15 @@
 <template>
-  <view class="gate" :class="{ shared: isShared }">
-    <view class="row brand">
+  <view class="gate" :class="{ shared: isShared, embedded }">
+    <!-- #ifdef MP-WEIXIN -->
+    <view v-if="isShared && !embedded" :style="{ height: brandTop + 'px' }" />
+    <!-- #endif -->
+    <view v-if="!embedded" class="row brand">
       <image class="brand-img" src="/static/art/mark.png" />
       杭州创营
       <text class="brand-subtitle">OPC 社区</text>
     </view>
     <view class="panel entrance">
-      <image src="/static/art/lake.png" mode="aspectFill" class="gate-image" />
+      <image v-if="!embedded" src="/static/art/lake.png" mode="aspectFill" class="gate-image" />
       <view v-if="shareLabel && phase === 'login'" class="share-intro">
         <view class="share-head">
           朋友分享了{{
@@ -19,7 +22,7 @@
                   : '一条动态'
           }}
         </view>
-        <view class="share-gate-hint">仅社区成员可见。登录或凭邀请码加入后，将自动打开原内容。</view>
+        <view class="share-gate-hint">仅社区成员可见。登录或加入社区后，将自动打开原内容。</view>
       </view>
       <view v-if="phase === 'init'" class="empty">正在打开社区…</view>
       <view v-else-if="phase === 'offline'" class="access">
@@ -35,12 +38,35 @@
         <button class="primary" @tap="refresh()">刷新成员状态</button>
         <button class="secondary" @tap="logout()">{{ isShared ? '退出登录' : '切换身份' }}</button>
       </view>
+      <!-- #ifdef H5 -->
+      <BrowserLogin v-else-if="isShared && pairing && !embedded" class="access" @close="pairing = false" />
+      <!-- #endif -->
       <view v-else class="access">
         <template v-if="isShared">
           <!-- #ifdef H5 -->
-          <view v-if="!shareLabel" class="welcome">欢迎来到杭州创营</view>
+          <view v-if="!shareLabel && !embedded" class="welcome">
+            {{ returning ? '欢迎回到杭州创营' : '欢迎来到杭州创营' }}
+          </view>
           <!-- #endif -->
-          <view class="row modes">
+          <view v-if="applications.length" class="pending-list">
+            <button
+              v-for="(application, index) in applications"
+              :key="application.path"
+              class="between pending-application"
+              role="button"
+              tabindex="0"
+              @tap="openApplication(application.path)"
+              @keydown.enter.prevent="openApplication(application.path)"
+              @keydown.space.prevent="openApplication(application.path)"
+            >
+              <text class="application-title">
+                查看入驻申请{{ applications.length > 1 ? ' ' + (index + 1) + '/' + applications.length : '' }}
+                <text v-if="application.label" class="application-label">{{ application.label }}</text>
+              </text>
+              <DnIcon name="arrow-right" color="green" :size="34" aria-hidden="true" />
+            </button>
+          </view>
+          <view v-if="!embedded" class="row modes">
             <button
               class="join-mode"
               role="button"
@@ -52,7 +78,7 @@
               @keydown.enter.prevent="setMode(false)"
               @keydown.space.prevent="setMode(false)"
             >
-              受邀加入
+              首次入驻
             </button>
             <button
               class="login-mode"
@@ -65,15 +91,63 @@
               @keydown.enter.prevent="setMode(true)"
               @keydown.space.prevent="setMode(true)"
             >
-              成员登录
+              已有账号
             </button>
           </view>
-          <view class="info">
-            {{
-              returning
-                ? '在已登录的网页或小程序中，点「我的」→「在另一台设备登录」生成一次性登录码。请在 10 分钟内输入，原设备保持登录。若已全部退出，请联系管理员。'
-                : '首次加入请向管理员领取一次性邀请码。已有账号请选「成员登录」，无需重新注册。'
-            }}
+          <!-- #ifdef H5 -->
+          <view v-if="!returning" class="onsite">
+            <view class="row onsite-title">
+              <WebIcon name="map-pin" :size="18" />
+              现场扫码入驻
+            </view>
+            <view>打开微信「扫一扫」，对准前台二维码进入网页版。在小程序里，请点「扫码入驻」再扫描。</view>
+            <view class="onsite-note">动态码可直接加入，纸质码需提交申请，等待审核。</view>
+          </view>
+          <button
+            v-if="desktop && !embedded"
+            class="primary pair-start"
+            v-bind="keyboardButton"
+            :disabled="busy"
+            @tap="pairing = true"
+          >
+            <WebIcon name="monitor-smartphone" :size="19" />
+            {{ returning ? '扫码登录' : '已入驻？扫码登录' }}
+            <WebIcon name="chevron-right" :size="16" />
+          </button>
+          <button
+            v-else-if="!returning"
+            class="row mobile-recover"
+            v-bind="keyboardButton"
+            :disabled="busy"
+            @tap="setMode(true)"
+          >
+            已有账号？用登录码找回
+            <WebIcon name="chevron-right" :size="16" />
+          </button>
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
+          <button v-if="!returning" class="primary gate-scan" :disabled="busy" @tap="scan">
+            <view class="scan-symbol" aria-hidden="true" />
+            扫码入驻
+          </button>
+          <view v-if="!returning" class="method-hint">
+            前台动态码可直接加入，纸质码需提交申请，等待审核。
+          </view>
+          <button
+            :class="returning ? 'primary' : 'quick-wechat'"
+            class="gate-wechat"
+            :disabled="busy"
+            @tap="useWechat"
+          >
+            {{ returning ? '微信登录' : '已有账号？微信登录' }}
+          </button>
+          <view v-if="returning" class="method-hint">使用已绑定的微信，登录原来的社区账号。</view>
+          <!-- #endif -->
+          <view class="method-divider">
+            {{ returning ? (codeFirst ? '用登录码找回原账号' : '或使用登录码') : '或使用邀请码' }}
+          </view>
+          <view v-if="returning" class="info">
+            在已登录设备上，点「我的」→「在另一台设备登录」，生成登录码。若已全部退出，请联系管理员。
           </view>
         </template>
         <template v-else>
@@ -107,7 +181,8 @@
         />
         <view v-if="error" class="gate-error" role="alert">{{ error }}</view>
         <button
-          class="primary gate-submit"
+          class="gate-submit"
+          :class="isShared && !codeFirst ? 'secondary' : 'primary'"
           role="button"
           tabindex="0"
           :disabled="busy"
@@ -115,7 +190,7 @@
           @keydown.enter.prevent="enter()"
           @keydown.space.prevent="enter()"
         >
-          {{ isShared && busy ? '请稍候…' : returning ? '登录' : '加入社区' }}
+          {{ isShared && busy ? '请稍候…' : returning ? (isShared ? '使用登录码登录' : '登录') : '加入社区' }}
         </button>
         <template v-if="!isShared">
           <button class="switch-mode" @tap="setMode(!returning)">
@@ -131,36 +206,103 @@
       </view>
     </view>
     <!-- #ifdef H5 -->
-    <InstallGuide v-if="isShared" />
+    <InstallGuide v-if="isShared && !embedded" />
     <!-- #endif -->
   </view>
 </template>
 <script setup lang="ts">
-import { ref } from 'vue'
-import { isShared, phase, login, logout, refresh, toast } from '@/lib/store'
+import { computed, ref, watch } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import { go, isShared, now, phase, login, logout, refresh, toast } from '@/lib/store'
+import { hasPriorLogin, pendingPaths } from '@/lib/identity'
+import DnIcon from '@/components/Icon.vue'
+// #ifdef MP-WEIXIN
+import { scanAccess, wechatLogin } from '@/lib/identity'
+// The home screen uses a custom navigation bar. Align its logo with the native capsule.
+const brandTop = Math.max(24, uni.getMenuButtonBoundingClientRect()?.top || 48)
+// #endif
 // #ifdef H5
 import InstallGuide from '@/components/InstallGuide.vue'
+import BrowserLogin from '@/components/BrowserLogin.vue'
+import WebIcon from '@/components/web/WebIcon.vue'
+import { keyboardButton, useDesktop } from '@/lib/webLayout'
+const desktop = useDesktop()
+const pairing = ref(false)
+watch(desktop, (wide) => {
+  if (!wide) pairing.value = false
+})
 // #endif
-defineProps<{ shareLabel?: string }>()
+const props = defineProps<{ shareLabel?: string; embedded?: boolean }>()
+const codeFirst = computed(() => {
+  // #ifdef H5
+  return !desktop.value || props.embedded
+  // #endif
+  // #ifdef MP-WEIXIN
+  return false
+  // #endif
+})
+const applications = ref<ReturnType<typeof pendingPaths>>([])
+function updateApplications() {
+  applications.value = isShared.value && !props.embedded && phase.value === 'login' ? pendingPaths() : []
+}
+watch([phase, now], updateApplications, { immediate: true })
+onShow(updateApplications)
+function openApplication(path: string) {
+  updateApplications()
+  if (applications.value.some((item) => item.path === path)) go(path)
+  else toast('申请记录已过期，请重新扫码')
+}
 const roles = [
   { key: 'member', name: '林沐' },
   { key: 'other', name: '阿川' },
   { key: 'admin', name: '管理员' },
 ]
-const returning = ref(false),
+const returning = ref(Boolean(props.embedded || (isShared.value && hasPriorLogin()))),
   code = ref(''),
   name = ref(''),
   error = ref(''),
   busy = ref(false)
+// On an expired session the prior-login flag may only be set after Gate mounts.
+// Read it when entering login, never on a clock tick or an application refresh.
+watch(phase, (next) => {
+  if (next === 'login' && isShared.value && hasPriorLogin()) setMode(true)
+})
 function clearError() {
   error.value = ''
 }
 function setMode(loginMode: boolean) {
-  if (busy.value || returning.value === loginMode) return
+  if (props.embedded || busy.value || returning.value === loginMode) return
   returning.value = loginMode
   code.value = ''
   clearError()
 }
+// #ifdef MP-WEIXIN
+async function scan() {
+  if (busy.value) return
+  busy.value = true
+  clearError()
+  try {
+    await scanAccess()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '扫码失败，请重试。'
+  } finally {
+    busy.value = false
+  }
+}
+async function useWechat() {
+  if (busy.value) return
+  setMode(true)
+  busy.value = true
+  clearError()
+  try {
+    if (!(await wechatLogin())) error.value = '此微信还未绑定。请用登录码找回原账号，再到「我的」绑定微信。'
+  } catch (reason) {
+    error.value = (reason instanceof Error ? reason.message : '微信登录暂不可用') + '，也可以使用登录码。'
+  } finally {
+    busy.value = false
+  }
+}
+// #endif
 async function enter(demo?: string) {
   if (busy.value) return
   const invite = code.value.trim()
@@ -257,7 +399,61 @@ async function enter(demo?: string) {
   min-height: 76rpx;
   font-size: 26rpx;
 }
+.method-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: #63756c;
+  margin: 18px 0 4px;
+}
+.method-divider::before,
+.method-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #e2eae4;
+}
+.shared .gate-submit.secondary {
+  color: #126b50;
+  background: #e8f3ec;
+}
+.pending-list {
+  max-height: 180px;
+  overflow-y: auto;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pending-application {
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: #e8f3ec;
+  color: #126b50;
+  font-size: 15px;
+  font-weight: 600;
+  gap: 8px;
+}
+.application-title {
+  min-width: 0;
+  text-align: left;
+  padding: 9px 0;
+}
+.application-label {
+  display: block;
+  word-break: break-all;
+  font-size: 13px;
+  font-weight: 400;
+  color: #42634e;
+}
 /* #ifdef MP-WEIXIN */
+.gate.shared {
+  padding-top: 0;
+}
 .shared .brand {
   margin-bottom: 28rpx;
 }
@@ -266,6 +462,52 @@ async function enter(demo?: string) {
 }
 .shared .access {
   padding: 32rpx;
+}
+.shared .primary,
+.shared .secondary {
+  border-radius: 20rpx;
+  min-height: 92rpx;
+}
+.shared .gate-scan,
+.shared .gate-wechat.primary {
+  margin-top: 30rpx;
+  background: #126b50;
+  font-size: 32rpx;
+}
+.scan-symbol {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36rpx;
+  height: 36rpx;
+  border: 3rpx solid white;
+  border-radius: 9rpx;
+}
+.scan-symbol::before {
+  content: '';
+  width: 42rpx;
+  flex: none;
+  height: 3rpx;
+  background: white;
+  box-shadow:
+    0 -4rpx 0 #126b50,
+    0 4rpx 0 #126b50;
+}
+.quick-wechat {
+  line-height: 84rpx;
+  color: #126b50;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+.method-hint {
+  font-size: 25rpx;
+  color: #526a5d;
+  text-align: center;
+  margin-top: 14rpx;
+}
+.method-divider {
+  font-size: 26rpx;
+  margin-top: 28rpx;
 }
 .modes {
   padding: 8rpx;
@@ -303,6 +545,58 @@ async function enter(demo?: string) {
 }
 /* #endif */
 /* #ifdef H5 */
+.onsite {
+  margin-top: 18px;
+  color: #50675c;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.onsite-title {
+  gap: 6px;
+  margin-bottom: 4px;
+  font-weight: 650;
+  font-size: 16px;
+  color: #173e30;
+}
+.onsite-note {
+  margin-top: 4px;
+}
+.mobile-recover {
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  font-size: 15px;
+  color: #126b50;
+  font-weight: 600;
+  margin-top: 8px;
+  background: #e8f3ec;
+  border-radius: 10px;
+}
+.shared .pair-start {
+  gap: 8px;
+  padding: 0 8px;
+  background: #126b50;
+}
+.shared .primary,
+.shared .gate-submit {
+  min-height: 48px;
+  border-radius: 11px;
+  font-size: 16px;
+  margin-top: 14px;
+}
+.shared .gate-submit.secondary:hover {
+  background: #dcf0e4;
+}
+.shared .share-intro {
+  padding: 18px 20px 0;
+}
+.shared .share-head {
+  font-size: 19px;
+}
+.shared .share-gate-hint {
+  font-size: 14px;
+  margin-top: 6px;
+}
 .welcome {
   display: none;
 }
@@ -364,7 +658,7 @@ async function enter(demo?: string) {
 .shared .info {
   color: #586961;
   font-size: 14px;
-  padding: 16px 0 2px;
+  padding: 6px 0 2px;
 }
 .shared .field {
   font-size: 16px;
@@ -383,11 +677,6 @@ async function enter(demo?: string) {
   font-size: 14px;
   margin-top: 10px;
 }
-.shared .primary {
-  font-size: 16px;
-  min-height: 48px;
-  margin-top: 18px;
-}
 @media screen and (max-height: 650px) {
   .gate.shared {
     padding-top: calc(12px + env(safe-area-inset-top));
@@ -397,6 +686,9 @@ async function enter(demo?: string) {
   }
   .shared .access {
     padding: 16px;
+  }
+  .shared .gate-image {
+    height: 84px;
   }
 }
 @media screen and (min-width: 860px) {
@@ -445,7 +737,7 @@ async function enter(demo?: string) {
     align-self: end;
     gap: 10px;
     font-size: 21px;
-    margin: 40px auto 30px;
+    margin: 30px auto 20px;
   }
   .gate .brand-img,
   .gate.shared .brand-img {
@@ -462,6 +754,9 @@ async function enter(demo?: string) {
   }
   .gate .gate-image {
     display: none;
+  }
+  .shared .share-intro {
+    padding: 0 0 18px;
   }
   .gate .welcome {
     display: block;
@@ -480,7 +775,7 @@ async function enter(demo?: string) {
     font-size: 14px;
     line-height: 1.8;
     color: #61716a;
-    padding: 16px 0 4px;
+    padding: 8px 0 4px;
   }
   .gate .field {
     background: #f9fbfa;
@@ -489,7 +784,7 @@ async function enter(demo?: string) {
     font-size: 15px;
   }
   .gate .primary {
-    margin-top: 22px;
+    margin-top: 16px;
     height: 48px;
     background: #126b50;
     border-radius: 11px;
@@ -500,8 +795,37 @@ async function enter(demo?: string) {
   }
   .gate :deep(.install-guide) {
     align-self: start;
-    padding-bottom: 40px;
+    padding-bottom: 24px;
   }
+}
+/* #endif */
+.gate.embedded {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+}
+.gate.embedded::before {
+  display: none;
+}
+.gate.embedded .entrance {
+  width: 100%;
+  margin: 0 auto;
+  box-shadow: none;
+}
+.gate.embedded .access {
+  padding: 0;
+}
+.embedded .method-divider,
+.embedded .gate-wechat.primary {
+  margin-top: 0;
+}
+/* #ifdef MP-WEIXIN */
+.embedded .method-divider {
+  margin-top: 28rpx;
 }
 /* #endif */
 </style>

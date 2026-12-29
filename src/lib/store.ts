@@ -4,6 +4,9 @@ import { dateBadge } from './presentation'
 import { createLiveSync } from './live'
 import { resumeShare } from './shareTarget'
 import { clearImageCache, syncImageCache } from './imageCache'
+// #ifdef H5
+import { browserLogin } from './loginLock'
+// #endif
 
 export const isShared = ref(import.meta.env.VITE_DN_MODE === 'shared')
 export const syncStatus = ref<'connecting' | 'live' | 'offline'>('connecting')
@@ -25,6 +28,12 @@ export const isHttpsOnly = httpsOnly
 export const apiBase = base
 // A build pointed at a different site must never reuse the previous site's bearer token.
 const SESSION = isShared.value ? 'dn-hz-shared-session-v1' + (base ? ':' + base : '') : 'dn-hz-session-v1'
+export const pendingKey = 'dn-venue-pending:' + base
+function clearApplications() {
+  uni.removeStorageSync(pendingKey)
+  uni.removeStorageSync(pendingKey + ':device')
+}
+let manualLogin = false
 const emptyMember: Member = {
   id: '',
   name: '社区成员',
@@ -269,6 +278,8 @@ function clearSession() {
   phase.value = 'login'
 }
 export function logout() {
+  clearApplications()
+  if (isShared.value) uni.setStorageSync('dn-explicit-logout', true)
   if (token)
     uni.request({
       url: base + '/api/logout',
@@ -297,7 +308,12 @@ function returnToGate() {
     // the target there during sign-in and on an expired session.
     const page = pages[pages.length - 1] as { route?: string; options?: Record<string, unknown> } | undefined
     const current = page?.route
-    if (current === 'pages/index' || current === 'pages/share' || state.me.active) {
+    if (
+      current === 'pages/index' ||
+      current === 'pages/share' ||
+      current === 'pages/access' ||
+      state.me.active
+    ) {
       gatePending = false
       return
     }
@@ -315,7 +331,61 @@ function returnToGate() {
   setTimeout(redirect, 0)
 }
 
-function request(path: string, data?: Record<string, unknown>) {
+// Identity queries reuse the two gateway routes but do not replace the community
+// snapshot. Only a successful exchange may turn a ticket into a session.
+export async function identityRpc(
+  op: string,
+  fields: Record<string, unknown>,
+  current?: () => boolean,
+): Promise<unknown> {
+  if (!isShared.value) throw new Error('请在共享社区使用')
+  const guest = [
+    'pairStart',
+    'pairPoll',
+    'wxLogin',
+    'venueInspect',
+    'venueJoin',
+    'venuePoll',
+    'capabilities',
+  ].includes(op)
+  if (!guest && (!token || !state.me.active)) throw new Error('请先登录社区')
+  if (guest && manualLogin) throw new Error('正在登录，请稍候')
+  if (guest && (token || uni.getStorageSync(SESSION)) && op !== 'capabilities')
+    throw new Error('本机已登录，请勿重复入驻')
+  const reply = await request(guest ? 'login' : 'action', { ...fields, type: 'identity', op }, { current })
+  const { token: _credential, state: _snapshot, ...result } = reply
+  return result
+}
+
+function mayExchangeSession(automatic: boolean) {
+  // An explicit device-code switch from an already loaded account is valid.
+  // A guest exchange must never overwrite an existing or just-synced session.
+  if (String(uni.getStorageSync(SESSION) || '') !== token) return false
+  return !token || (!automatic && phase.value === 'ready' && state.me.active)
+}
+
+function request(path: string, data?: Record<string, unknown>, identity?: { current?: () => boolean }) {
+  // Serialize session-issuing requests across tabs before consuming a
+  // single-use login code or admission. Recheck after waiting for the lock.
+  const exchange =
+    isShared.value &&
+    path === 'login' &&
+    (!identity || ['pairPoll', 'venueJoin', 'venuePoll', 'wxLogin'].includes(String(data?.op)))
+  const generation = epoch
+  const send = () => {
+    if (generation !== epoch || (identity?.current && !identity.current()))
+      return Promise.reject<Result>(new Error('当前身份已切换'))
+    if (exchange && !mayExchangeSession(!!identity))
+      return Promise.reject<Result>(new Error('本机已登录，请勿重复登录'))
+    return sendRequest(path, data, identity)
+  }
+  // #ifdef H5
+  if (exchange && typeof navigator !== 'undefined') return browserLogin(SESSION, send)
+  // #endif
+  return send()
+}
+
+function sendRequest(path: string, data?: Record<string, unknown>, identity?: { current?: () => boolean }) {
   const generation = epoch
   const seq = ++sequence
   return new Promise<Result>((resolve, reject) => {
@@ -330,7 +400,7 @@ function request(path: string, data?: Record<string, unknown>) {
       },
       data,
       success(res) {
-        if (generation !== epoch) {
+        if (generation !== epoch || (identity?.current && !identity.current())) {
           reject(new Error('当前身份已切换'))
           return
         }
@@ -339,18 +409,37 @@ function request(path: string, data?: Record<string, unknown>) {
           clearSession()
           returnToGate()
         }
+        if (identity && res.statusCode === 200 && result && !result.state && !result.token) {
+          if ((result as Result & { status?: string }).status === 'joined')
+            reject(new Error('未取得登录凭据，请重新登录'))
+          else resolve(result)
+          return
+        }
         if (res.statusCode >= 400 || !result?.state?.me) {
-          reject(new Error(result?.error || '社区服务响应异常'))
+          reject(Object.assign(new Error(result?.error || '社区服务响应异常'), { status: res.statusCode }))
           return
         }
         if (path === 'login') {
           if (!result.token) return reject(new Error('登录失败'))
+          // Cover webviews without Web Locks and delayed storage events.
+          if (isShared.value && !mayExchangeSession(!!identity))
+            return reject(new Error('本机已登录，请勿重复登录'))
           // Invalidate reads started during sign-in. Reactive consumers of the
           // new member must already have that member's token, even in this tick.
+          try {
+            uni.setStorageSync(SESSION, result.token)
+          } catch {
+            reject(new Error('无法保存账号，请检查本机存储空间后重试'))
+            return
+          }
           epoch++
           refreshing = undefined
           token = result.token
-          uni.setStorageSync(SESSION, token)
+          if (isShared.value) {
+            clearApplications()
+            uni.setStorageSync('dn-had-member', true)
+            uni.removeStorageSync('dn-explicit-logout')
+          }
           uni.removeStorageSync('dn-choose-identity')
         }
         if (path === 'login' || seq >= applied) {
@@ -386,6 +475,8 @@ function request(path: string, data?: Record<string, unknown>) {
           }
           syncPhotos(next)
           Object.assign(state, next)
+          if (isShared.value && !uni.getStorageSync('dn-had-member'))
+            uni.setStorageSync('dn-had-member', true)
           phase.value = 'ready'
           now.value = Date.now()
           setForeground(visible)
@@ -413,6 +504,9 @@ function fail(error: unknown) {
   toast(error instanceof Error ? error.message : '加载失败，请稍后重试')
 }
 export async function login(params: Record<string, unknown>) {
+  if (manualLogin) return false
+  if (isShared.value && token && phase.value !== 'ready') return refresh()
+  manualLogin = true
   try {
     epoch++
     await request('login', params)
@@ -421,8 +515,29 @@ export async function login(params: Record<string, unknown>) {
     if (phase.value === 'init') phase.value = 'offline'
     fail(error)
     return false
+  } finally {
+    manualLogin = false
   }
 }
+// #ifdef H5
+if (isShared.value && typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== SESSION && event.key !== null) return
+    const next = String(uni.getStorageSync(SESSION) || '')
+    if (next === token) return
+    if (token) {
+      // Do not carry open chats and drafts over to a different account.
+      clearSession()
+      window.location.reload()
+      return
+    }
+    epoch++
+    token = next
+    refreshing = undefined
+    void refresh()
+  })
+}
+// #endif
 export function act(type: string, params: Record<string, unknown> = {}): Promise<Result | null> {
   // Serialize mutations. A later poll must not overtake a slow image upload.
   const generation = epoch

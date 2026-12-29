@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { onHide, onShow } from '@dcloudio/uni-app'
 import {
   act,
   back,
@@ -17,6 +18,7 @@ import {
 import type { Member, Report } from '@/lib/model'
 import { badgeLabel } from '@/lib/memberBadges'
 import AdminEvents from '@/components/AdminEvents.vue'
+import AdmissionDesk from '@/components/AdmissionDesk.vue'
 import Avatar from '@/components/Avatar.vue'
 import BadgeEditor from '@/components/BadgeEditor.vue'
 import DnIcon from '@/components/Icon.vue'
@@ -28,13 +30,36 @@ import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 
 const desktop = useDesktop()
-const icons = ['users', 'megaphone', 'flag', 'calendar-days']
+const icons = ['users', 'megaphone', 'flag', 'calendar-days', 'monitor-smartphone']
 const status = ref('全部')
 // #endif
 
 const allowed = computed(() => state.me.active && state.me.role === 'admin')
 const tab = ref('成员管理')
-const tabs = ['成员管理', '社区公告', '举报处理', '活动管理']
+const tabs = computed(() => [
+  '成员管理',
+  '社区公告',
+  '举报处理',
+  '活动管理',
+  ...(isShared.value ? ['现场入驻'] : []),
+])
+const visible = ref(true)
+onHide(() => (visible.value = false))
+onShow(() => (visible.value = true))
+// #ifdef H5
+const foreground = ref(!document.hidden)
+function visibilityChange() {
+  foreground.value = !document.hidden
+}
+document.addEventListener('visibilitychange', visibilityChange)
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', visibilityChange))
+// #endif
+const showDesk = computed(() => {
+  // #ifdef H5
+  if (!foreground.value) return false
+  // #endif
+  return isShared.value && visible.value
+})
 const search = ref('')
 const invite = ref('')
 const loginCode = ref<{ memberId: string; code: string; expires: number }>()
@@ -72,6 +97,7 @@ watch(editingUser, (user) => {
 watch(
   () => state.me.id,
   () => {
+    if (tab.value === '现场入驻') tab.value = '成员管理'
     invite.value = ''
     loginCode.value = undefined
     announcement.value = state.announcement
@@ -155,7 +181,7 @@ async function updateBadge(memberId: string, badge: NonNullable<Member['badge']>
 async function generateLoginCode(user: Member) {
   if (!canReissue(user) || pending.value) return
   const message = isShared.value
-    ? '新码 10 分钟内有效，会替换旧恢复码。成员使用后，其他设备将退出该账号。'
+    ? '新码 10 分钟内有效，会替换旧恢复码。使用后，其他设备将退出该账号，原微信绑定和 Agent 授权也会解除。'
     : '新码会替换旧码，成员使用后其他设备将退出该账号。'
   if (
     !(await confirm(
@@ -240,7 +266,7 @@ async function resolve(report: Report, remove: boolean) {
   <PageBar title="社区管理" />
   <!-- #endif -->
   <view v-if="allowed" class="page admin">
-    <view class="row tabs">
+    <view class="row tabs" :class="{ shared: isShared }">
       <view
         v-for="(label, index) in tabs"
         :key="label"
@@ -418,6 +444,10 @@ async function resolve(report: Report, remove: boolean) {
 
     <AdminEvents v-else-if="tab === '活动管理'" />
 
+    <template v-else-if="tab === '现场入驻'">
+      <AdmissionDesk v-if="isShared" :key="state.me.id" :visible="showDesk" />
+    </template>
+
     <template v-else>
       <view v-if="!state.reports.length" class="panel empty reports">
         <!-- #ifdef H5 -->
@@ -490,6 +520,25 @@ async function resolve(report: Report, remove: boolean) {
   margin-left: 6rpx;
   font-size: 24rpx;
   color: #b8483d;
+}
+@media screen and (max-width: 959px) {
+  .shared .tab {
+    position: relative;
+    font-size: 25rpx;
+    min-width: 0;
+  }
+  .shared .counter {
+    position: absolute;
+    top: -9rpx;
+    right: -5rpx;
+    z-index: 1;
+    border-radius: 18rpx;
+    padding: 0 7rpx;
+    line-height: 28rpx;
+    font-size: 20rpx;
+    background: #b8483d;
+    color: #fff;
+  }
 }
 .block {
   margin-bottom: 24rpx;

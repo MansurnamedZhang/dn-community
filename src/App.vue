@@ -4,6 +4,7 @@ import { refresh, now, phase, isShared, setForeground, state } from './lib/store
 // #ifdef MP-WEIXIN
 import { onLaunch } from '@dcloudio/uni-app'
 import { cleanupWeixinImages } from './lib/weixinImage'
+import { restoreWechat } from './lib/identity'
 onLaunch(() => cleanupWeixinImages())
 // #endif
 
@@ -11,7 +12,12 @@ let interval: ReturnType<typeof setInterval> | undefined
 onShow(() => {
   setForeground(true)
   now.value = Date.now()
+  // #ifdef MP-WEIXIN
+  void refresh().then(() => restoreWechat())
+  // #endif
+  // #ifdef H5
   void refresh()
+  // #endif
   clearInterval(interval)
   interval = setInterval(() => {
     now.value = Date.now()

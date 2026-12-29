@@ -1,0 +1,208 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onHide, onShow } from '@dcloudio/uni-app'
+import { accessUrl, identityRequest } from '@/lib/identity'
+import { keyboardButton } from '@/lib/webLayout'
+import AccessQr from '@/components/AccessQr.vue'
+import WebIcon from '@/components/web/WebIcon.vue'
+
+const emit = defineEmits<{ close: [] }>()
+const url = ref('')
+const pin = ref('')
+const message = ref('')
+const approved = ref(false)
+let active = true
+let visible = true
+let timer: ReturnType<typeof setTimeout> | undefined
+let resume: (() => void) | undefined
+
+function dispose() {
+  active = false
+  clearTimeout(timer)
+  resume = undefined
+}
+
+function close() {
+  dispose()
+  emit('close')
+}
+
+function pause() {
+  visible = false
+  clearTimeout(timer)
+}
+
+function show() {
+  if (visible) return
+  visible = true
+  resume?.()
+}
+
+function visibilityChanged() {
+  if (document.hidden) pause()
+  else show()
+}
+
+function finish(text: string) {
+  clearTimeout(timer)
+  resume = undefined
+  url.value = ''
+  pin.value = ''
+  message.value = text
+}
+
+async function start() {
+  if (!active || resume) return
+  message.value = ''
+  try {
+    const {
+      ticket,
+      secret,
+      pin: digits,
+      expiresAt,
+    } = await identityRequest('pairStart', {
+      device: '电脑浏览器',
+    })
+    if (!active) return
+    const link = accessUrl('pair', ticket)
+    if (!link || !secret || !digits || !expiresAt) return finish('无法生成登录二维码')
+    url.value = link
+    pin.value = digits
+    // Keep the poll secret out of the rendered QR, reactive state and error messages.
+    let polling = false
+    const current = () => active && resume === poll
+    const poll = async () => {
+      if (!current() || polling || !visible) return
+      if (Date.now() >= expiresAt) return finish('二维码已过期')
+      polling = true
+      try {
+        const { status } = await identityRequest('pairPoll', { ticket, secret }, current)
+        if (!current()) return
+        if (status === 'approved' || status === 'joined') {
+          approved.value = true
+          return finish('已确认，正在登录…')
+        }
+        if (status === 'denied') return finish('已在手机上拒绝登录')
+        if (status === 'expired') return finish('二维码已过期')
+        if (status !== 'pending') return finish('无法确认登录状态')
+      } catch {
+        if (current()) finish('暂时连不上社区')
+        return
+      } finally {
+        polling = false
+      }
+      if (visible) timer = setTimeout(poll, 2500)
+    }
+    resume = poll
+    if (visible) timer = setTimeout(poll, 2500)
+  } catch {
+    if (active) finish('暂时无法生成登录二维码')
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  return start()
+})
+onHide(pause)
+onShow(show)
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', visibilityChanged)
+  dispose()
+})
+</script>
+
+<template>
+  <view class="browser-login">
+    <view class="between pair-header">
+      扫码登录
+      <button v-bind="keyboardButton" class="row pair-close" @tap="close">
+        <WebIcon name="arrow-left" :size="16" />
+        返回
+      </button>
+    </view>
+    <view class="pair-hint">
+      在已登录的杭州创营小程序中，点「我的」→「扫码登录电脑」。如果已在微信内登录网页版，也可以直接用微信「扫一扫」。
+    </view>
+    <view v-if="url" class="pair-qr">
+      <AccessQr :value="url" />
+    </view>
+    <view v-else class="pair-state" role="status">
+      {{ message || '正在生成登录二维码…' }}
+      <button v-if="message && !approved" v-bind="keyboardButton" class="row pair-refresh" @tap="start">
+        <WebIcon name="rotate-ccw" :size="16" />
+        刷新二维码
+      </button>
+    </view>
+    <template v-if="url">
+      <view class="row pair-check">
+        核对数字
+        <text class="pair-pin">{{ pin }}</text>
+      </view>
+      <view class="pair-note">请核对手机上的数字，仅在本机登录时确认。</view>
+    </template>
+  </view>
+</template>
+
+<style scoped>
+.browser-login {
+  text-align: center;
+  color: #17392d;
+}
+.pair-header {
+  font-size: 21px;
+  font-weight: 650;
+}
+.pair-hint,
+.pair-note,
+.pair-state {
+  color: #50675c;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.pair-hint {
+  margin: 10px 0 16px;
+  text-align: left;
+}
+.pair-close,
+.pair-refresh {
+  gap: 5px;
+  min-height: 44px;
+  color: #126b50;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pair-refresh {
+  justify-content: center;
+  margin: 16px auto 0;
+  padding: 0 20px;
+  border-radius: 10px;
+  background: #e8f3ec;
+}
+.pair-qr {
+  width: min(222px, 100%);
+  margin: auto;
+  padding: 8px;
+  border: 1px solid #deebe1;
+  border-radius: 16px;
+  background: white;
+}
+.pair-state {
+  padding: 72px 0;
+}
+.pair-check {
+  justify-content: center;
+  margin: 14px 0 6px;
+  gap: 12px;
+  font-size: 14px;
+}
+.pair-pin {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.pair-note {
+  font-size: 13px;
+}
+</style>

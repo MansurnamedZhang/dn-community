@@ -6,6 +6,13 @@ server/data/
 .wrangler/
 .dev.vars*
 .private/
+# Never commit device-encrypted secrets, local WeChat settings or key exports
+*.dpapi
+*[Aa]pp[Ss]ecret*.txt
+*[Aa]pp[Ss]ecret*.json
+weixin-appid.txt
+weixin-endpoint.json
+community.json
 # Image service configuration, temporary rotations and exported cloud credentials
 community-images*.json
 dn-images.json

@@ -1,0 +1,533 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { onHide, onLoad, onReady, onShow, onUnload } from '@dcloudio/uni-app'
+import Gate from '@/components/Gate.vue'
+import DnIcon from '@/components/Icon.vue'
+import {
+  hasPriorLogin,
+  identityRequest,
+  isWeixinClient,
+  parseAccessQuery,
+  pendingClaim,
+  type IdentityReply,
+} from '@/lib/identity'
+import { isShared, phase, state } from '@/lib/store'
+// #ifdef H5
+import { keyboardButton } from '@/lib/webLayout'
+// #endif
+
+const entry = ref<ReturnType<typeof parseAccessQuery>>()
+const ready = ref(false)
+const pairing = computed(() => entry.value?.kind === 'pair')
+const member = computed(() => (phase.value === 'ready' && state.me.active ? state.me.id : ''))
+const recovering = ref(false)
+const busy = ref(false)
+const error = ref('')
+const kinds = ['常驻', '日常办公', '短期体验', '特邀嘉宾']
+const form = reactive({ name: '', kind: '', bio: '', tags: '' })
+watch(form, () => {
+  error.value = ''
+})
+const tags = computed(() => [
+  ...new Set(
+    form.tags
+      .split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ),
+])
+const info = ref<IdentityReply>()
+const outcomes = {
+  approved: ['已确认电脑登录', '请回到电脑查看登录结果。使用公共设备后，记得退出账号。'],
+  refused: ['已拒绝登录', '本次请求已取消，电脑无法再用这个二维码登录。'],
+  denied: ['申请未通过', '请联系现场工作人员核实入驻信息。'],
+  expired: ['申请已过期', '请重新扫描现场入驻码。'],
+  invalid: ['二维码无法使用', '请扫描现场入驻码或电脑登录页上的最新二维码。'],
+}
+const step = ref<
+  'loading' | 'form' | 'pair' | 'processing' | 'pending' | 'joined' | 'failed' | keyof typeof outcomes
+>('loading')
+const outcome = computed(() =>
+  step.value in outcomes ? outcomes[step.value as keyof typeof outcomes] : undefined,
+)
+let claim = ''
+let checkingSince = 0
+const slow = ref(false)
+let visible = true
+let generation = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+
+onLoad((query) => {
+  entry.value = parseAccessQuery(query)
+})
+onReady(() => {
+  ready.value = true
+})
+onHide(() => {
+  visible = false
+  clearTimeout(timer)
+})
+onShow(() => {
+  visible = true
+  resume()
+})
+onUnload(dispose)
+
+function dispose() {
+  visible = false
+  generation++
+  clearTimeout(timer)
+}
+function home() {
+  dispose()
+  uni.reLaunch({ url: '/pages/index' })
+}
+function press(event: KeyboardEvent) {
+  // #ifdef H5
+  keyboardButton.onKeydown(event)
+  // #endif
+}
+
+watch([ready, phase, member], () => {
+  if (!ready.value) return
+  clearTimeout(timer)
+  // venueJoin and venuePoll install the session before their promise resolves.
+  if (entry.value?.kind === 'join' && member.value) return
+  generation++
+  busy.value = false
+  error.value = ''
+  info.value = undefined
+  step.value = 'loading'
+  resume()
+})
+
+function resume() {
+  if (!ready.value || !visible || busy.value) return
+  if (!entry.value || !isShared.value) {
+    step.value = 'invalid'
+    return
+  }
+  if (pairing.value ? !member.value : phase.value !== 'login') return
+  if (step.value === 'loading') {
+    claim = pairing.value ? '' : pendingClaim(entry.value.ticket)
+    if (claim) step.value = 'pending'
+    else return void request(pairing.value ? 'pairInspect' : 'venueInspect', { ticket: entry.value.ticket })
+  }
+  if (step.value === 'pending' || step.value === 'processing') void request('venuePoll', { claim })
+  else if (step.value === 'pair' || step.value === 'form') checkExpiry()
+}
+
+function checkExpiry() {
+  clearTimeout(timer)
+  const left = Number(info.value?.expiresAt) - Date.now()
+  if (!(left > 0)) {
+    step.value = 'invalid'
+    return false
+  }
+  if (visible) timer = setTimeout(checkExpiry, Math.min(left, 2_000_000_000))
+  return true
+}
+
+async function request(op: string, fields: Record<string, unknown>) {
+  if (busy.value || !visible) return
+  const version = generation
+  const current = () => generation === version
+  busy.value = true
+  error.value = ''
+  clearTimeout(timer)
+  try {
+    const data = await identityRequest(op, fields, current)
+    if (!current()) return
+    if (op === 'pairDecision') {
+      if (data.status !== 'approved' && data.status !== 'denied') throw new Error('请重新核对登录状态')
+      step.value = data.status === 'approved' ? 'approved' : 'refused'
+    } else if (op === 'pairInspect') {
+      info.value = data
+      step.value =
+        data.status === 'pending' && data.device && /^\d{4}$/.test(data.pin || '') ? 'pair' : 'invalid'
+    } else if (op === 'venueInspect') {
+      info.value = data
+      claim = data.claim || ''
+      recovering.value = hasPriorLogin()
+      step.value = claim && (data.mode === 'dynamic' || data.mode === 'review') ? 'form' : 'invalid'
+    } else if (
+      data.status === 'joined' ||
+      data.status === 'processing' ||
+      data.status === 'pending' ||
+      data.status === 'denied' ||
+      data.status === 'expired'
+    ) {
+      step.value = data.status
+      if (data.status === 'processing') {
+        if (!checkingSince) checkingSince = Date.now()
+        slow.value = Date.now() - checkingSince >= 45000
+      }
+    } else throw new Error('暂时无法确认入驻进度')
+  } catch (reason) {
+    if (!current()) return
+    error.value = reason instanceof Error ? reason.message : '请检查网络后重试'
+    if (step.value === 'loading') step.value = 'failed'
+  } finally {
+    if (current()) {
+      busy.value = false
+      if ((step.value === 'pending' || step.value === 'processing') && visible && !member.value)
+        timer = setTimeout(resume, step.value === 'processing' ? (slow.value ? 15000 : 2000) : 5000)
+      if (step.value === 'pair' || step.value === 'form') checkExpiry()
+    }
+  }
+}
+
+function submit() {
+  if (busy.value || recovering.value || step.value !== 'form' || phase.value !== 'login' || !checkExpiry())
+    return
+  const name = form.name.trim()
+  const bio = form.bio.trim()
+  if (!name || [...name].length > 24) return (error.value = '请填写 1 至 24 个字的昵称')
+  if (!form.kind) return (error.value = '请选择你的入驻类型')
+  if ([...bio].length > 160) return (error.value = '自我介绍最多 160 个字')
+  if (tags.value.length > 6 || tags.value.some((tag) => [...tag].length > 12))
+    return (error.value = '最多添加 6 个兴趣标签，每个不超过 12 个字')
+  void request('venueJoin', { claim, name, kind: form.kind, bio, tags: tags.value })
+}
+function decide(approve: boolean) {
+  if (busy.value || step.value !== 'pair' || !member.value || !checkExpiry()) return
+  void request('pairDecision', { ticket: entry.value?.ticket, approve })
+}
+function retry() {
+  step.value = 'loading'
+  resume()
+}
+function reviewForm() {
+  if (busy.value || step.value !== 'processing' || !slow.value || info.value?.claim !== claim) return
+  clearTimeout(timer)
+  checkingSince = 0
+  slow.value = false
+  error.value = ''
+  if (checkExpiry()) step.value = 'form'
+}
+</script>
+
+<template>
+  <view class="page access-page">
+    <view class="between brand">
+      <view class="row">
+        <image class="brand-img" src="/static/art/mark.png" />
+        DN 杭州创营
+      </view>
+      <text class="tag">{{ pairing ? '电脑登录' : '现场入驻' }}</text>
+    </view>
+    <view class="panel card">
+      <image class="lake" mode="aspectFill" src="/static/art/lake.png" />
+      <view class="content">
+        <template v-if="!ready || phase === 'init'">
+          <view class="empty">正在核对身份…</view>
+        </template>
+        <template v-else-if="!entry || !isShared">
+          <view class="title">二维码无法使用</view>
+          <view class="copy">请使用杭州创营最新的入驻码或登录码。</view>
+        </template>
+        <Gate v-else-if="phase === 'offline' || (phase === 'ready' && !member)" embedded />
+        <template v-else-if="!member && (pairing || (step === 'form' && recovering))">
+          <view class="title">{{ pairing ? '登录后核对电脑' : '回到原来的账号' }}</view>
+          <view class="copy">
+            {{
+              pairing
+                ? '登录后还需你亲自确认，电脑才会获得访问权限。'
+                : '已经加入过创营？直接登录，保留原有的资料与动态。'
+            }}
+          </view>
+          <Gate embedded />
+          <button
+            v-if="!pairing"
+            role="button"
+            tabindex="0"
+            class="secondary access-back"
+            @keydown="press"
+            @tap="recovering = false"
+          >
+            返回填写入驻资料
+          </button>
+        </template>
+        <view v-else-if="member && !pairing" class="venue-joined" role="status">
+          <DnIcon name="circle-check" color="green" :size="68" />
+          <view class="title">{{ step === 'joined' ? '入驻成功' : '你已是创营成员' }}</view>
+          <view class="copy">{{ state.me.name }}，欢迎来到杭州创营！</view>
+          <view v-if="isWeixinClient" class="note">
+            在「我的」里确认微信绑定状态，绑定后换设备也能找回账号。
+          </view>
+          <view v-else class="note">
+            现在可以直接使用网页版。以后要用小程序，在网页「我的 →
+            在另一台设备登录」生成登录码，在小程序点「已有账号」登录，再到「我的」绑定微信。
+          </view>
+        </view>
+        <view v-else-if="step === 'loading'" class="empty">正在核验二维码…</view>
+        <view v-else-if="step === 'form'" class="venue-form" @keydown="press">
+          <view class="title">{{ info?.label || '加入杭州创营' }}</view>
+          <view class="copy">
+            {{
+              info?.mode === 'review'
+                ? '提交资料后，由工作人员审核入驻申请。'
+                : '填写资料即可加入，和身边的伙伴打个招呼。'
+            }}
+          </view>
+          <button
+            role="button"
+            tabindex="0"
+            class="row access-recover"
+            :disabled="busy"
+            @tap="recovering = true"
+          >
+            <DnIcon name="user-round" color="green" :size="32" />
+            {{ isWeixinClient ? '已有账号？先用微信登录原账号' : '已有账号？直接登录，无需重复入驻' }}
+            <DnIcon name="chevron-right" color="green" :size="28" />
+          </button>
+          <view class="label">昵称</view>
+          <input
+            v-model="form.name"
+            class="field venue-name"
+            aria-label="昵称"
+            :maxlength="24"
+            :disabled="busy"
+            placeholder="大家怎么称呼你？"
+          />
+          <view class="label">
+            入驻类型
+            <text class="hint">供管理员核对</text>
+          </view>
+          <view class="kinds" role="group" aria-label="入驻类型">
+            <button
+              v-for="kind in kinds"
+              :key="kind"
+              class="venue-kind"
+              :class="{ chosen: form.kind === kind }"
+              :aria-pressed="form.kind === kind"
+              role="button"
+              tabindex="0"
+              :disabled="busy"
+              @tap="form.kind = kind"
+            >
+              {{ kind }}
+            </button>
+          </view>
+          <view class="label">
+            自我介绍
+            <text class="hint">选填 · {{ form.bio.length }}/160</text>
+          </view>
+          <textarea
+            v-model="form.bio"
+            class="field venue-bio"
+            aria-label="自我介绍"
+            :maxlength="160"
+            :disabled="busy"
+            placeholder="最近在做什么？想认识怎样的伙伴？"
+          />
+          <view class="label">
+            兴趣标签
+            <text class="hint">选填 · {{ tags.length }}/6</text>
+          </view>
+          <input
+            v-model="form.tags"
+            class="field venue-tags"
+            aria-label="兴趣标签"
+            :maxlength="180"
+            :disabled="busy"
+            placeholder="用逗号分隔，如摄影，独立开发"
+            @confirm="submit"
+          />
+          <view v-if="isWeixinClient && info?.wechatEnabled" class="copy">
+            入驻后将绑定当前微信，换机可找回账号。
+          </view>
+          <view v-if="error" class="access-error" role="alert">{{ error }}</view>
+          <button role="button" tabindex="0" class="primary venue-submit" :disabled="busy" @tap="submit">
+            {{ busy ? '正在提交…' : info?.mode === 'review' ? '提交入驻申请' : '加入杭州创营' }}
+          </button>
+        </view>
+        <view v-else-if="step === 'processing'" class="venue-processing" role="status">
+          <view class="title">正在确认提交结果</view>
+          <view class="copy">
+            {{
+              slow
+                ? '网络响应较慢。进度已保存在本机，可返回首页，稍后点「查看入驻申请」继续。'
+                : '请稍等，系统会自动查询，无需重复提交。'
+            }}
+          </view>
+          <view v-if="error" class="access-error">{{ error }}，稍后自动重试。</view>
+          <button v-if="slow && info?.claim" class="secondary" :disabled="busy" @tap="reviewForm">
+            返回检查资料
+          </button>
+        </view>
+        <view v-else-if="step === 'pending'" class="venue-pending" role="status">
+          <DnIcon name="clock-3" color="green" :size="68" />
+          <view class="title">申请已提交，等待审核</view>
+          <view class="copy">
+            审核通过后本页会自动登录。离开后请用同一浏览器打开社区，点「查看入驻申请」继续。无需重复提交。
+          </view>
+          <view v-if="error" class="access-error">{{ error }}，稍后自动重试。</view>
+        </view>
+        <view v-else-if="step === 'pair'" class="pair" @keydown="press">
+          <view class="title">确认是你的电脑</view>
+          <view class="copy">请核对电脑上显示的设备和 4 位数字。</view>
+          <view class="note">
+            <view class="pair-pin">{{ info?.pin }}</view>
+            <view>设备　{{ info?.device }}</view>
+            <view>账号　{{ state.me.name }}</view>
+          </view>
+          <view class="caution">仅确认你本人发起的登录。若数字不符，或有人发来二维码让你扫码，请拒绝。</view>
+          <view v-if="error" class="access-error" role="alert">{{ error }}</view>
+          <button
+            role="button"
+            tabindex="0"
+            class="primary pair-approve"
+            :disabled="busy"
+            @tap="decide(true)"
+          >
+            确认登录这台电脑
+          </button>
+          <button
+            role="button"
+            tabindex="0"
+            class="secondary pair-deny"
+            :disabled="busy"
+            @tap="decide(false)"
+          >
+            拒绝登录
+          </button>
+        </view>
+        <view v-else-if="step === 'failed'" role="alert">
+          <view class="title">暂时无法核验二维码</view>
+          <view class="access-error">{{ error }}</view>
+          <button class="secondary" role="button" tabindex="0" @keydown="press" @tap="retry">重新核验</button>
+        </view>
+        <view v-else-if="outcome" class="access-result" role="status">
+          <view class="title">{{ outcome[0] }}</view>
+          <view class="copy">{{ outcome[1] }}</view>
+        </view>
+        <button
+          v-if="
+            outcome ||
+            (member && !pairing) ||
+            step === 'failed' ||
+            step === 'pending' ||
+            step === 'processing'
+          "
+          role="button"
+          tabindex="0"
+          class="access-home"
+          :class="member ? 'primary' : 'secondary'"
+          @keydown="press"
+          @tap="home"
+        >
+          返回社区首页
+        </button>
+      </view>
+    </view>
+  </view>
+</template>
+
+<style scoped>
+.access-page {
+  max-width: 500px;
+  overflow-wrap: anywhere;
+}
+.brand {
+  font-size: 34rpx;
+  font-weight: 700;
+  margin-bottom: 28rpx;
+}
+.brand-img {
+  margin-right: 16rpx;
+}
+.card {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 32rpx;
+  box-shadow: 0 8rpx 36rpx #1f4f3610;
+}
+.lake {
+  display: block;
+  width: 100%;
+  height: 166rpx;
+}
+.content {
+  padding: 36rpx;
+}
+.copy,
+.caution,
+.access-error {
+  font-size: 27rpx;
+  line-height: 1.65;
+  margin: 14rpx 0 26rpx;
+  color: #53695e;
+}
+.access-recover,
+.note {
+  color: #155c43;
+  font-size: 26rpx;
+  border-radius: 18rpx;
+  padding: 22rpx;
+  background: #eff6f1;
+  line-height: 1.7;
+}
+.access-recover {
+  justify-content: space-between;
+  gap: 10rpx;
+  text-align: left;
+  padding: 18rpx;
+  font-weight: 600;
+}
+.label {
+  font-weight: 600;
+  margin: 28rpx 0 12rpx;
+}
+.label .hint {
+  font-weight: 400;
+  color: #61766b;
+  margin-left: 16rpx;
+}
+.field {
+  font-size: 16px;
+}
+.venue-bio {
+  height: 150rpx;
+}
+.kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14rpx;
+}
+.venue-kind {
+  border: 1px solid #dce6df;
+  line-height: 78rpx;
+  border-radius: 16rpx;
+}
+.chosen {
+  background: #eaf6ee;
+  color: #126b50;
+  border-color: #167450;
+  font-weight: 600;
+}
+.primary,
+.secondary,
+.caution,
+.access-error,
+.venue-joined .title,
+.venue-pending .title {
+  margin-top: 24rpx;
+}
+.caution {
+  color: #865414;
+}
+.access-error {
+  color: #ac3b2e;
+}
+.pair-pin {
+  font-size: 76rpx;
+  letter-spacing: 18rpx;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  padding-left: 18rpx;
+  border-bottom: 1px solid #d5e7dc;
+  margin-bottom: 20rpx;
+}
+</style>

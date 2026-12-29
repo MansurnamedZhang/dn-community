@@ -151,12 +151,21 @@ export function weixinFixture(site) {
 }
 
 // Inspect what the compiled client actually passes to the live transport.
-export function loadWeixinStore(root, uni = { getStorageSync: () => '' }) {
+export function loadWeixinStore(root, uni = { getStorageSync: () => '' }, offset = 0) {
   let httpsOnly
   // Keep the emitted vendor crypto and image modules in one VM, as in the mini-program.
   // No real platform methods are available during vendor initialization.
   const context = createContext({
     global: {},
+    ...(offset
+      ? {
+          Date: class extends Date {
+            static now() {
+              return Date.now() + offset
+            }
+          },
+        }
+      : {}),
     wx: { getSystemInfoSync: () => ({ platform: 'devtools' }) },
     App() {},
     Page() {},
@@ -193,5 +202,10 @@ export function loadWeixinStore(root, uni = { getStorageSync: () => '' }) {
   context.uni = context.wx = uni
   const store = load(resolve(root, 'lib/store.js'))
   assert.equal(typeof httpsOnly, 'boolean')
-  return { store, httpsOnly, cache: load(resolve(root, 'lib/imageCache.js')) }
+  return {
+    store,
+    httpsOnly,
+    cache: load(resolve(root, 'lib/imageCache.js')),
+    loadIdentity: () => load(resolve(root, 'lib/identity.js')),
+  }
 }

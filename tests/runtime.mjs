@@ -5,10 +5,12 @@ import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 const runtime = createRequire(import.meta.url)('workerd')
 const root = resolve(import.meta.dirname, '..', '.cloudflare/output/v1/workers/default')
-export async function runtimeSite({ imageCos, outboundService } = {}) {
+export async function runtimeSite({ imageCos, outboundService, wechatLogin = false } = {}) {
   // Credentials must always be synthetic and accompanied by an in-process
   // interceptor. Never copy this binding from the generated configuration.
   if (imageCos && typeof outboundService !== 'function') throw new Error('Missing local COS interceptor')
+  if (wechatLogin && typeof outboundService !== 'function')
+    throw new Error('Missing local WeChat interceptor')
   const built = JSON.parse(readFileSync(join(root, 'worker.config.json')))
   const code = randomBytes(12).toString('hex').toUpperCase()
   const appid = 'wx' + randomBytes(8).toString('hex')
@@ -21,6 +23,9 @@ export async function runtimeSite({ imageCos, outboundService } = {}) {
       ASSETS: built.env.ASSETS,
       DN_BOOTSTRAP_CODE: { type: 'text', value: code },
       DN_MP_APPID: { type: 'text', value: appid },
+      ...(wechatLogin
+        ? { DN_MP_LOGIN_SECRET: { type: 'text', value: randomBytes(16).toString('hex') } }
+        : {}),
       ...(imageCos && { DN_IMAGE_COS: { type: 'text', value: JSON.stringify(imageCos) } }),
     },
     assets: { ...built.assets, directory: join(root, 'assets'), hasUserWorker: true },

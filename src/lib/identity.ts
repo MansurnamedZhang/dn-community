@@ -1,0 +1,267 @@
+import { go, identityRpc, isShared, phase, state, pendingKey } from './store'
+
+export interface Venue {
+  id: string
+  label: string
+  mode: 'dynamic' | 'review'
+  limit: number
+  used: number
+  expiresAt: number
+  active: boolean
+}
+export interface Admission {
+  id: string
+  venueId: string
+  label: string
+  name: string
+  kind: string
+  createdAt: number
+  memberId?: string
+}
+
+export interface IdentityReply {
+  status: 'pending' | 'processing' | 'approved' | 'denied' | 'expired' | 'joined' | 'unbound' | 'bound'
+  venues: Venue[]
+  applications: Admission[]
+  recent: Admission[]
+  venue: Venue
+  label: string
+  mode: Venue['mode']
+  ticket: string
+  claim: string
+  deviceKey: string
+  expiresAt: number
+  device: string
+  secret: string
+  pin: string
+  bound: boolean
+  wechatEnabled: boolean
+}
+
+let origin = ''
+let mp = false
+// #ifdef H5
+origin = window.location.origin
+// #endif
+// #ifdef MP-WEIXIN
+origin = import.meta.env.VITE_DN_WEB_ORIGIN || ''
+mp = true
+// #endif
+export const isWeixinClient = mp
+const ticketPattern = /^[a-f0-9]{32}$/
+type Intent = 'join' | 'pair'
+
+export function accessUrl(kind: Intent, ticket: string) {
+  if (!origin || !isShared.value || !ticketPattern.test(ticket)) return ''
+  return origin + '/#/pages/access?' + kind + '=' + ticket
+}
+
+export function parseAccessQuery(
+  query?: Record<string, unknown>,
+): { kind: Intent; ticket: string } | undefined {
+  if (!query || !isShared.value || ('join' in query && 'pair' in query)) return
+  const kind = 'join' in query ? 'join' : 'pair'
+  const ticket = query[kind]
+  if (typeof ticket === 'string' && ticketPattern.test(ticket)) return { kind, ticket }
+}
+
+// Only navigate to this build's configured community. Never open arbitrary scan results.
+export function parseAccessScan(value: string) {
+  if (!isShared.value || !origin) return
+  const match = /\/#\/pages\/access\?(join|pair)=([a-f0-9]{32})$/.exec(value)
+  if (!match || match.index !== origin.length || !value.startsWith(origin)) return
+  const kind = match[1] as Intent
+  if (value !== accessUrl(kind, match[2])) return
+  return '/pages/access?' + kind + '=' + match[2]
+}
+
+export async function scanAccess() {
+  // #ifdef MP-WEIXIN
+  return new Promise<void>((resolve, reject) => {
+    uni.scanCode({
+      onlyFromCamera: true,
+      scanType: ['qrCode'],
+      success(res) {
+        const path = parseAccessScan(res.result)
+        if (!path) return reject(new Error('请扫描本社区的现场码或网页登录码'))
+        go(path)
+        resolve()
+      },
+      fail(err) {
+        if (/cancel/i.test(err.errMsg)) resolve()
+        else reject(new Error('未能扫码，请检查相机权限'))
+      },
+    })
+  })
+  // #endif
+  // #ifdef H5
+  throw new Error('请使用手机微信扫描现场码')
+  // #endif
+}
+
+function loginCode(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    // #ifdef MP-WEIXIN
+    uni.login({
+      provider: 'weixin',
+      timeout: 10000,
+      success(res) {
+        if (res.code) resolve(res.code)
+        else reject(new Error('未取得微信登录凭证'))
+      },
+      fail() {
+        reject(new Error('暂时无法连接微信，请稍后再试'))
+      },
+    })
+    // #endif
+    // #ifdef H5
+    reject(new Error('请在微信小程序中操作'))
+    // #endif
+  })
+}
+export function hasPriorLogin() {
+  return Boolean(uni.getStorageSync('dn-had-member') || uni.getStorageSync('dn-choose-identity'))
+}
+
+interface Pending {
+  ticket: string
+  claim: string
+  label: string
+  until: number
+}
+function pending() {
+  const items = uni.getStorageSync(pendingKey) as Pending[]
+  return Array.isArray(items)
+    ? items.filter(
+        (item) =>
+          item &&
+          item.until > Date.now() &&
+          ticketPattern.test(item.ticket) &&
+          /^[0-9a-f]{64}$/.test(item.claim) &&
+          typeof item.label === 'string',
+      )
+    : []
+}
+export function pendingClaim(ticket: string) {
+  return pending().find((item) => item.ticket === ticket)?.claim || ''
+}
+export function pendingPaths() {
+  return pending().map((item) => ({ path: '/pages/access?join=' + item.ticket, label: item.label }))
+}
+function remember(item: Pending) {
+  const list = pending().filter((entry) => entry.claim !== item.claim)
+  if (list.some((entry) => entry.ticket === item.ticket)) throw new Error('已有入驻申请，请回首页查看进度')
+  if (list.length >= 8) throw new Error('本机待处理申请较多，请先查看入驻进度')
+  uni.setStorageSync(pendingKey, [item, ...list])
+}
+function forget(claim: unknown) {
+  const list = pending()
+  if (list.some((item) => item.claim === claim))
+    uni.setStorageSync(
+      pendingKey,
+      list.filter((item) => item.claim !== claim),
+    )
+}
+
+let inspected: (Pending & { wechatEnabled: boolean }) | undefined
+export async function identityRequest(
+  op: string,
+  fields: Record<string, unknown> = {},
+  current?: () => boolean,
+): Promise<IdentityReply> {
+  const extra: Record<string, unknown> = {}
+  const submitting = op === 'venueJoin'
+  if (submitting || op === 'venuePoll') {
+    extra.deviceKey = uni.getStorageSync(pendingKey + ':device')
+    if (!extra.deviceKey) throw new Error('请在原设备重新扫描入驻码')
+  }
+  if (submitting) {
+    const draft = inspected
+    if (!draft || draft.claim !== fields.claim) throw new Error('请重新扫描入驻码')
+    // A response may have gone missing after the server accepted the form.
+    // Ask for that result before attempting another submission.
+    if (pendingClaim(draft.ticket) === fields.claim) {
+      const previous = await identityRequest('venuePoll', { claim: fields.claim }, current)
+      if (previous.status !== 'processing') return previous
+    }
+    if (mp && draft.wechatEnabled) extra.wxCode = await loginCode()
+    if (
+      (current && !current()) ||
+      phase.value !== 'login' ||
+      uni.getStorageSync(pendingKey + ':device') !== extra.deviceKey
+    )
+      throw new Error('本机身份已更新，请重新打开社区')
+    remember(draft)
+  }
+  if (current && !current()) throw new Error('登录请求已取消')
+  let result: IdentityReply
+  try {
+    result = (await identityRpc(op, { ...fields, ...extra }, current)) as IdentityReply
+  } catch (error) {
+    const status = (error as { status?: number })?.status
+    if (
+      submitting &&
+      (!status || status >= 500) &&
+      (!current || current()) &&
+      pending().some((item) => item.claim === fields.claim)
+    ) {
+      const recovered = await identityRequest('venuePoll', { claim: fields.claim }, current)
+      if (!status || recovered.status !== 'processing') return recovered
+    }
+    if (submitting && status && status >= 400 && status < 500) forget(fields.claim)
+    throw error
+  }
+  if (op === 'venueInspect') {
+    // The server supplies high-entropy randomness, including on platforms with
+    // no browser crypto API. Tabs in this browser share a single joining batch.
+    if (!uni.getStorageSync(pendingKey + ':device'))
+      uni.setStorageSync(pendingKey + ':device', result.deviceKey)
+    inspected = {
+      ticket: String(fields.ticket),
+      claim: result.claim,
+      label: result.label,
+      until: Date.now() + 48 * 3600000,
+      wechatEnabled: result.wechatEnabled,
+    }
+  }
+  if (submitting || op === 'venuePoll') {
+    const item = pending().find((p) => p.claim === fields.claim)
+    // Only a terminal response can clear a receipt. A slow verification
+    // still has a live draft and must survive closing and reopening this view.
+    if (result.status === 'processing') return result
+    if (result.status === 'pending' && item && item.until !== result.expiresAt)
+      remember({ ...item, until: result.expiresAt })
+    if (result.status !== 'pending') forget(fields.claim)
+  }
+  return result
+}
+export async function wechatLogin() {
+  if (!mp || !isShared.value || phase.value !== 'login') return false
+  const code = await loginCode()
+  if (phase.value !== 'login') return false
+  const result = await identityRequest('wxLogin', { wxCode: code })
+  return result.status === 'joined'
+}
+export async function wechatBinding(bind: boolean) {
+  const id = state.me.id
+  const wxCode = await loginCode()
+  if (!id || id !== state.me.id || !state.me.active) throw new Error('当前身份已切换')
+  await identityRequest(bind ? 'wxBind' : 'wxUnbind', { wxCode })
+}
+let attempted = false
+export async function restoreWechat() {
+  if (
+    !mp ||
+    attempted ||
+    !isShared.value ||
+    phase.value !== 'login' ||
+    uni.getStorageSync('dn-explicit-logout')
+  )
+    return
+  attempted = true
+  try {
+    if ((await identityRequest('capabilities')).wechatEnabled) await wechatLogin()
+  } catch {
+    // The login gate retains explicit retry and the original code paths while offline.
+  }
+}

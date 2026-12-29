@@ -1,0 +1,286 @@
+// Exercise the same compiled store as the mini program, with all requests kept on loopback.
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { Response as WorkerResponse } from 'miniflare'
+import { runtimeSite } from './runtime.mjs'
+import { loadWeixinStore } from './weixin-fixture.mjs'
+
+const codes = new Map()
+let upstreamCalls = 0
+async function exchange(request) {
+  const url = new URL(request.url)
+  assert.equal(url.origin + url.pathname, 'https://api.weixin.qq.com/sns/jscode2session')
+  assert.equal(url.searchParams.get('appid'), site.appid)
+  assert.equal(url.searchParams.get('grant_type'), 'authorization_code')
+  assert.ok(url.searchParams.get('secret'))
+  const code = url.searchParams.get('js_code')
+  const identity = codes.get(code)
+  codes.delete(code)
+  upstreamCalls++
+  return WorkerResponse.json(
+    identity ? { openid: identity, session_key: 'fixture-only-never-return' } : { errcode: 40029 },
+  )
+}
+
+const site = await runtimeSite({ wechatLogin: true, outboundService: exchange })
+const siteUser = 'local-user-' + randomBytes(10).toString('hex')
+const otherUser = 'other-user-' + randomBytes(10).toString('hex')
+const noLeaks = (body) => {
+  for (const s of [siteUser, otherUser, 'fixture-only-never-return', 'identityHash', 'session_key'])
+    assert.ok(!JSON.stringify(body).includes(s), 'WeChat credential in response')
+}
+function client(wxUser, storage = new Map(), options = {}) {
+  const pending = []
+  let scanValue = ''
+  let path = ''
+  const uni = {
+    getStorageSync: (k) => storage.get(k),
+    setStorageSync: (k, v) => storage.set(k, v),
+    removeStorageSync: (k) => storage.delete(k),
+    showToast() {},
+    navigateTo({ url }) {
+      path = url
+    },
+    reLaunch() {},
+    scanCode({ success, onlyFromCamera }) {
+      assert.equal(onlyFromCamera, true)
+      success({ result: scanValue })
+    },
+    login({ success }) {
+      const code = randomBytes(12).toString('hex')
+      codes.set(code, wxUser)
+      success({ code })
+    },
+    request({ url, method, header, data, success, fail }) {
+      const route = new URL(url).pathname.replace(/^\/dn-community/, '')
+      assert.ok(['/api/login', '/api/action', '/api/state', '/api/logout'].includes(route))
+      const timedOut = data?.op === 'venueJoin' && options.timeoutJoin
+      if (timedOut) queueMicrotask(() => fail({ errMsg: 'request:fail timeout' }))
+      const task = (async () => {
+        if (data?.op === 'venueJoin' && options.beforeJoin) await options.beforeJoin()
+        return fetch(site.origin + route, {
+          method,
+          headers: { ...header, Referer: 'https://servicewechat.com/' + site.appid + '/1/page-frame.html' },
+          body: JSON.stringify(data),
+          redirect: 'error',
+        })
+      })()
+        .then(async (r) => {
+          const value = await r.json()
+          noLeaks(value)
+          if (timedOut) {
+            assert.equal(r.status, 200)
+            return
+          }
+          if (options.drop && options.drop === data?.op && r.ok) {
+            options.drop = ''
+            fail({ errMsg: 'lost response' })
+            return
+          }
+          success?.({ statusCode: r.status, data: value })
+        })
+        .catch((err) => {
+          fail?.({ errMsg: 'local request failed' })
+          throw err
+        })
+      pending.push(task)
+    },
+  }
+  const result = loadWeixinStore(resolve('.qa/mp-shared'), uni, options.offset)
+  const { store } = result
+  store.setForeground(false)
+  const api = result.loadIdentity()
+  return {
+    storage,
+    store,
+    api,
+    drain: () => Promise.all(pending),
+    async scan(value) {
+      scanValue = value
+      await api.scanAccess()
+      return path
+    },
+  }
+}
+async function web(target, fields, token, expect = 200) {
+  assert.match(target.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+  const r = await fetch(target.origin + (token ? '/api/action' : '/api/login'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: JSON.stringify(fields),
+    redirect: 'error',
+  })
+  const body = await r.json()
+  noLeaks(body)
+  assert.equal(r.status, expect, body.error)
+  return body
+}
+const command = (op, fields = {}) => ({ type: 'identity', op, ...fields })
+try {
+  const admin = await web(site, { invite: site.code, name: '本机前台' })
+  const viaAdmin = (op, params) => web(site, command(op, params), admin.token)
+  const ticket = await viaAdmin('venueCreate', { mode: 'dynamic', label: '本机测试', limit: 5, hours: 1 })
+  const form = { name: '网页加入', kind: '日常办公', bio: '喜欢骑行', tags: ['骑行'] }
+  const inspect = await web(site, command('venueInspect', { ticket: ticket.ticket }))
+  const user = await web(
+    site,
+    command('venueJoin', {
+      ...form,
+      claim: inspect.claim,
+      deviceKey: inspect.deviceKey,
+      openid: siteUser,
+      role: 'admin',
+    }),
+  )
+  assert.equal(user.state.me.role, 'member')
+  assert.ok(!user.state.members.some((m) => m.identityHash || m.kind))
+  await web(site, command('venueList'), user.token, 403)
+  await web(site, command('wxLogin', { wxCode: 'forged-code', openid: siteUser }), null, 403)
+  await web(site, command('wxBind', { wxCode: 'forged-code', openid: siteUser }), user.token, 403)
+  const device = await web(site, { type: 'deviceCode' }, user.token)
+  const phone = client(siteUser)
+  await phone.store.refresh(true)
+  assert.equal(await phone.api.wechatLogin(), false)
+  assert.equal(await phone.store.login({ invite: device.invite }), true)
+  assert.equal(phone.store.state.me.id, user.state.me.id)
+  await phone.api.wechatBinding(true)
+  assert.equal((await phone.api.identityRequest('profile')).bound, true)
+  const returning = client(siteUser)
+  await returning.store.refresh(true)
+  await returning.api.restoreWechat()
+  assert.equal(returning.store.state.me.id, user.state.me.id)
+  assert.ok(!JSON.stringify([...returning.storage]).includes(siteUser))
+  returning.store.logout()
+  await returning.drain()
+  const signedOut = client(siteUser, returning.storage)
+  const calls = upstreamCalls
+  await signedOut.store.refresh(true)
+  await signedOut.api.restoreWechat()
+  assert.equal(signedOut.store.phase.value, 'login')
+  assert.equal(upstreamCalls, calls)
+  assert.equal(await signedOut.api.wechatLogin(), true)
+  console.log(
+    'PASS web registration, device link, WeChat binding, automatic return, deliberate logout and explicit login',
+  )
+
+  const pair = await web(site, command('pairStart', { device: '电脑浏览器' }))
+  const valid = phone.api.accessUrl('pair', pair.ticket)
+  assert.equal(await phone.scan(valid), '/pages/access?pair=' + pair.ticket)
+  await assert.rejects(phone.scan(valid + '&from=any'))
+  await assert.rejects(phone.scan(valid.replace(/^https:\/\/[^/]+/, 'https://foreign.example.invalid')))
+  const inspected = await phone.api.identityRequest('pairInspect', { ticket: pair.ticket })
+  assert.equal(inspected.pin, pair.pin)
+  await phone.api.identityRequest('pairDecision', { ticket: pair.ticket, approve: true })
+  const matched = await web(site, command('pairPoll', pair))
+  assert.equal(matched.state.me.id, user.state.me.id)
+  assert.notEqual(matched.token, user.token)
+  assert.equal((await web(site, command('pairPoll', pair))).status, 'expired')
+  console.log(
+    'PASS compiled scanner rejects off-site links, pair confirmation creates one independent browser session',
+  )
+
+  const other = client(otherUser)
+  await other.store.refresh(true)
+  const info = await other.api.identityRequest('venueInspect', { ticket: ticket.ticket })
+  await other.api.identityRequest('venueJoin', { ...form, name: '小程序加入', claim: info.claim })
+  assert.equal((await other.api.identityRequest('profile')).bound, true)
+  assert.notEqual(other.store.state.me.id, user.state.me.id)
+
+  const dropped = { drop: 'venueJoin' }
+  const weak = client('local-weak-network', new Map(), dropped)
+  await weak.store.refresh(true)
+  const weakDraft = await weak.api.identityRequest('venueInspect', { ticket: ticket.ticket })
+  const slow = await weak.api.identityRequest('venueJoin', {
+    ...form,
+    name: '断网恢复',
+    claim: weakDraft.claim,
+  })
+  assert.equal(dropped.drop, '')
+  assert.equal(slow.status, 'joined')
+  assert.equal(weak.store.state.me.name, '断网恢复')
+  assert.equal(weak.api.pendingPaths().length, 0)
+  const paper = await viaAdmin('venueCreate', { mode: 'review', label: '慢验证', limit: 4, hours: 2 })
+  const sent = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const waiting = client('local-processing', new Map(), {
+    timeoutJoin: true,
+    beforeJoin: () => {
+      sent.resolve()
+      return resume.promise
+    },
+  })
+  await waiting.store.refresh(true)
+  const paperDraft = await waiting.api.identityRequest('venueInspect', { ticket: paper.ticket })
+  const started = waiting.api.identityRequest('venueJoin', {
+    ...form,
+    name: '等待入驻',
+    claim: paperDraft.claim,
+  })
+  await sent.promise
+  assert.equal((await started).status, 'processing')
+  const reopened = client('local-processing', waiting.storage)
+  await reopened.store.refresh(true)
+  const follow = () => reopened.api.identityRequest('venuePoll', { claim: paperDraft.claim })
+  assert.equal((await follow()).status, 'processing')
+  const delayed = client('local-processing', waiting.storage, { offset: 60000 })
+  await delayed.store.refresh(true)
+  assert.equal(
+    (await delayed.api.identityRequest('venuePoll', { claim: paperDraft.claim })).status,
+    'processing',
+  )
+  assert.equal(reopened.api.pendingClaim(paper.ticket), paperDraft.claim)
+  resume.resolve()
+  await waiting.drain()
+  assert.equal((await follow()).status, 'pending')
+  const { applications } = await viaAdmin('venueList')
+  assert.equal(applications.length, 1)
+  await viaAdmin('venueReview', { id: applications[0].id, approve: true })
+  assert.equal((await follow()).status, 'joined')
+  assert.equal(reopened.store.state.me.name, '等待入驻')
+  assert.equal((await reopened.api.identityRequest('profile')).bound, true)
+  console.log(
+    'PASS lost admission response and early + delayed polling before verification, no duplicate account',
+  )
+  const untrusted = client(siteUser)
+  await untrusted.store.refresh(true)
+  const claim = (await untrusted.api.identityRequest('venueInspect', { ticket: ticket.ticket })).claim
+  await assert.rejects(untrusted.api.identityRequest('venueJoin', { ...form, claim }), /已有账号/)
+  const another = client(otherUser, new Map(phone.storage))
+  await another.store.refresh(true)
+  await assert.rejects(another.api.wechatBinding(true), /已关联/)
+  await assert.rejects(another.api.wechatBinding(false), /绑定的微信/)
+  const invalid = client(null)
+  await invalid.store.refresh(true)
+  await assert.rejects(invalid.api.wechatLogin(), /无法验证/)
+  const recover = await web(site, { type: 'invite', memberId: user.state.me.id }, admin.token)
+  const recovered = await web(site, { invite: recover.invite })
+  assert.equal(recovered.state.me.id, user.state.me.id)
+  assert.equal(await untrusted.api.wechatLogin(), false)
+  await web(site, command('profile'), matched.token, 401)
+  await other.api.wechatBinding(false)
+  assert.equal((await other.api.identityRequest('profile')).bound, false)
+  console.log(
+    'PASS duplicate prevention, cross-account binding rejection, invalid codes, unbind and recovery revocation',
+  )
+} finally {
+  await site.close()
+}
+
+const bare = await runtimeSite({ outboundService: () => new WorkerResponse(null, { status: 403 }) })
+try {
+  const capability = await web(bare, command('capabilities'))
+  assert.equal(capability.wechatEnabled, false)
+  const admin = await web(bare, { invite: bare.code, name: '未配置微信登录' })
+  const site = await web(
+    bare,
+    command('venueCreate', { mode: 'dynamic', label: '前台', limit: 2, hours: 1 }),
+    admin.token,
+  )
+  const { claim, deviceKey } = await web(bare, command('venueInspect', { ticket: site.ticket }))
+  const user = await web(bare, command('venueJoin', { claim, deviceKey, name: '仅网页', kind: '短期体验' }))
+  assert.equal(user.state.me.name, '仅网页')
+  console.log('PASS missing WeChat secret does not block on-site web access')
+} finally {
+  await bare.close()
+}

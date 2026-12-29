@@ -10,6 +10,7 @@ import { eventControlSchema, attachEventControls, lockEventFee } from './event-m
 import { blockedEvents, viewerParams } from './event-access.mjs'
 import { programSchema } from './event-content.mjs'
 import { attachPrograms } from './event-program.mjs'
+import { identitySchema } from './identity-schema.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS settings (
@@ -31,6 +32,7 @@ export const schema = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS access_code_by_member ON access_codes(memberId, purpose);
   CREATE INDEX IF NOT EXISTS sessions_by_member ON sessions(userId);
+  ${identitySchema}
   CREATE TABLE IF NOT EXISTS agent_keys (
     id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES members ON DELETE CASCADE,
     hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, scopes TEXT NOT NULL,

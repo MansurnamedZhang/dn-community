@@ -26,6 +26,7 @@ export default defineConfig({
       DN_BOOTSTRAP_CODE: bindings.secret(),
       ...(process.env.DN_ENABLE_IMAGE_COS === '1' ? { DN_IMAGE_COS: bindings.secret() } : {}),
       ...(weixinAppId ? { DN_MP_APPID: bindings.text(weixinAppId) } : {}),
+      ...(process.env.DN_ENABLE_WECHAT_LOGIN === '1' ? { DN_MP_LOGIN_SECRET: bindings.secret() } : {}),
     },
     exports: {
       CommunityHub: workerExports.durableObject({ storage: 'sqlite' }),

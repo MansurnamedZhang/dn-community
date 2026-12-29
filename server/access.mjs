@@ -102,6 +102,9 @@ export function redeemLogin(sql, invite, now) {
   )
   check(used, '登录码无效、已使用或已过期')
   if (used.purpose === 'recovery') {
+    // Recovery must also cut off later automatic logins from the former device.
+    sql.run('DELETE FROM wechat_links WHERE memberId=?', used.memberId)
+    sql.run('DELETE FROM identity_pairs WHERE memberId=?', used.memberId)
     sql.run('DELETE FROM sessions WHERE userId=?', used.memberId)
     sql.run('DELETE FROM agent_keys WHERE userId=?', used.memberId)
     sql.run('DELETE FROM access_codes WHERE memberId=?', used.memberId)

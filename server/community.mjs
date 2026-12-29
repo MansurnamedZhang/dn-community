@@ -6,6 +6,7 @@ import { hideMemberListings, listingAction } from './listings.mjs'
 import { membershipChanged } from './chat.mjs'
 import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
+import { revokePairs } from './identity-pair.mjs'
 import { checkEventVersion, editEvent, lockEventFee, setEventHidden } from './event-management.mjs'
 import { isAvatar } from '../src/lib/avatars.ts'
 import { saveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
@@ -98,9 +99,12 @@ export function login(sql, input, { shared = false } = {}) {
     })
     notify(sql, id, '欢迎加入 DN 杭州创营，先完善你的个人名片吧。')
   }
+  return startSession(sql, id, now)
+}
+
+export function startSession(sql, id, now, token = randomBytes(32).toString('hex')) {
   const me = sql.get('SELECT * FROM members WHERE id=?', id)
-  check(me, '演示身份不存在', 404)
-  const token = randomBytes(32).toString('hex')
+  check(me, '成员不存在', 404)
   const hash = digest(token)
   sql.run('DELETE FROM sessions WHERE expires<=?', now)
   sql.run('INSERT INTO sessions VALUES(?,?,?,randomblob(32))', hash, id, now + sessionLifetime)
@@ -232,6 +236,7 @@ function setMembership(sql, me, input, now, shared) {
     return
   }
   clearBadge(sql, id)
+  revokePairs(sql, id)
   if (shared) sql.run('DELETE FROM access_codes WHERE memberId=?', id)
   else sql.run('DELETE FROM invites WHERE memberId=?', id)
   sql.run('DELETE FROM agent_keys WHERE userId=?', id)

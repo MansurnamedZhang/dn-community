@@ -49,6 +49,7 @@ npm start
 | 成员头像 | `src/lib/avatars.ts`、`src/pages/edit.vue`、`scripts/avatars/` | 保留旧编号，修改插画后运行 `npm run assets`，检查旧包回传和跨端同步 |
 | 成员马甲 | `src/components/BadgeEditor.vue`、`src/components/MemberName.vue`、`src/lib/memberBadges.ts`、`server/member-badges.mjs` | 只有管理员可给在册普通成员设置马甲。马甲只影响展示和搜索，权限取决于账号角色 |
 | 活动编辑与下架 | `src/pages/write.vue`、`src/components/AdminEvents.vue`、`server/event-management.mjs`、`server/event-access.mjs` | 发起人编辑，管理员下架或恢复。同步检查报名版本、费用锁、图片权限以及群聊和结算 |
+| 现场入驻与登录 | `src/components/Gate.vue`、`AdmissionDesk.vue`、`src/pages/access.vue`、`src/lib/identity.ts`、`server/identity.mjs`、`cloud/wechat-login.mjs` | 现场入驻码、申请审核、微信绑定和电脑登录，详见[身份指南](docs/identity.md) |
 | 成员与消息 | `src/components/Inbox.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
 | 会话与交换 | `src/pages/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
 | 分享和登录回跳 | `src/components/ShareSheet.vue`、`src/components/ShareCard.vue`、`src/lib/shareTarget.ts`、`src/pages/share.vue` | 外部预览只用通用信息，站内卡片按接收者权限显示 |
@@ -64,6 +65,7 @@ npm start
 | 改动范围 | 在项目根目录运行 |
 | --- | --- |
 | 基础检查 | `npm run check`、`npm test` |
+| 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`，用临时数据测试两端和二维码 |
 | 聊天接口 | `node --test tests/chat.test.mjs` |
 | 社区话题 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。先运行 `npm run build:web` 和下方双端构建，再运行 `npm run test:topics` |
 | 内容分享 | `node --test tests/share.test.mjs` 检查分享路径和外部卡片。完成下方双端构建后运行 `npm run test:share` |
@@ -89,12 +91,13 @@ $env:DN_MP_HTTPS_ONLY = '1'
 npm run build:shared
 npm run build:mp:shared
 npm run test:mp:shared
+npm run test:identity
 npm run test:share
 npm run test:chat
 npm run test:cross
 ```
 
-完成后关闭这个终端。测试将 Chrome 页面和编译后的小程序数据模块连接到本机临时 Worker。剪贴板和微信请求由测试模拟。只运行 `npm test` 不会执行这些联调脚本。请勿将测试产物上传到正式环境。
+完成后关闭这个终端。测试将 Chrome 页面和编译后的小程序数据模块连接到本机临时 Worker。剪贴板和微信接口由测试模拟。微信身份测试会在临时 Worker 内生成模拟密钥，请勿填入真实 AppSecret。只运行 `npm test` 不会执行这些联调脚本。请勿将测试产物上传到正式环境。
 
 ### 常见问题
 
