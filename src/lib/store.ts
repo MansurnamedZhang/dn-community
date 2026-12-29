@@ -377,7 +377,10 @@ function request(path: string, data?: Record<string, unknown>, identity?: { curr
       return Promise.reject<Result>(new Error('当前身份已切换'))
     if (exchange && !mayExchangeSession(!!identity))
       return Promise.reject<Result>(new Error('本机已登录，请勿重复登录'))
-    return sendRequest(path, data, identity)
+    // Successful login discards the local receipts. Release the matching
+    // pending applications in the same transaction as the new session.
+    const deviceKey = exchange && !data?.deviceKey && uni.getStorageSync(pendingKey + ':device')
+    return sendRequest(path, deviceKey ? { ...data, deviceKey } : data, identity)
   }
   // #ifdef H5
   if (exchange && typeof navigator !== 'undefined') return browserLogin(SESSION, send)

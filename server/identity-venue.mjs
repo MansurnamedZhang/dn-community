@@ -3,6 +3,8 @@ import { digest } from './access.mjs'
 import { check, profile, text } from './input.mjs'
 import { insertMember, insertNotice } from './repository.mjs'
 
+import { admissionFormLifetime } from './identity-schema.mjs'
+
 const tick = 90_000
 const hour = 3600_000
 const secret = () => randomBytes(32).toString('hex')
@@ -39,7 +41,11 @@ function display(site, now) {
   const fixed = site.mode === 'review'
   const bucket = fixed ? 0 : Math.floor(now / tick)
   const expiresAt = fixed ? site.expiresAt : Math.min(site.expiresAt, (bucket + 2) * tick)
-  return { venue: info(site), ticket: pass(site.seed, bucket), expiresAt }
+  // The last ticket can outlive the next scheduled change. Keep the two
+  // times separate even when the site closes during the overlap window.
+  const next = (bucket + 1) * tick
+  const rotateAt = !fixed && next < site.expiresAt ? next : 0
+  return { venue: info(site), ticket: pass(site.seed, bucket), expiresAt, rotateAt }
 }
 function inspect(sql, ticket, now) {
   check(typeof ticket === 'string' && /^[a-f0-9]{32}$/.test(ticket), '入驻码格式不正确')
@@ -61,7 +67,7 @@ function inspect(sql, ticket, now) {
   ).n
   check(n < 1000, '扫码人数较多，请稍后再试', 429)
   const claim = secret()
-  const expiresAt = Math.min(now + 10 * 60_000, site.expiresAt)
+  const expiresAt = Math.min(now + admissionFormLifetime, site.expiresAt)
   sql.run(
     `INSERT INTO admission_claims(id,claimHash,siteId,status,createdAt,expiresAt)
     VALUES(?,?,?,'draft',?,?)`,
@@ -273,6 +279,7 @@ export function handleVenue(sql, input, me, identityHash, now) {
   if (input.op === 'venuePoll' || input.op === 'venueJoin') return redeem(sql, input, identityHash, now)
   sql.run("DELETE FROM admission_claims WHERE expiresAt<=? AND status<>'joined'", now)
   sql.run('DELETE FROM admission_devices WHERE expiresAt<=?', now)
+  sql.run('DELETE FROM admission_closed_batches WHERE expiresAt<=?', now)
   if (input.op === 'venueInspect') return inspect(sql, input.ticket, now)
   return admin(sql, me, input, now)
 }

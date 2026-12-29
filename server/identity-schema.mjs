@@ -1,6 +1,8 @@
 import { pairSchema } from './identity-pair.mjs'
 
 // Keep private login identifiers out of members.* and out of shared snapshots.
+export const admissionFormLifetime = 10 * 60_000
+
 export const identitySchema = `
   ${pairSchema}
   CREATE TABLE IF NOT EXISTS wechat_links (
@@ -32,4 +34,8 @@ export const identitySchema = `
     deviceHash TEXT NOT NULL, expiresAt INTEGER NOT NULL, deliveryNonce TEXT
   );
   CREATE INDEX IF NOT EXISTS admission_device_lookup ON admission_devices(deviceHash,expiresAt);
+  CREATE TABLE IF NOT EXISTS admission_closed_batches (
+    deviceHash TEXT PRIMARY KEY, expiresAt INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS admission_batch_expiry ON admission_closed_batches(expiresAt);
 `

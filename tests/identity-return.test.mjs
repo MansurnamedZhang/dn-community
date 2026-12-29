@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { blankSeed, openDatabase } from '../server/database.mjs'
 import { identityAction } from '../server/identity.mjs'
-import { bootstrap, digest } from '../server/access.mjs'
+import { bootstrap, digest, issueCode } from '../server/access.mjs'
 import { login, logout } from '../server/community.mjs'
 
 function fixture(t) {
@@ -82,6 +82,51 @@ test('同设备保留不同入口的待审进度，领取后清理其他申请�
     sql.get('SELECT COUNT(*) AS n FROM admission_devices WHERE claimHash=?', digest(two.claim)).n,
     0,
   )
+})
+
+test('改用原账号时只释放本机待审及预留名额，无效登录码不影响申请', (t) => {
+  const { sql, request, manage, create, scan, join } = fixture(t)
+  const existing = join(scan(create('dynamic')))
+  const one = scan(create('review'))
+  const two = { ...scan(create('review')), deviceKey: one.deviceKey }
+  const other = scan(create('review'))
+  for (const draft of [one, two, other]) assert.equal(join(draft).status, 'pending')
+  const row = sql.get('SELECT id,siteId FROM admission_claims WHERE claimHash=?', digest(two.claim))
+  manage('venueReview', { id: row.id, approve: true })
+  const count = () => manage('venueList').venues.find((v) => v.id === row.siteId).used
+  const use = (invite) =>
+    sql.transaction(true, () => login(sql, { invite, deviceKey: one.deviceKey }, { shared: true }))
+  assert.throws(() => use('invalid'))
+  assert.equal(count(), 1)
+  assert.equal(request('venuePoll', one).status, 'pending')
+  const { invite } = issueCode(sql, 'device', existing.state.me.id)
+  assert.equal(use(invite).state.me.id, existing.state.me.id)
+  assert.equal(count(), 0)
+  for (const draft of [one, two]) assert.equal(request('venuePoll', draft).status, 'expired')
+  assert.equal(request('venuePoll', other).status, 'pending')
+  assert.equal(sql.get('SELECT count(*) AS n FROM members').n, 2)
+})
+
+test('登录先于慢网提交时，旧批次不能再生成申请或账号，新的扫码批次可正常使用', (t) => {
+  const { sql, request, manage, create, scan, join } = fixture(t)
+  const member = join(scan(create('dynamic')))
+  const paper = create('review')
+  const late = scan(paper)
+  const direct = { ...scan(create('dynamic')), deviceKey: late.deviceKey }
+  const { invite } = issueCode(sql, 'device', member.state.me.id)
+  sql.transaction(true, () => login(sql, { invite, deviceKey: late.deviceKey }, { shared: true }))
+  for (const form of [late, direct]) {
+    assert.throws(
+      () => join(form),
+      (e) => e.status === 409,
+    )
+    assert.equal(request('venuePoll', form).status, 'expired')
+  }
+  assert.equal(manage('venueList').applications.length, 0)
+  assert.equal(sql.get('SELECT count(*) AS n FROM members').n, 2)
+  assert.equal(join(scan(paper)).status, 'pending')
+  request('venueList', {}, 11 * 60 * 1000, true)
+  assert.equal(sql.get('SELECT COUNT(*) AS n FROM admission_closed_batches').n, 0)
 })
 
 test('纸质码审批后他人仅持表单标识不能领取，审批人或来访者不能越权换路由', (t) => {

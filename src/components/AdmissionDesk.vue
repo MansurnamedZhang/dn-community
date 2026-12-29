@@ -154,7 +154,8 @@ async function run(op: string, fields: Record<string, unknown>, target?: Venue, 
       current.value = venue
       ticket.value = code
       expiresAt.value = end
-      rotateAt.value = venue.mode === 'dynamic' && end < venue.expiresAt ? end - 90000 : 0
+      rotateAt.value =
+        result.rotateAt ?? (venue.mode === 'dynamic' && end < venue.expiresAt ? end - 90000 : 0)
       if (op === 'venueCreate') label.value = ''
       if (!large.value && !auto && op !== 'venueRotate') uni.pageScrollTo({ scrollTop: 0, duration: 150 })
     }

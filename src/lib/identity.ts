@@ -31,6 +31,7 @@ export interface IdentityReply {
   claim: string
   deviceKey: string
   expiresAt: number
+  rotateAt?: number
   device: string
   secret: string
   pin: string
@@ -255,7 +256,10 @@ export async function restoreWechat() {
     attempted ||
     !isShared.value ||
     phase.value !== 'login' ||
-    uni.getStorageSync('dn-explicit-logout')
+    uni.getStorageSync('dn-explicit-logout') ||
+    // Before 2.0 this was the only persisted sign-out marker. Preserve
+    // explicit account choice on upgrade, without blocking normal renewals.
+    (uni.getStorageSync('dn-choose-identity') && !uni.getStorageSync('dn-had-member'))
   )
     return
   attempted = true

@@ -146,6 +146,16 @@ try {
   assert.equal(phone.store.state.me.id, user.state.me.id)
   await phone.api.wechatBinding(true)
   assert.equal((await phone.api.identityRequest('profile')).bound, true)
+  // A 0.6 client had no distinct "explicit logout" marker.
+  const legacy = client(siteUser, new Map([['dn-choose-identity', true]]))
+  const beforeLegacy = upstreamCalls
+  await legacy.store.refresh(true)
+  await legacy.api.restoreWechat()
+  assert.equal(legacy.store.phase.value, 'login')
+  assert.equal(upstreamCalls, beforeLegacy)
+  assert.equal(await legacy.api.wechatLogin(), true)
+  assert.equal(legacy.store.state.me.id, user.state.me.id)
+  console.log('PASS legacy signed-out device waits for explicit WeChat login')
   const returning = client(siteUser)
   await returning.store.refresh(true)
   await returning.api.restoreWechat()
@@ -242,6 +252,23 @@ try {
   console.log(
     'PASS lost admission response and early + delayed polling before verification, no duplicate account',
   )
+  const switcher = client('local-device-login')
+  await switcher.store.refresh(true)
+  const altDraft = await switcher.api.identityRequest('venueInspect', { ticket: paper.ticket })
+  const submitted = await switcher.api.identityRequest('venueJoin', {
+    ...form,
+    name: '设备切换测试',
+    claim: altDraft.claim,
+  })
+  assert.equal(submitted.status, 'pending')
+  const entry = (await viaAdmin('venueList')).applications.find((item) => item.name === '设备切换测试')
+  assert.ok(entry)
+  const codeAgain = await web(site, { type: 'deviceCode' }, user.token)
+  assert.ok(await switcher.store.login({ invite: codeAgain.invite }))
+  assert.equal(switcher.store.state.me.id, user.state.me.id)
+  assert.equal(switcher.api.pendingPaths().length, 0)
+  assert.ok(!(await viaAdmin('venueList')).applications.some((item) => item.id === entry.id))
+  console.log('PASS device sign-in releases the abandoned application on the server')
   const untrusted = client(siteUser)
   await untrusted.store.refresh(true)
   const claim = (await untrusted.api.identityRequest('venueInspect', { ticket: ticket.ticket })).claim

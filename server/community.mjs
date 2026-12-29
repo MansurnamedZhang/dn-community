@@ -7,6 +7,7 @@ import { membershipChanged } from './chat.mjs'
 import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
 import { revokePairs } from './identity-pair.mjs'
+import { admissionFormLifetime } from './identity-schema.mjs'
 import { checkEventVersion, editEvent, lockEventFee, setEventHidden } from './event-management.mjs'
 import { isAvatar } from '../src/lib/avatars.ts'
 import { saveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
@@ -99,12 +100,27 @@ export function login(sql, input, { shared = false } = {}) {
     })
     notify(sql, id, '欢迎加入 DN 杭州创营，先完善你的个人名片吧。')
   }
-  return startSession(sql, id, now)
+  return startSession(sql, id, now, { deviceKey: shared ? input.deviceKey : undefined })
 }
 
-export function startSession(sql, id, now, token = randomBytes(32).toString('hex')) {
+export function startSession(sql, id, now, { token = randomBytes(32).toString('hex'), deviceKey } = {}) {
   const me = sql.get('SELECT * FROM members WHERE id=?', id)
   check(me, '成员不存在', 404)
+  if (typeof deviceKey === 'string' && /^[0-9a-f]{64}$/.test(deviceKey)) {
+    // A submit may still be waiting on WeChat and have no device row yet.
+    // Close that batch until every form opened before sign-in has expired.
+    const batch = digest(deviceKey)
+    sql.run(
+      'INSERT OR REPLACE INTO admission_closed_batches(deviceHash,expiresAt) VALUES(?,?)',
+      batch,
+      now + admissionFormLifetime,
+    )
+    sql.run(
+      `DELETE FROM admission_claims WHERE status IN ('pending','approved') AND claimHash IN
+       (SELECT claimHash FROM admission_devices WHERE deviceHash=?)`,
+      batch,
+    )
+  }
   const hash = digest(token)
   sql.run('DELETE FROM sessions WHERE expires<=?', now)
   sql.run('INSERT INTO sessions VALUES(?,?,?,randomblob(32))', hash, id, now + sessionLifetime)

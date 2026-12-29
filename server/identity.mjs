@@ -43,7 +43,7 @@ export function identityAction(
         '成员资格已停用，请联系管理员',
         403,
       )
-      return { status: 'joined', ...startSession(sql, linked.memberId, now) }
+      return { status: 'joined', ...startSession(sql, linked.memberId, now, { deviceKey: input.deviceKey }) }
     }
     if (op === 'wxUnbind') {
       check(linked?.memberId === me.id, '只能由已绑定的微信解绑', 403)
@@ -70,7 +70,9 @@ export function identityAction(
   }
   if (op.startsWith('pair')) {
     const { memberId, ...result } = handlePair(sql, input, session, now)
-    return memberId ? { ...result, ...startSession(sql, memberId, now) } : result
+    return memberId
+      ? { ...result, ...startSession(sql, memberId, now, { deviceKey: input.deviceKey }) }
+      : result
   }
   check(op.startsWith('venue'), '不支持的身份操作')
   if (op === 'venueJoin' || op === 'venuePoll') return claimAdmission(sql, input, identityHash, now)
@@ -109,6 +111,13 @@ function claimAdmission(sql, input, identityHash, now) {
     if (!me) return { status: 'expired' }
     return { status: 'joined', token, state: snapshot(sql, me, hash) }
   }
+  if (
+    !device &&
+    sql.get('SELECT 1 FROM admission_closed_batches WHERE deviceHash=? AND expiresAt>?', deviceHash, now)
+  ) {
+    if (input.op === 'venuePoll') return { status: 'expired' }
+    check(false, '本机已完成登录，请重新扫码', 409)
+  }
   if (input.op === 'venuePoll' && !device) {
     // A submission may still be awaiting the WeChat exchange.
     const draft = sql.get(
@@ -140,16 +149,14 @@ function claimAdmission(sql, input, identityHash, now) {
   if (!memberId) return result
   const nonce = randomBytes(32).toString('hex')
   sql.run(
-    `DELETE FROM admission_claims WHERE status IN ('pending','approved') AND claimHash IN
-    (SELECT claimHash FROM admission_devices WHERE deviceHash=?)`,
-    deviceHash,
-  )
-  sql.run(
     'INSERT OR REPLACE INTO admission_devices(claimHash,deviceHash,expiresAt,deliveryNonce) VALUES(?,?,?,?)',
     claimHash,
     deviceHash,
     now + 120000,
     nonce,
   )
-  return { ...result, ...startSession(sql, memberId, now, sessionToken(nonce)) }
+  return {
+    ...result,
+    ...startSession(sql, memberId, now, { token: sessionToken(nonce), deviceKey: input.deviceKey }),
+  }
 }

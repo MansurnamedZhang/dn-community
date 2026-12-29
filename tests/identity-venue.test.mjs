@@ -106,6 +106,24 @@ test('看码仅生成短期表单，动态入驻忽略伪造角色和微信授�
   assert.equal(members(), count + 1)
 })
 
+test('动态码在截止前按期完成最后一次换码，最终一段不再轮换', (t) => {
+  const { create, admin, at } = fixture(t)
+  at(start + 30000)
+  const { venue } = create({ hours: 1 })
+  const show = () => admin('venueShow', { id: venue.id })
+  at(start + hour - 1)
+  const before = show()
+  assert.equal(before.expiresAt, venue.expiresAt)
+  assert.equal(before.rotateAt, start + hour)
+  at(start + hour)
+  const after = show()
+  assert.notEqual(after.ticket, before.ticket)
+  assert.equal(after.rotateAt, 0)
+  assert.equal(after.expiresAt, venue.expiresAt)
+  at(venue.expiresAt)
+  fails(show, 410)
+})
+
 test('动态码每 90 秒轮换，上一期留有扫码窗口，已扫码表单单独计时且不超过入口到期时间', (t) => {
   const { create, admin, scan, join, at } = fixture(t)
   const original = create()
