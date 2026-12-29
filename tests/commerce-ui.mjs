@@ -196,6 +196,8 @@ async function eventFlow(host, guest, mobile) {
   await capture(a, 'reported', '.payment-row')
   await confirm(host, '.confirm-payment', 'confirmPayment', guest)
   await visible(b, '.payment-status', '已确认收款')
+  const startTime = new Date(event.startsAt + 8 * 3600000).toISOString().slice(11, 16)
+  await visible(b, '.paid-event .explain', new RegExp('北京时间 .+ ' + startTime + ' 前申请退款'))
   await confirm(guest, '.request-refund', 'requestRefund', host)
   await visible(a, '.payment-row .payment-status', '待退款')
   await visible(a, '.schedule .fact', '已报名 1 / 1 人')

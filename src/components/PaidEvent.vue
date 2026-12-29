@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { Entry, EventPayment } from '@/lib/model'
 import { paymentLabels as labels, priceLabel } from '@/lib/money'
-import { confirm, eventTime, member, person, state, toast } from '@/lib/store'
+import { confirm, eventTime, member, now, person, state, toast } from '@/lib/store'
 import MemberName from '@/components/MemberName.vue'
 // #ifdef H5
 import { keyboardButton } from '@/lib/webLayout'
@@ -24,6 +24,8 @@ const mine = computed(
 const canRegister = computed(
   () => !props.entry.hidden && props.canJoin && (!mine.value || mine.value.status === 'refunded'),
 )
+const refundUntil = computed(() => mine.value?.refundUntil ?? props.entry.startsAt ?? 0)
+const refundOpen = computed(() => now.value < refundUntil.value)
 
 const expanded = ref(false)
 const priority = { refund_requested: 0, reported_exit: 1, reported: 1, pending: 2, paid: 3, refunded: 4 }
@@ -158,7 +160,9 @@ function update(action: PaymentAction, payment?: EventPayment) {
       名额已保留，等待发起人确认到账。请勿重复付款。
     </view>
     <view v-else-if="mine && mine.status === 'paid'" class="explain">
-      发起人已确认收款。{{ started ? '' : '如需退出，请在活动开始前申请退款。' }}
+      发起人已确认收款。
+      <text v-if="refundOpen">如需退出，请在北京时间 {{ eventTime(refundUntil) }} 前申请退款。</text>
+      <text v-else-if="refundUntil">退款申请已于北京时间 {{ eventTime(refundUntil) }} 截止。</text>
     </view>
     <view v-else-if="joined" class="explain">名额已保留。请转账或线下付款，发起人核实后确认收款。</view>
     <view v-else-if="!entry.hidden" class="explain">
@@ -204,7 +208,7 @@ function update(action: PaymentAction, payment?: EventPayment) {
         </button>
       </template>
       <button
-        v-else-if="mine.status === 'paid' && !started"
+        v-else-if="mine.status === 'paid' && refundOpen"
         class="secondary request-refund"
         role="button"
         tabindex="0"

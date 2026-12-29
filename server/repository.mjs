@@ -250,8 +250,8 @@ export function snapshot(sql, current, sessionHash) {
   // A completed refund is still the member's own receipt after group and event access end.
   const eventRefunds = blocked.size
     ? sql.all(
-        `SELECT p.id,e.title,f.feeFen,p.updatedAt FROM event_payments p
-       JOIN entries e ON e.id=p.entryId JOIN event_fees f ON f.entryId=p.entryId
+        `SELECT p.id,COALESCE(t.refundTitle,'已退款活动') AS title,f.feeFen,p.updatedAt FROM event_payments p
+       LEFT JOIN event_payment_terms t ON t.paymentId=p.id JOIN event_fees f ON f.entryId=p.entryId
        WHERE p.memberId=? AND p.status='refunded' AND p.entryId IN (${blockedEvents})
        ORDER BY p.updatedAt DESC`,
         me.id,

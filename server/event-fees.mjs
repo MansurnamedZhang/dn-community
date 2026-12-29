@@ -18,7 +18,27 @@ export const feeSchema = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS open_event_payment ON event_payments(entryId,memberId) WHERE status!='refunded';
   CREATE INDEX IF NOT EXISTS event_payments_by_member ON event_payments(memberId,entryId);
+  CREATE TABLE IF NOT EXISTS event_payment_terms (
+    paymentId TEXT PRIMARY KEY REFERENCES event_payments(id) ON DELETE CASCADE,
+    refundUntil INTEGER NOT NULL,
+    refundTitle TEXT
+  );
+  INSERT OR IGNORE INTO event_payment_terms(paymentId,refundUntil)
+    SELECT p.id,e.startsAt FROM event_payments p JOIN entries e ON e.id=p.entryId
+    WHERE p.status!='refunded';
 `
+
+// Keep the latest start promised to each reservation, even before the transfer is confirmed.
+export function extendRefundDeadlines(sql, entryId, startsAt) {
+  sql.run(
+    `UPDATE event_payment_terms SET refundUntil=?
+     WHERE paymentId IN (SELECT id FROM event_payments WHERE entryId=? AND status IN ('pending','reported','paid'))
+       AND refundUntil<?`,
+    startsAt,
+    entryId,
+    startsAt,
+  )
+}
 
 export function saveFee(sql, entry, input) {
   const { feeFen = 0, payNote } = input
@@ -56,7 +76,8 @@ export function attachFees(sql, me, byId) {
   }
   if (!fees.length) return
   for (const { entryId, ...bill } of sql.all(
-    `SELECT p.* FROM event_payments p JOIN entries e ON e.id=p.entryId
+    `SELECT p.*,COALESCE(t.refundUntil,e.startsAt) AS refundUntil FROM event_payments p JOIN entries e ON e.id=p.entryId
+      LEFT JOIN event_payment_terms t ON t.paymentId=p.id
       WHERE e.authorId=? OR p.memberId=? ORDER BY p.rowid DESC`,
     me.id,
     me.id,
@@ -88,7 +109,9 @@ export function reserveFee(sql, event, me, input, now) {
     '上次报名款项尚未处理，请联系发起人',
     409,
   )
-  sql.run("INSERT INTO event_payments VALUES(?,?,?,'pending',?,?)", randomUUID(), event.id, me.id, now, now)
+  const paymentId = randomUUID()
+  sql.run("INSERT INTO event_payments VALUES(?,?,?,'pending',?,?)", paymentId, event.id, me.id, now, now)
+  sql.run('INSERT INTO event_payment_terms(paymentId,refundUntil) VALUES(?,?)', paymentId, event.startsAt)
 }
 
 export function releaseUnpaid(sql, event, me, input) {
@@ -137,18 +160,21 @@ export function closeFees(sql, entryId, now, memberId = null) {
 
 export function checkRemoval(sql, entry, now) {
   const unresolved = sql.get(
-    `SELECT 1 FROM event_payments WHERE entryId=? AND
-    (status IN ('reported','reported_exit','refund_requested') OR (status='paid' AND ?)) LIMIT 1`,
+    `SELECT 1 FROM event_payments p LEFT JOIN event_payment_terms t ON t.paymentId=p.id
+     WHERE p.entryId=? AND (p.status IN ('reported','reported_exit','refund_requested')
+       OR (p.status='paid' AND COALESCE(t.refundUntil,?)>?)) LIMIT 1`,
     entry.id,
-    Number(entry.startsAt > now),
+    entry.startsAt,
+    now,
   )
-  check(!unresolved, '还有待核实或待退款的款项，请先取消活动并处理收退款', 409)
+  check(!unresolved, '仍有款项待核实、待退款或在退款申请期内，暂不能删除活动', 409)
 }
 
 export function handlePayment(sql, me, event, input, now, notify) {
   const bill = sql.get(
-    `SELECT p.*,f.feeFen,m.name, EXISTS(SELECT 1 FROM attendees a
+    `SELECT p.*,t.refundUntil,f.feeFen,m.name, EXISTS(SELECT 1 FROM attendees a
     WHERE a.entryId=p.entryId AND a.userId=p.memberId) AS attending FROM event_payments p
+    LEFT JOIN event_payment_terms t ON t.paymentId=p.id
     JOIN event_fees f ON p.entryId=f.entryId JOIN members m ON m.id=p.memberId
     WHERE p.id=? AND p.entryId=?`,
     text(input.paymentId, '报名记录', 80),
@@ -182,12 +208,17 @@ export function handlePayment(sql, me, event, input, now, notify) {
       message = '发起人暂未查到 ' + info + ' 的款项，请与发起人核对'
       break
     case 'requestRefund':
-      check(!closed && now < event.startsAt && bill.status === 'paid', '当前无法申请退出', 409)
+      check(
+        !closed && bill.status === 'paid' && now < (bill.refundUntil ?? event.startsAt),
+        '当前无法申请退出',
+        409,
+      )
       next = 'refund_requested'
       message = bill.name + ' 申请退出 ' + info + '，请线下退款后确认'
       break
     case 'confirmRefund':
       check(bill.status === 'refund_requested', '当前没有待退款申请', 409)
+      sql.run('UPDATE event_payment_terms SET refundTitle=? WHERE paymentId=?', event.title, bill.id)
       next = 'refunded'
       message = '发起人已登记线下退款 ' + info + '，请核对到账情况'
       break

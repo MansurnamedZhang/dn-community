@@ -26,6 +26,10 @@ const original = () => ({
 })
 const price = { feeFen: 1990, payNote: '仅付款双方可见' }
 const fail = (status, fn) => assert.throws(fn, { status })
+function payment(member, entryId) {
+  const { id, status, updatedAt } = member.get(entryId).payments[0]
+  return { entryId, paymentId: id, expectedStatus: status, expectedUpdatedAt: updatedAt }
+}
 function fixture(t, dbPath = ':memory:') {
   let db = openDatabase(dbPath, seedData)
   t.after(() => db.close())
@@ -190,13 +194,7 @@ test('付费活动可在首次报名前调整费用，报名后冻结，隐藏�
   guest.call('join', { entryId: id, agreeFeeFen: price.feeFen, version: 3 })
   const bill = () => host.get(id).payments[0]
   const originalBill = bill()
-  const pay = (user, type) =>
-    user.call(type, {
-      entryId: id,
-      paymentId: bill().id,
-      expectedStatus: bill().status,
-      expectedUpdatedAt: bill().updatedAt,
-    })
+  const pay = (user, type) => user.call(type, payment(guest, id))
   for (const fields of [{ feeFen: 0 }, { feeFen: 2 }, { payNote: '另一账户' }])
     fail(409, () => host.edit(id, fields))
   host.edit(id, { capacity: 1, title: '修改后的活动' })
@@ -212,6 +210,7 @@ test('付费活动可在首次报名前调整费用，报名后冻结，隐藏�
   pay(guest, 'requestRefund')
   assert.equal(bill().status, 'refund_requested')
   assert.equal(host.get(id).attendees.length, 1)
+  host.edit(id, { title: '确认退款时的活动' })
   pay(host, 'confirmRefund')
   assert.equal(host.get(id).attendees.length, 0)
   assert.equal(bill().status, 'refunded')
@@ -219,11 +218,115 @@ test('付费活动可在首次报名前调整费用，报名后冻结，隐藏�
   assert.equal(guest.state().eventRefunds[0].feeFen, price.feeFen)
   assert.ok(guest.state().notices.some((n) => n.text.includes('已登记线下退款') && !n.entryId))
   assert.equal(observer.state().eventRefunds, undefined)
+  host.edit(id, { title: '退款后仅限内部查看的新标题' })
+  const receipt = guest.state()
+  assert.equal(receipt.eventRefunds[0].title, '确认退款时的活动')
+  assert.ok(!JSON.stringify(receipt).includes('退款后仅限内部查看的新标题'))
   fail(409, () => host.edit(id, { feeFen: 0 }))
   admin.hide(id, false)
   assert.equal(guest.state().eventRefunds, undefined)
   assert.equal(guest.get(id).payments[0].status, 'refunded')
   assert.equal(guest.get(id).payNote, undefined)
+})
+
+test('反复改期只延长待付款、已标记转账和已收款报名各自的退款期限', (t) => {
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { host, guest, observer, admin } = fixture(t)
+  const hour = 3600000
+  const id = host.create({ ...price, startsAt: now + 6 * hour })
+  const members = [guest, observer, admin]
+  for (const member of members) member.call('join', { entryId: id, agreeFeeFen: price.feeFen })
+  observer.call('reportPayment', payment(observer, id))
+  host.call('confirmPayment', payment(admin, id))
+  const checkTerms = (until) => {
+    for (const member of members) assert.equal(member.get(id).payments[0].refundUntil, until)
+    assert.deepEqual(
+      host.get(id).payments.map((bill) => bill.refundUntil),
+      [until, until, until],
+    )
+  }
+  checkTerms(now + 6 * hour)
+  for (const [start, until] of [
+    [2, 6],
+    [4, 6],
+    [8, 8],
+    [3, 8],
+  ]) {
+    host.edit(id, { startsAt: now + start * hour })
+    checkTerms(now + until * hour)
+  }
+})
+
+test('提前开场后按每笔报名判断退款和删除，延期后的截止时刻不可再申请', (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { host, guest, observer, admin } = fixture(t)
+  const initial = now + 6 * 3600000
+  const earlier = now + 2 * 3600000
+  const later = now + 4 * 3600000
+  const id = host.create({ ...price, startsAt: initial })
+  guest.call('join', { entryId: id, agreeFeeFen: price.feeFen })
+  host.call('confirmPayment', payment(guest, id))
+  host.edit(id, { startsAt: earlier })
+  observer.call('join', { entryId: id, agreeFeeFen: price.feeFen, version: 1 })
+  assert.equal(observer.get(id).payments[0].refundUntil, earlier)
+  host.call('confirmPayment', payment(observer, id))
+  host.edit(id, { startsAt: later })
+  assert.equal(guest.get(id).payments[0].refundUntil, initial)
+  assert.equal(observer.get(id).payments[0].refundUntil, later)
+  guest.call('report', { entryId: id, reason: '活动多次改期' })
+  const reportId = admin.state().reports.find((r) => r.entryId === id).id
+  const resolve = () => admin.call('resolve', { reportId, remove: true, version: 2 })
+  now = later
+  fail(409, () => observer.call('requestRefund', payment(observer, id)))
+  now = initial - 1
+  fail(409, () => host.call('remove', { entryId: id, version: 2 }))
+  fail(409, resolve)
+  guest.call('requestRefund', payment(guest, id))
+  assert.equal(guest.get(id).payments[0].status, 'refund_requested')
+  host.call('confirmRefund', payment(guest, id))
+  resolve()
+  assert.equal(host.get(id), undefined)
+})
+
+test('同一成员退款后再报名按新时间计算，申请和删除使用同一截止时刻', (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { host, guest } = fixture(t)
+  const entryId = host.create(price)
+  const earlier = now + 2 * 3600000
+  const enroll = (version) => {
+    guest.call('join', { entryId, version, agreeFeeFen: price.feeFen })
+    host.call('confirmPayment', payment(guest, entryId))
+  }
+  enroll(0)
+  host.edit(entryId, { startsAt: earlier })
+  guest.call('requestRefund', payment(guest, entryId))
+  host.call('confirmRefund', payment(guest, entryId))
+  enroll(1)
+  assert.equal(guest.get(entryId).payments[0].refundUntil, earlier)
+  const remove = () => host.call('remove', { entryId, version: 1 })
+  now = earlier - 1
+  fail(409, remove)
+  now = earlier
+  fail(409, () => guest.call('requestRefund', payment(guest, entryId)))
+  remove()
+  assert.equal(host.get(entryId), undefined)
+})
+
+test('下架后取消活动，待付款人失去活动权限仍收到不带链接的取消通知', (t) => {
+  const { host, guest, admin } = fixture(t)
+  const id = host.create(price)
+  guest.call('join', { entryId: id, agreeFeeFen: price.feeFen })
+  admin.hide(id)
+  host.call('cancel', { entryId: id, version: 1 })
+  assert.equal(guest.get(id), undefined)
+  const notices = guest
+    .state()
+    .notices.filter((n) => n.text.includes('周末读书会') && n.text.includes('已取消'))
+  assert.equal(notices.length, 1)
+  assert.equal(notices[0].entryId, undefined)
 })
 
 test('旧库补建管理记录，已退报名和移出成员不会解锁费用，重启不重新上架', (t) => {
@@ -237,7 +340,13 @@ test('旧库补建管理记录，已退报名和移出成员不会解锁费用�
   const pending = host.create(price)
   guest.call('join', { entryId: pending, agreeFeeFen: price.feeFen })
   f.db.run('DROP TABLE event_controls')
+  f.db.run('DROP TABLE IF EXISTS event_payment_terms')
   f.reopen()
+  const originalStart = host.get(pending).startsAt
+  assert.equal(guest.get(pending).payments[0].refundUntil, originalStart)
+  host.edit(pending, { startsAt: originalStart - 3600000 })
+  f.reopen()
+  assert.equal(guest.get(pending).payments[0].refundUntil, originalStart)
   assert.equal(host.get(left).feeLocked, true)
   fail(409, () => host.edit(left, price))
   admin.call('membership', { memberId: guest.me.id, active: false })
@@ -248,7 +357,7 @@ test('旧库补建管理记录，已退报名和移出成员不会解锁费用�
   admin.hide(pending)
   f.reopen()
   assert.equal(observer.get(pending), undefined)
-  assert.equal(host.get(pending).eventVersion, 1)
+  assert.equal(host.get(pending).eventVersion, 2)
   admin.hide(pending, false)
   assert.equal(observer.get(pending).feeFen, price.feeFen)
 })

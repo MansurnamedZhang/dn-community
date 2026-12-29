@@ -33,6 +33,7 @@ export interface EventPayment {
   id: string
   memberId: string
   status: 'pending' | 'reported' | 'reported_exit' | 'paid' | 'refund_requested' | 'refunded'
+  refundUntil?: number
   createdAt: number
   updatedAt: number
 }

@@ -10,7 +10,7 @@ import { weixinFixture } from './weixin-fixture.mjs'
 
 // Resolve the generated WXML event key so the test exercises the compiled button,
 // including its emitted payload, without depending on the compiler's short names.
-function componentTap(name, button, props, store, emit) {
+function componentTap(name, button, props, store, emit, available = true) {
   const read = (file) => readFileSync(resolve(import.meta.dirname, '../.qa/mp-shared', file), 'utf8')
   const markup = read('components/' + name + '.wxml')
   const element = markup.match(/<button\b[^>]*>/g)?.find((tag) =>
@@ -56,8 +56,8 @@ function componentTap(name, button, props, store, emit) {
   try {
     const render = scope.run(() => component.setup(props, { emit }))
     const tree = render(props, {})
-    assert.equal(typeof tree[key], 'function', button + ' is not available')
-    return tree[key]()
+    assert.equal(typeof tree[key] === 'function', available, button + ' availability')
+    if (available) return tree[key]()
   } finally {
     scope.stop()
   }
@@ -157,6 +157,27 @@ try {
   assert.equal(findEvent(await webState()).payments[0].status, 'reported')
   await web('confirmPayment', payment('reported'))
   await until(() => event().payments[0].status === 'paid', 'MP sees confirmed payment')
+  // Render a rescheduled event against a local clock without changing the live fixture.
+  const originalStart = event().startsAt
+  const earlierStart = originalStart - 3600000
+  async function checkRefundButton(at, refundUntil, available) {
+    const entry = { ...event(), startsAt: earlierStart, payments: [{ ...event().payments[0], refundUntil }] }
+    const actions = []
+    await componentTap(
+      'PaidEvent',
+      'request-refund',
+      { entry, canJoin: false, started: at >= earlierStart },
+      { ...store, now: ref(at), confirm: async () => true },
+      (name, type, data) => actions.push([name, type, { ...data }]),
+      available,
+    )
+    assert.deepEqual(actions, available ? [['payment', 'requestRefund', payment('paid')]] : [])
+  }
+  await checkRefundButton(originalStart - 1, originalStart, true)
+  await checkRefundButton(originalStart, originalStart, false)
+  await checkRefundButton(originalStart + 1, originalStart, false)
+  await checkRefundButton(earlierStart - 1, undefined, true)
+  await checkRefundButton(earlierStart, undefined, false)
   await tapPayment('request-refund', 'requestRefund')
   const requested = findEvent(await webState())
   assert.equal(requested.payments[0].status, 'refund_requested')

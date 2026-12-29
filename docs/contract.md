@@ -73,7 +73,9 @@
 - 发布活动可附加 `feeFen`（人民币分，0 或省略为免费，最高 99999999）。收费必填 `payNote`，最多 200 字。仅发起人与尚有报名及有效账单的成员可读。发起人可见全部 `payments`，其他成员仅可见本人最近一笔。
 - 付费报名传 `join {entryId,version,agreeFeeFen}`，金额必须与活动一致。报名产生一笔 `pending` 记录并占位。活动开始前，未付款成员可用 `leave {entryId,paymentId,expectedUpdatedAt}` 解除。下列账务操作都传 `entryId, paymentId, expectedStatus, expectedUpdatedAt`，从最新记录取值。状态或版本冲突返回 409，重新核实后再提交。
 - 成员 `reportPayment` 标记已转账（`reported`），发起人 `confirmPayment` 确认收款（`paid`）或 `resetPayment` 标记未到账。线下收款可直接从待付款确认。
-- 发起人已确认收款后，成员可在活动开始前用 `requestRefund` 申请退出（`refund_requested`），待发起人实际退款并 `confirmRefund` 后释放名额（`refunded`）。活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。资金由双方线下处理，社区只记录状态。
+- 每笔报名的 `payments[].refundUntil` 是退款申请截止时间，单位为毫秒。报名时取该场活动的开始时间。改期时，待付款、已标记转账和已收款记录只延长到更晚的开始时间。退出后重新报名会生成独立的截止时间。
+- 确认收款后，成员可在服务端时间小于 `refundUntil` 时用 `requestRefund` 申请退出（`refund_requested`）。申请期内的已收款记录、待核实和待退款的款项都会阻止删除活动，包括通过举报移除。发起人线下退款并 `confirmRefund` 后释放名额（`refunded`）。资金由双方线下处理，社区只记录状态。
+- 活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。下架后再取消时，失去查看权限的待付款成员收到不带活动链接的通知。已退款成员的 `eventRefunds` 显示确认退款当时的标题，后续改名不会更改这份摘要。
 
 ## 小橱窗
 

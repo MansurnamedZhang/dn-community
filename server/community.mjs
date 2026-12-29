@@ -156,16 +156,26 @@ function requireAuthor(me, target) {
 }
 
 function cancelEvent(sql, event, actor) {
-  const people = new Set(
-    sql.all('SELECT userId FROM attendees WHERE entryId=?', event.id).map((row) => row.userId),
+  // Closing an unpaid reservation may revoke access to a hidden event in this transaction.
+  const recipients = new Map(
+    sql
+      .all(
+        `SELECT a.userId,c.hidden=1 AND p.id IS NOT NULL AND m.role!='admin' AS detach
+       FROM attendees a JOIN members m ON m.id=a.userId
+       LEFT JOIN event_controls c ON c.entryId=a.entryId
+       LEFT JOIN event_payments p ON p.entryId=a.entryId AND p.memberId=a.userId AND p.status='pending'
+       WHERE a.entryId=?`,
+        event.id,
+      )
+      .map(({ userId, detach }) => [userId, detach]),
   )
-  people.add(event.authorId)
-  people.delete(actor.id)
+  recipients.set(event.authorId, false)
+  recipients.delete(actor.id)
   sql.run('UPDATE entries SET cancelled=1 WHERE id=?', event.id)
   closeFees(sql, event.id, Date.now())
   const fee = sql.get('SELECT 1 FROM event_fees WHERE entryId=?', event.id)
-  for (const id of people)
-    notify(sql, id, `活动「${event.title}」已取消` + (fee ? '，已转账请与发起人核对线下退款' : ''), event.id)
+  const message = `活动「${event.title}」已取消` + (fee ? '，已转账请与发起人核对线下退款' : '')
+  for (const [id, detach] of recipients) notify(sql, id, message, detach ? undefined : event.id)
 }
 
 function registration(sql, me, input, event, now) {

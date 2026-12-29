@@ -1,7 +1,7 @@
 import { categories } from '../src/lib/model.ts'
 import { check, eventFields, text } from './input.mjs'
 import { replacementImages } from './image-access.mjs'
-import { saveFee } from './event-fees.mjs'
+import { extendRefundDeadlines, saveFee } from './event-fees.mjs'
 
 // Old events are public at version zero. All mutations run in the caller's write transaction.
 export const eventControlSchema = `
@@ -93,6 +93,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
     changes.push('活动详情有更新')
   if (updateFee(sql, event, input, users.length)) changes.push('报名费用信息已更新')
   if (!changes.length) return
+  if (startsAt > event.startsAt) extendRefundDeadlines(sql, event.id, startsAt)
   sql.run(
     `UPDATE entries SET title=?,category=?,body=?,images=?,startsAt=?,deadline=?,location=?,capacity=?
      WHERE id=?`,
