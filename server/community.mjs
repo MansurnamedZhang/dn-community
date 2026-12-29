@@ -156,8 +156,7 @@ export function authenticated(sql, authorization, input, { shared = false, class
   return { ...result, state: snapshot(sql, sql.get('SELECT * FROM members WHERE id=?', me.id), hash) }
 }
 
-function notify(sql, userId, message, entryId, listing = false, actorId) {
-  const id = randomUUID()
+function notify(sql, userId, message, entryId, listing = false, actorId, id = randomUUID()) {
   insertNotice(sql, {
     id,
     userId,

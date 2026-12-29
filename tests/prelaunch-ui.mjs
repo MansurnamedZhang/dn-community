@@ -77,6 +77,87 @@ async function join(p, name) {
   await see(p, '.sync-state.live')
   assert.equal(started.length, 1)
 }
+async function verifyVenueAfterClosure() {
+  const identity = (op, fields = {}) => site.action(site.admin, 'identity', { op, ...fields })
+  const { venue, ticket } = await identity('venueCreate', {
+    mode: 'dynamic',
+    label: '注销名额验证',
+    hours: 1,
+    limit: 1,
+  })
+  const path = '/#/pages/access?join=' + ticket
+  const member = await open(390, path)
+  await see(member, '.venue-form')
+  await member.locator('.venue-name input').fill('现场成员演练')
+  await member.getByText('短期体验', { exact: true }).first().click()
+  await click(member, '.policy-consent')
+  await click(member, '.venue-submit')
+  await see(member, '.venue-joined')
+  await click(member, '.access-home')
+  await account(member)
+  const before = await identity('venueList')
+  assert.ok(before.recent.some((row) => row.venueId === venue.id))
+  await click(member, '.policy-menu .policy-account')
+  await click(member, '.close-start')
+  await member.locator('.close-phrase input').fill('确认注销')
+  await click(member, '.close-submit')
+  await see(member, '.gate .gate-code')
+  const after = await identity('venueList')
+  assert.equal(after.venues.find((row) => row.id === venue.id)?.used, 1)
+  assert.equal(
+    after.recent.some((row) => row.venueId === venue.id),
+    false,
+  )
+  assert.ok(!JSON.stringify(after).includes('现场成员演练'))
+  const visitor = await open(375, path)
+  await visitor.locator('.access-error').filter({ hasText: '已满' }).waitFor()
+  assert.equal(await visitor.locator('.venue-submit').count(), 0)
+  await visitor.close()
+  await member.close()
+  console.log('PASS Worker and mobile web keep the admission limit after closure, without a personal entry')
+}
+
+async function verifyReceiptAfterEdit() {
+  const payer = await site.join('账单核对演练')
+  const entryId = site.paidId
+  const memberId = payer.state.me.id
+  const event = payer.state.entries.find((e) => e.id === entryId)
+  const { title, category, location, startsAt, deadline, capacity, body, feeFen } = event
+  const hiddenTitle = '下架后修改的活动名称'
+  const admin = (type, fields) => site.action(site.admin, type, fields)
+  await site.action(payer, 'join', { entryId, agreeFeeFen: feeFen })
+  await admin('membership', { memberId, active: false })
+  await admin('setEventHidden', { entryId, version: 0, hidden: true })
+  await site.action(site.host, 'editEvent', {
+    entryId,
+    version: 1,
+    title: hiddenTitle,
+    category,
+    location,
+    startsAt,
+    deadline,
+    capacity,
+    body,
+  })
+  await admin('membership', { memberId, active: true })
+  const phone = await open(390)
+  await signIn(phone, await site.issue(payer))
+  await account(phone)
+  await see(phone, '.closed-receipt')
+  assert.equal(await phone.locator('.receipt-title').innerText(), title)
+  assert.ok(!(await phone.locator('body').innerText()).includes(hiddenTitle))
+  await click(phone, '.closed-receipt .receipt-action')
+  await see(phone, '.uni-modal__btn_primary')
+  assert.ok(!(await phone.locator('body').innerText()).includes(hiddenTitle))
+  await click(phone, '.uni-modal__btn_primary')
+  await phone.locator('.closed-receipt').filter({ hasText: '待核实' }).waitFor()
+  assert.equal(await phone.locator('.receipt-title').innerText(), title)
+  await phone.close()
+  console.log(
+    'PASS mobile web shows only the original activity title on the detached receipt and report dialog',
+  )
+}
+
 try {
   browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
@@ -175,6 +256,8 @@ try {
   const direct = await open(390, '/#/pages/legal?doc=privacy')
   await see(direct, '.legal-page')
   assert.match(await direct.locator('.legal-page').innerText(), /隐私政策/)
+  await verifyVenueAfterClosure()
+  await verifyReceiptAfterEdit()
   assert.deepEqual(errors, [])
   console.log(
     'PASS 320px registration requires opt-in, withdrawal signs out, guest policy deep link stays readable',

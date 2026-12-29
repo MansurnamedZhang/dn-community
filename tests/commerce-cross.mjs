@@ -307,6 +307,62 @@ try {
     'PASS Worker and compiled MP buttons for registration, payment, unverified exit, late report, refunds and seats',
   )
 
+  // Keep the payer's original reference after a suspension, even if the hidden activity changes.
+  const original = {
+    title: '夏日摄影练习',
+    category: '兴趣生活',
+    location: '一楼会面',
+    body: '练习活动',
+    startsAt: Date.now() + 172800000,
+    deadline: Date.now() + 86400000,
+    capacity: 2,
+  }
+  const { entryId: hiddenId } = await web('create', { ...original, kind: 'event', feeFen, payNote })
+  await until(() => store.state.entries.some((e) => e.id === hiddenId), 'MP sees second event')
+  assert.ok(await store.act('join', { entryId: hiddenId, agreeFeeFen: feeFen, version: 0 }))
+  const recordId = store.state.entries.find((e) => e.id === hiddenId).payments[0].id
+  await web('membership', { memberId: me, active: false })
+  await web('setEventHidden', { entryId: hiddenId, hidden: true, version: 0 })
+  const privateTitle = '仅主办方可见的改名'
+  await web('editEvent', { ...original, title: privateTitle, entryId: hiddenId, version: 1 })
+  await web('membership', { memberId: me, active: true })
+  await store.refresh()
+  const hiddenBill = () => store.state.closedPayments?.find((p) => p.id === recordId)
+  await until(() => hiddenBill()?.status === 'cancelled_pending', 'MP sees detached payment')
+  const assertOriginal = () => {
+    assert.equal(hiddenBill().title, original.title)
+    assert.ok(!store.state.entries.some((e) => e.id === hiddenId))
+    assert.ok(!JSON.stringify(store.state).includes(privateTitle))
+  }
+  assertOriginal()
+  assert.ok(
+    await store.act('reportPayment', {
+      paymentId: recordId,
+      expectedStatus: hiddenBill().status,
+      expectedUpdatedAt: hiddenBill().updatedAt,
+    }),
+  )
+  assertOriginal()
+  const reconcile = async (type, status) => {
+    assert.equal(hiddenBill().status, status)
+    await web(type, {
+      entryId: hiddenId,
+      paymentId: recordId,
+      expectedStatus: status,
+      expectedUpdatedAt: hiddenBill().updatedAt,
+    })
+  }
+  await reconcile('confirmPayment', 'reported_exit')
+  await until(() => hiddenBill()?.status === 'refund_requested', 'MP sees refund pending')
+  assertOriginal()
+  await reconcile('confirmRefund', 'refund_requested')
+  const refund = () => store.state.eventRefunds?.find((p) => p.id === recordId)
+  await until(() => !!refund(), 'MP sees detached refund')
+  assert.equal(refund().title, original.title)
+  assert.equal(hiddenBill(), undefined)
+  assert.ok(!JSON.stringify(store.state).includes(privateTitle))
+  console.log('PASS Worker and compiled MP protect the title on the bill, notices and completed refund')
+
   const contact = '测试用的联系信息'
   const art = readFileSync('src/static/art/mark.png')
   const created = await web('createListing', {

@@ -2,6 +2,7 @@ import {
   go,
   identityRpc,
   isShared,
+  loginGuard,
   phase,
   state,
   pendingKey,
@@ -256,6 +257,7 @@ export async function identityRequest(
   // Signing in clears pending receipts; only the chosen receipt may enable renewal.
   const receipt =
     submitting || op === 'venuePoll' ? pending().find((item) => item.claim === fields.claim) : undefined
+  const receiptCurrent = receipt && loginGuard()
   let result: IdentityReply
   try {
     result = (await identityRpc(op, { ...fields, ...extra }, current)) as IdentityReply
@@ -273,6 +275,7 @@ export async function identityRequest(
     if (submitting && status && status >= 400 && status < 500) forget(fields.claim)
     throw error
   }
+  if (receiptCurrent && !receiptCurrent()) throw new Error('本机身份已更新，请重新打开社区')
   if (
     receipt?.accepted === policyVersion &&
     (result.status === 'joined' ||
@@ -305,40 +308,53 @@ export async function identityRequest(
   }
   return result
 }
-export async function wechatLogin() {
+function canRestoreWechat() {
+  return (
+    uni.getStorageSync(wechatRestoreKey) === true &&
+    !uni.getStorageSync('dn-explicit-logout') &&
+    // Before 2.0 this was the only persisted sign-out marker. Preserve
+    // explicit account choice on upgrade, without blocking normal renewals.
+    (!uni.getStorageSync('dn-choose-identity') || !!uni.getStorageSync('dn-had-member'))
+  )
+}
+let attempted = false
+async function signInWechat(automatic: boolean) {
   if (!mp || !isShared.value || phase.value !== 'login') return false
+  const valid = loginGuard()
+  const current = () => valid() && phase.value === 'login' && (!automatic || canRestoreWechat())
+  if (!current()) return false
+  if (automatic) {
+    if (attempted) return false
+    attempted = true
+    const capabilities = await identityRequest('capabilities', {}, current)
+    if (!capabilities.wechatEnabled || !current()) return false
+  }
   const code = await loginCode()
-  if (phase.value !== 'login') return false
-  const result = await identityRequest('wxLogin', { wxCode: code })
+  if (!current()) return false
+  const result = await identityRequest('wxLogin', { wxCode: code }, current)
+  // A successful exchange has already cleared the old renewal flag and left the gate.
+  if (!valid()) return false
   if (result.status === 'joined') uni.setStorageSync(wechatRestoreKey, true)
   else uni.removeStorageSync(wechatRestoreKey)
   return result.status === 'joined'
 }
+export function wechatLogin() {
+  return signInWechat(false)
+}
 export async function wechatBinding(bind: boolean) {
   const id = state.me.id
+  const valid = loginGuard()
+  const current = () => valid() && !!id && id === state.me.id && state.me.active
+  if (!current()) throw new Error('当前身份已切换')
   const wxCode = await loginCode()
-  if (!id || id !== state.me.id || !state.me.active) throw new Error('当前身份已切换')
-  await identityRequest(bind ? 'wxBind' : 'wxUnbind', { wxCode })
+  await identityRequest(bind ? 'wxBind' : 'wxUnbind', { wxCode }, current)
+  if (!current()) throw new Error('当前身份已切换')
   if (bind) uni.setStorageSync(wechatRestoreKey, true)
   else uni.removeStorageSync(wechatRestoreKey)
 }
-let attempted = false
 export async function restoreWechat() {
-  if (
-    !mp ||
-    attempted ||
-    !isShared.value ||
-    phase.value !== 'login' ||
-    uni.getStorageSync(wechatRestoreKey) !== true ||
-    uni.getStorageSync('dn-explicit-logout') ||
-    // Before 2.0 this was the only persisted sign-out marker. Preserve
-    // explicit account choice on upgrade, without blocking normal renewals.
-    (uni.getStorageSync('dn-choose-identity') && !uni.getStorageSync('dn-had-member'))
-  )
-    return
-  attempted = true
   try {
-    if ((await identityRequest('capabilities')).wechatEnabled) await wechatLogin()
+    await signInWechat(true)
   } catch {
     // The login gate retains explicit retry and the original code paths while offline.
   }

@@ -45,6 +45,13 @@ function checkObligations(sql, id, now) {
 }
 
 function revokeAccess(sql, id) {
+  // Completed admissions consume capacity permanently. Keep only the site total.
+  sql.run(
+    `INSERT INTO admission_closed_counts(siteId,joinedCount)
+     SELECT siteId,1 FROM admission_claims WHERE memberId=? AND status='joined'
+     ON CONFLICT(siteId) DO UPDATE SET joinedCount=joinedCount+1`,
+    id,
+  )
   // Remove the linked applications before unlinking WeChat. Device delivery
   // nonces cascade with the claims. Keep the expiring replay barriers.
   sql.run(
@@ -159,6 +166,10 @@ function clearPublications(sql, id) {
       eventId,
     )
     sql.run("UPDATE event_fees SET payNote='' WHERE entryId=?", eventId)
+    sql.run(
+      'DELETE FROM event_payment_release_titles WHERE paymentId IN (SELECT id FROM event_payments WHERE entryId=?)',
+      eventId,
+    )
     sql.run(
       `UPDATE event_payment_terms SET refundTitle=NULL
        WHERE paymentId IN (SELECT id FROM event_payments WHERE entryId=?)`,

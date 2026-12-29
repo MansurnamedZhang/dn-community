@@ -329,6 +329,125 @@ test('下架后取消活动，待付款人失去活动权限仍收到不带链�
   assert.equal(notices[0].entryId, undefined)
 })
 
+for (const [scenario, action, legacyTitle] of [
+  ['核实到账和退款', 'confirmPayment'],
+  ['补报后核实未到账', 'resetPayment'],
+  ['直接核实未到账', 'closeUnpaid'],
+  ['旧账单无标题时退款', 'confirmPayment', null],
+  ['旧账单标题为空时退款', 'confirmPayment', ''],
+]) {
+  test(`停用释放名额后改名、下架再取消，${scenario}不透露新标题`, (t) => {
+    const { db, host, guest, admin } = fixture(t)
+    const entryId = host.create(price)
+    guest.call('join', { entryId, agreeFeeFen: price.feeFen })
+    host.edit(entryId, { title: '释放时的活动' })
+    admin.call('membership', { memberId: guest.me.id, active: false })
+    const [released] = host.get(entryId).payments
+    const legacy = legacyTitle !== undefined
+    if (legacyTitle === null)
+      db.run('DELETE FROM event_payment_release_titles WHERE paymentId=?', released.id)
+    if (legacyTitle === '')
+      db.run("UPDATE event_payment_release_titles SET title='' WHERE paymentId=?", released.id)
+    host.edit(entryId, { title: '释放后不公开的新标题' })
+    admin.hide(entryId)
+    admin.call('membership', { memberId: guest.me.id, active: true })
+    const title = legacy ? '已释放名额的活动' : '释放时的活动'
+    function checkState(status) {
+      const state = guest.state()
+      assert.deepEqual(host.get(entryId).attendees, [])
+      for (const secret of [entryId, '释放后不公开的新标题', price.payNote])
+        assert.ok(!JSON.stringify(state).includes(secret))
+      if (!status) {
+        assert.equal(state.closedPayments, undefined)
+        return state
+      }
+      const [bill] = state.closedPayments
+      assert.equal(bill.status, status)
+      assert.equal(bill.title, title)
+      assert.equal(bill.id, released.id)
+      assert.equal(bill.closedAt, released.closedAt)
+      assert.equal(bill.feeFen, price.feeFen)
+      return state
+    }
+    checkState('cancelled_pending')
+    host.call('cancel', { entryId, version: host.get(entryId).eventVersion })
+    const [bill] = checkState('cancelled_pending').closedPayments
+    if (action !== 'closeUnpaid') {
+      guest.call('reportPayment', {
+        paymentId: bill.id,
+        expectedStatus: bill.status,
+        expectedUpdatedAt: bill.updatedAt,
+      })
+      checkState('reported_exit')
+    }
+    host.call(action, payment(host, entryId))
+    if (action === 'confirmPayment') {
+      const pending = checkState('refund_requested')
+      assert.ok(pending.notices.some((n) => n.text.includes('已确认收到 「' + title + '」') && !n.entryId))
+      host.call('confirmRefund', payment(host, entryId))
+      const final = checkState()
+      assert.equal(final.eventRefunds[0].id, bill.id)
+      assert.equal(final.eventRefunds[0].title, legacy ? '已退款活动' : title)
+      assert.ok(final.notices.some((n) => n.text.includes('已登记线下退款 「' + title + '」') && !n.entryId))
+    } else {
+      const final = checkState()
+      assert.equal(final.eventRefunds, undefined)
+      assert.ok(final.notices.some((n) => n.text.includes('核实未收到 「' + title + '」') && !n.entryId))
+    }
+  })
+}
+
+test('升级前的脱链通知与已退款摘要不显示事后改名，保留金额和处理结果，不改写原记录', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dn-payment-upgrade-'))
+  const f = fixture(t, join(dir, 'payments.sqlite'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { host, guest, admin } = f
+  const entryId = host.create(price)
+  guest.call('join', { entryId, agreeFeeFen: price.feeFen })
+  admin.call('membership', { memberId: guest.me.id, active: false })
+  admin.hide(entryId)
+  const hiddenTitle = '修改后仅主办方可见」¥3.00「请勿显示'
+  host.edit(entryId, { title: hiddenTitle })
+  admin.call('membership', { memberId: guest.me.id, active: true })
+  const paymentId = host.get(entryId).payments[0].id
+  host.call('confirmPayment', payment(host, entryId))
+  host.call('confirmRefund', payment(host, entryId))
+  // Emulate 0.7.2 before the release-title table and scoped payment notices.
+  f.db.run('DROP TABLE event_payment_release_titles')
+  f.db.run('UPDATE event_payment_terms SET refundTitle=? WHERE paymentId=?', hiddenTitle, paymentId)
+  const original = '「' + hiddenTitle + '」¥19.90'
+  for (const [i, text] of [
+    '发起人已确认收到 ' + original + '，报名已取消，请与发起人联系退款',
+    '发起人已登记线下退款 ' + original + '，请核对到账情况',
+    '发起人核实未收到 ' + original + '，该笔报名已关闭。如已付款，请凭转账记录与发起人核对',
+  ].entries()) {
+    f.db.run(
+      'INSERT INTO notices(id,userId,text,createdAt,read) VALUES(?,?,?,?,0)',
+      'legacy-' + i,
+      guest.me.id,
+      text,
+      Date.now(),
+    )
+  }
+  for (let i = 0; i < 2; i++) {
+    f.reopen()
+    const state = guest.state()
+    assert.ok(!JSON.stringify(state).includes('修改后仅主办方可见'))
+    assert.ok(!JSON.stringify(state).includes('请勿显示'))
+    assert.equal(state.eventRefunds[0].title, '已退款活动')
+    assert.equal(state.eventRefunds[0].feeFen, price.feeFen)
+    const notices = state.notices.filter((n) => n.id.startsWith('legacy-'))
+    assert.equal(notices.length, 3)
+    assert.ok(notices.every((n) => n.text.includes('¥19.90') && !n.entryId))
+    assert.ok(notices.some((n) => n.text.includes('已登记线下退款')))
+    assert.equal(
+      f.db.get('SELECT refundTitle FROM event_payment_terms WHERE paymentId=?', paymentId).refundTitle,
+      hiddenTitle,
+    )
+    assert.ok(f.db.get('SELECT text FROM notices WHERE id=?', 'legacy-1').text.includes(hiddenTitle))
+  }
+})
+
 test('已下架活动的发起人停用后仍可补报，管理员协助联系，恢复后仍由本人核款', (t) => {
   const { host, guest, admin, observer } = fixture(t)
   const id = host.create(price)

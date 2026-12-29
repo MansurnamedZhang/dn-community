@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { digest } from '../server/access.mjs'
+import { closeAccount } from '../server/account-closure.mjs'
 import { openDatabase } from '../server/database.mjs'
+import { identitySchema } from '../server/identity-schema.mjs'
 import { handleVenue } from '../server/identity-venue.mjs'
 import { seedData } from '../server/seed.mjs'
 
@@ -30,7 +32,11 @@ function fixture(t) {
   const poll = ({ claim }, fields) => call('venuePoll', { claim, ...fields })
   const row = ({ claim }) => sql.get('SELECT * FROM admission_claims WHERE claimHash=?', digest(claim))
   const review = (form, approve) => admin('venueReview', { id: row(form).id, approve })
-  return { sql, owner, members, at, call, admin, list, create, scan, join, poll, row, review }
+  const close = ({ memberId }) =>
+    sql.transaction(true, () =>
+      closeAccount(sql, { id: memberId }, { memberId, confirmation: '确认注销' }, now),
+    )
+  return { sql, owner, members, at, call, admin, list, create, scan, join, poll, row, review, close }
 }
 
 test('仅在册管理员可管理现场码，不能通过请求体冒充管理员或绕过入口上限', (t) => {
@@ -104,6 +110,47 @@ test('看码仅生成短期表单，动态入驻忽略伪造角色和微信授�
   fails(() => join(form), 410)
   assert.deepEqual(poll(form), expired)
   assert.equal(members(), count + 1)
+})
+
+test('动态码旧库升级后，注销只保留入口累计用量，重复初始化和已扫码表单都不能重开名额', (t) => {
+  const { sql, create, scan, join, close, list, row, admin } = fixture(t)
+  const code = create({ limit: 2 })
+  const first = scan(code)
+  const waiting = scan(code)
+  const member = join(first)
+  const initialize = () => {
+    for (const stmt of identitySchema.split(';')) if (stmt.trim()) sql.run(stmt)
+  }
+  sql.run('DROP TABLE admission_closed_counts')
+  initialize()
+  assert.equal(list().venues[0].used, 1)
+  close(member)
+  assert.equal(row(first), undefined)
+  assert.equal(admin('venueShow', { id: code.venue.id }).venue.used, 1)
+  const second = join(scan(code))
+  assert.equal(list().venues[0].used, 2)
+  close(second)
+  initialize()
+  assert.deepEqual(list(), { venues: [{ ...code.venue, used: 2 }], applications: [], recent: [] })
+  fails(() => scan(code), 409)
+  fails(() => join(waiting), 409)
+  assert.equal(create().venue.used, 0)
+})
+
+test('固定码审核并领取后注销，其他待审申请不能复用名额', (t) => {
+  const { create, scan, join, review, poll, close, list } = fixture(t)
+  const code = create({ mode: 'review', limit: 1 })
+  const first = scan(code)
+  const waiting = scan(code)
+  join(first)
+  join(waiting)
+  review(first, true)
+  close(poll(first))
+  assert.equal(list().venues[0].used, 1)
+  assert.deepEqual(list().recent, [])
+  assert.deepEqual(poll(first), expired)
+  fails(() => review(waiting, true), 409)
+  assert.equal(review(waiting, false).status, 'denied')
 })
 
 test('动态码在截止前按期完成最后一次换码，最终一段不再轮换', (t) => {

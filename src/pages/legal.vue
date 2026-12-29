@@ -42,7 +42,7 @@ async function withdraw() {
   try {
     const ok = await confirm(
       '撤回本机同意？',
-      '将清除本机同意记录、待审核申请回执并退出登录。其他设备的登录和微信绑定仍保留。请先确保可以找回账号。',
+      '将停止本机自动登录，清除同意记录和待审核申请回执，并退出登录。其他设备的登录和微信绑定仍保留。请先确保可以找回账号。',
     )
     if (ok && owner === member.value) withdrawPolicy()
   } finally {

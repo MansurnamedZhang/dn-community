@@ -2,7 +2,7 @@ import { signImage } from './image-access.mjs'
 import { imageIndexSchema } from './image-index.mjs'
 import { imageMirrorSchema } from './image-mirror.mjs'
 import { listingSchema, listingsFor } from './listings.mjs'
-import { feeSchema, attachFees } from './event-fees.mjs'
+import { feeSchema, attachFees, releasedTitleFallback } from './event-fees.mjs'
 import { chatSchema, chatSummaries, safetySnapshot } from './chat.mjs'
 import { closureSchema } from './account-closure.mjs'
 import { topicSchema, attachTopics, insertTopic } from './topics.mjs'
@@ -187,6 +187,17 @@ function member(row) {
   return { ...row, active: Boolean(row.active), tags: JSON.parse(row.tags) }
 }
 
+// Before 0.7.3 a detached payment notice could quote a later, hidden title.
+// The payment may since have been closed and deleted. Only mask the title at
+// read time, even if it contains another closing quote and currency symbol.
+function noticeText(row) {
+  if (row.entryId || row.id.startsWith('payment:')) return row.text
+  return row.text.replace(
+    /^(发起人(?:已确认收到|核实未收到|已登记线下退款) )「[\s\S]*」(?=¥\d)/u,
+    '$1「' + releasedTitleFallback + '」',
+  )
+}
+
 function omitNulls(row) {
   return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
 }
@@ -251,6 +262,7 @@ export function snapshot(sql, current, sessionHash) {
     .filter((row) => !blocked.has(row.entryId))
     .map(({ removed, ...row }) => ({
       ...omitNulls(row),
+      text: noticeText(row),
       read: Boolean(row.read),
       ...(removed && { removed: true }),
     }))
@@ -267,14 +279,17 @@ export function snapshot(sql, current, sessionHash) {
   const closedPayments = blocked.size
     ? sql
         .all(
-          `SELECT p.id,e.title,f.feeFen,p.updatedAt,x.closedAt,m.active AS hostActive,
+          `SELECT p.id,COALESCE(NULLIF(r.title,''),?) AS title,f.feeFen,p.updatedAt,x.closedAt,
+          m.active AS hostActive,
           CASE WHEN p.status='pending' THEN 'cancelled_pending' ELSE p.status END AS status
          FROM event_payments p JOIN event_payment_exits x ON x.paymentId=p.id
+         LEFT JOIN event_payment_release_titles r ON r.paymentId=p.id
          JOIN event_fees f ON f.entryId=p.entryId JOIN entries e ON e.id=p.entryId
          JOIN members m ON m.id=e.authorId
          WHERE p.memberId=? AND x.closedAt IS NOT NULL
            AND p.status IN ('pending','reported_exit','refund_requested')
            AND p.entryId IN (${blockedEvents}) ORDER BY p.updatedAt DESC`,
+          releasedTitleFallback,
           me.id,
           ...viewerParams(me.role, me.id),
         )
@@ -283,8 +298,14 @@ export function snapshot(sql, current, sessionHash) {
   // A completed refund is still the member's own receipt after group and event access end.
   const eventRefunds = blocked.size
     ? sql.all(
-        `SELECT p.id,COALESCE(t.refundTitle,'已退款活动') AS title,f.feeFen,p.updatedAt FROM event_payments p
-       LEFT JOIN event_payment_terms t ON t.paymentId=p.id JOIN event_fees f ON f.entryId=p.entryId
+        // Legacy refundTitle was captured at refund, potentially AFTER access
+        // ended. Released seats may only use a snapshot from the release itself.
+        `SELECT p.id,COALESCE(NULLIF(CASE WHEN x.closedAt IS NULL THEN t.refundTitle ELSE r.title END,''),'已退款活动') AS title,
+       f.feeFen,p.updatedAt FROM event_payments p
+       LEFT JOIN event_payment_terms t ON t.paymentId=p.id
+       LEFT JOIN event_payment_exits x ON x.paymentId=p.id
+       LEFT JOIN event_payment_release_titles r ON r.paymentId=p.id
+       JOIN event_fees f ON f.entryId=p.entryId
        WHERE p.memberId=? AND p.status='refunded' AND p.entryId IN (${blockedEvents})
        ORDER BY p.updatedAt DESC`,
         me.id,

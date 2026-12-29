@@ -402,12 +402,12 @@ test('旧库新增退出记录表后保留原状态约束和唯一索引，重�
   const db = new DatabaseSync(':memory:', { enableForeignKeyConstraints: true })
   t.after(() => db.close())
   db.exec(`
-    CREATE TABLE entries(id TEXT PRIMARY KEY, startsAt INTEGER);
+    CREATE TABLE entries(id TEXT PRIMARY KEY, startsAt INTEGER, title TEXT);
     CREATE TABLE members(id TEXT PRIMARY KEY);
     CREATE TABLE attendees(entryId TEXT, userId TEXT);
     ${feeSchema}
     DROP TABLE event_payment_exits;
-    INSERT INTO entries VALUES('e',100);
+    INSERT INTO entries VALUES('e',100,'释放时的活动');
     INSERT INTO members VALUES('m');
     INSERT INTO attendees VALUES('e','m');
     INSERT INTO event_fees VALUES('e',100,'测试收款说明');
@@ -417,13 +417,24 @@ test('旧库新增退出记录表后保留原状态约束和唯一索引，重�
   db.exec(feeSchema)
   closeFees({ run: (query, ...args) => db.prepare(query).run(...args) }, 'e', 10)
   db.exec(feeSchema)
-  const query = db.prepare(`SELECT p.status,x.closedAt,t.refundUntil FROM event_payments p
-    JOIN event_payment_exits x ON x.paymentId=p.id JOIN event_payment_terms t ON t.paymentId=p.id`)
-  assert.deepEqual({ ...query.get() }, { status: 'pending', closedAt: 10, refundUntil: 120 })
+  const query =
+    db.prepare(`SELECT p.status,x.closedAt,t.refundUntil,r.title AS releaseTitle FROM event_payments p
+    JOIN event_payment_exits x ON x.paymentId=p.id JOIN event_payment_terms t ON t.paymentId=p.id
+    JOIN event_payment_release_titles r ON r.paymentId=p.id`)
+  assert.deepEqual(
+    { ...query.get() },
+    {
+      status: 'pending',
+      closedAt: 10,
+      refundUntil: 120,
+      releaseTitle: '释放时的活动',
+    },
+  )
   assert.throws(() => db.exec("UPDATE event_payments SET status='cancelled_pending'"), /CHECK/)
   assert.throws(() => db.exec("INSERT INTO event_payments VALUES('b','e','m','pending',2,2)"), /UNIQUE/)
   db.exec("DELETE FROM entries WHERE id='e'")
   assert.deepEqual(db.prepare('SELECT * FROM event_payment_exits').all(), [])
+  assert.deepEqual(db.prepare('SELECT * FROM event_payment_release_titles').all(), [])
 })
 
 test('他人未标记转账前后均不能直接删活动或通过举报移除，取消后只有发起人能逐笔核实未收款', async (t) => {

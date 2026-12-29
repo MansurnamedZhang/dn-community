@@ -15,6 +15,7 @@ const pass = (seed, epoch) =>
     .slice(0, 32)
 const kinds = ['常驻', '日常办公', '短期体验', '特邀嘉宾']
 const columns = `SELECT s.*,
+  COALESCE((SELECT joinedCount FROM admission_closed_counts WHERE siteId=s.id),0) +
   (SELECT COUNT(*) FROM admission_claims a WHERE a.siteId=s.id AND
     (a.status='joined' OR (a.status='approved' AND a.expiresAt>?))) AS used FROM admission_sites s`
 

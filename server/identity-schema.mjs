@@ -17,6 +17,10 @@ export const identitySchema = `
     seed TEXT NOT NULL, stoppedAt INTEGER
   );
   CREATE INDEX IF NOT EXISTS admission_expiry ON admission_sites(expiresAt);
+  CREATE TABLE IF NOT EXISTS admission_closed_counts (
+    siteId TEXT PRIMARY KEY NOT NULL REFERENCES admission_sites(id) ON DELETE CASCADE,
+    joinedCount INTEGER NOT NULL CHECK(joinedCount > 0)
+  );
   CREATE TABLE IF NOT EXISTS admission_claims (
     id TEXT PRIMARY KEY,
     claimHash TEXT NOT NULL UNIQUE,

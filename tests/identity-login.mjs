@@ -32,6 +32,7 @@ const noLeaks = (body) => {
 }
 function client(wxUser, storage = new Map(), options = {}) {
   const pending = []
+  const operations = []
   let scanValue = ''
   let path = ''
   const uni = {
@@ -48,12 +49,18 @@ function client(wxUser, storage = new Map(), options = {}) {
       success({ result: scanValue })
     },
     login({ success }) {
-      const code = randomBytes(12).toString('hex')
-      codes.set(code, wxUser)
-      success({ code })
+      operations.push('uni.login')
+      const finish = () => {
+        const code = randomBytes(12).toString('hex')
+        codes.set(code, wxUser)
+        success({ code })
+      }
+      if (options.holdCode) options.holdCode(finish)
+      else finish()
     },
     request({ url, method, header, data, success, fail }) {
       const route = new URL(url).pathname.replace(/^\/dn-community/, '')
+      operations.push(data?.op ?? route)
       assert.ok(['/api/login', '/api/action', '/api/state', '/api/logout'].includes(route))
       const timedOut = data?.op === 'venueJoin' && options.timeoutJoin
       if (timedOut) queueMicrotask(() => fail({ errMsg: 'request:fail timeout' }))
@@ -80,6 +87,7 @@ function client(wxUser, storage = new Map(), options = {}) {
             return
           }
           success?.({ statusCode: r.status, data: value })
+          options.afterResponse?.(data?.op)
         })
         .catch((err) => {
           fail?.({ errMsg: 'local request failed' })
@@ -94,6 +102,7 @@ function client(wxUser, storage = new Map(), options = {}) {
   const api = result.loadIdentity()
   return {
     storage,
+    operations,
     store,
     api,
     drain: () => Promise.all(pending),
@@ -166,6 +175,71 @@ try {
   const renewal = new Map(phone.storage)
   for (const key of renewal.keys())
     if (key.startsWith('dn-hz-shared-session-v1') && !key.endsWith(':wechat-restore-v1')) renewal.delete(key)
+  const restoreKey = [...renewal.keys()].find((key) => key.endsWith(':wechat-restore-v1'))
+  assert.ok(restoreKey)
+  const sessionKey = restoreKey.slice(0, -':wechat-restore-v1'.length)
+  const waitingCode = Promise.withResolvers()
+  const delay = { holdCode: waitingCode.resolve }
+  const delayedLogin = client(siteUser, new Map(renewal), delay)
+  await delayedLogin.store.refresh(true)
+  delayedLogin.store.acceptPolicy()
+  const beforeRestore = upstreamCalls
+  const restoring = delayedLogin.api.restoreWechat()
+  const finishCode = await Promise.race([waitingCode.promise, restoring])
+  assert.equal(typeof finishCode, 'function')
+  delayedLogin.store.withdrawPolicy()
+  delete delay.holdCode
+  finishCode()
+  await restoring
+  assert.deepEqual(delayedLogin.operations, ['capabilities', 'uni.login'])
+  assert.equal(upstreamCalls, beforeRestore)
+  assert.equal(delayedLogin.store.phase.value, 'login')
+  assert.equal(delayedLogin.store.policyAccepted.value, false)
+  assert.equal(delayedLogin.storage.has(sessionKey), false)
+  assert.equal(delayedLogin.storage.has(restoreKey), false)
+  assert.equal(delayedLogin.storage.get('dn-explicit-logout'), true)
+  const reopenedGuest = client(siteUser, delayedLogin.storage)
+  await reopenedGuest.store.refresh(true)
+  await reopenedGuest.api.restoreWechat()
+  assert.deepEqual(reopenedGuest.operations, [])
+  assert.equal(await delayedLogin.api.wechatLogin(), true)
+  assert.equal(delayedLogin.store.state.me.id, user.state.me.id)
+  assert.equal(delayedLogin.storage.get(restoreKey), true)
+  assert.equal(delayedLogin.store.policyAccepted.value, false)
+  delayedLogin.store.logout()
+  await delayedLogin.drain()
+  console.log('PASS withdrawal during uni.login blocks automatic exchange and still allows manual login')
+
+  for (const step of ['capabilities', 'wxLogin']) {
+    const raced = client(siteUser, new Map(renewal), {
+      afterResponse(op) {
+        if (op === step) raced.store.withdrawPolicy()
+      },
+    })
+    await raced.store.refresh(true)
+    await raced.api.restoreWechat()
+    await raced.drain()
+    assert.equal(raced.store.phase.value, 'login')
+    assert.equal(raced.storage.has(sessionKey), false)
+    assert.equal(raced.storage.has(restoreKey), false)
+    if (step === 'capabilities') assert.deepEqual(raced.operations, ['capabilities'])
+    else assert.deepEqual(raced.operations, ['capabilities', 'uni.login', 'wxLogin', '/api/logout'])
+  }
+  const shared = new Map(renewal)
+  const signingOut = client(siteUser, shared)
+  signingOut.store.acceptPolicy()
+  const lateToken = client(siteUser, shared, { beforeDelivery: () => signingOut.store.logout() })
+  await lateToken.store.refresh(true)
+  await lateToken.api.restoreWechat()
+  await lateToken.drain()
+  assert.equal(lateToken.store.phase.value, 'login')
+  assert.equal(shared.has(sessionKey), false)
+  assert.equal(shared.has(restoreKey), false)
+  assert.equal(shared.get('dn-explicit-logout'), true)
+  assert.equal(lateToken.store.policyAccepted.value, true)
+  assert.deepEqual(lateToken.operations, ['capabilities', 'uni.login', 'wxLogin', '/api/logout'])
+  console.log('PASS withdrawal after responses and cross-tab logout before delivery cancel stale renewal')
+
   const returning = client(siteUser, renewal)
   await returning.store.refresh(true)
   await returning.api.restoreWechat()

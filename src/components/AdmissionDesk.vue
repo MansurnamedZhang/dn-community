@@ -487,6 +487,7 @@ onBeforeUnmount(() => {
             <view class="note">1 至 720 小时</view>
           </view>
         </view>
+        <view class="note">已入驻人数累计计算，成员注销后不返还名额。</view>
         <button
           role="button"
           tabindex="0"

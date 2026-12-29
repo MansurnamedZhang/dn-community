@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { check, text } from './input.mjs'
 import { maxFen, priceLabel } from '../src/lib/money.ts'
 
+export const releasedTitleFallback = '已释放名额的活动'
+
 // Extensions keep the existing entries and attendees layouts compatible with existing databases.
 // No transfer is initiated here. Only a host can attest that money was actually received or returned.
 export const feeSchema = `
@@ -27,6 +29,10 @@ export const feeSchema = `
     paymentId TEXT PRIMARY KEY REFERENCES event_payments(id) ON DELETE CASCADE,
     closedAt INTEGER,
     exitRequestedAt INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS event_payment_release_titles (
+    paymentId TEXT PRIMARY KEY REFERENCES event_payments(id) ON DELETE CASCADE,
+    title TEXT NOT NULL
   );
   INSERT OR IGNORE INTO event_payment_terms(paymentId,refundUntil)
     SELECT p.id,e.startsAt FROM event_payments p JOIN entries e ON e.id=p.entryId
@@ -157,6 +163,17 @@ export function releaseUnpaid(sql, event, me, input) {
 // A cancellation or membership suspension can race an offline transfer.
 // The seat and chat access end now, but the host must still reconcile the receipt.
 export function closeFees(sql, entryId, now, memberId = null) {
+  // Freeze the title only on the first release. A later cancellation must
+  // never backfill a legacy receipt with a title edited after access ended.
+  sql.run(
+    `INSERT OR IGNORE INTO event_payment_release_titles(paymentId,title)
+     SELECT p.id,e.title FROM event_payments p JOIN entries e ON e.id=p.entryId
+     WHERE p.entryId=? AND p.status='pending' AND (? IS NULL OR p.memberId=?)
+       AND NOT EXISTS (SELECT 1 FROM event_payment_exits x WHERE x.paymentId=p.id)`,
+    entryId,
+    memberId,
+    memberId,
+  )
   sql.run(
     `DELETE FROM attendees WHERE entryId=? AND userId IN (
     SELECT memberId FROM event_payments WHERE entryId=? AND status='pending'
@@ -220,9 +237,10 @@ export function checkRemoval(sql, entry, now) {
 
 export function handlePayment(sql, me, event, input, now, notify) {
   const bill = sql.get(
-    `SELECT p.*,t.refundUntil,x.closedAt,f.feeFen,m.name, EXISTS(SELECT 1 FROM attendees a
+    `SELECT p.*,t.refundUntil,r.title AS releaseTitle,x.closedAt,f.feeFen,m.name, EXISTS(SELECT 1 FROM attendees a
     WHERE a.entryId=p.entryId AND a.userId=p.memberId) AS attending FROM event_payments p
     LEFT JOIN event_payment_terms t ON t.paymentId=p.id
+    LEFT JOIN event_payment_release_titles r ON r.paymentId=p.id
     LEFT JOIN event_payment_exits x ON x.paymentId=p.id
     JOIN event_fees f ON p.entryId=f.entryId JOIN members m ON m.id=p.memberId
     WHERE p.id=? AND p.entryId=?`,
@@ -239,7 +257,8 @@ export function handlePayment(sql, me, event, input, now, notify) {
   )
   const closed = event.cancelled || !bill.attending || bill.status === 'reported_exit'
   const canReportLate = !bill.attending && bill.closedAt != null
-  const info = '「' + event.title + '」' + priceLabel(bill.feeFen)
+  const title = bill.closedAt == null ? event.title : bill.releaseTitle || releasedTitleFallback
+  const info = '「' + title + '」' + priceLabel(bill.feeFen)
   let next, message
   switch (input.type) {
     case 'reportPayment':
@@ -285,7 +304,8 @@ export function handlePayment(sql, me, event, input, now, notify) {
       break
     case 'confirmRefund':
       check(bill.status === 'refund_requested', '当前没有待退款申请', 409)
-      sql.run('UPDATE event_payment_terms SET refundTitle=? WHERE paymentId=?', event.title, bill.id)
+      if (bill.closedAt == null)
+        sql.run('UPDATE event_payment_terms SET refundTitle=? WHERE paymentId=?', event.title, bill.id)
       next = 'refunded'
       message = '发起人已登记线下退款 ' + info + '，请核对到账情况'
       break
@@ -308,5 +328,6 @@ export function handlePayment(sql, me, event, input, now, notify) {
       detached ? undefined : event.id,
       false,
       self ? bill.memberId : event.authorId,
+      detached ? 'payment:' + randomUUID() : undefined,
     )
 }

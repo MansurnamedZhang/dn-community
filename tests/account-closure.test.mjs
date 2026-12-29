@@ -90,11 +90,17 @@ test('限定本人和准确确认词，管理员和停用账号转人工，事�
   sql.run("UPDATE members SET active=0 WHERE id='member'")
   assert.throws(() => close(), /社区前台或站内管理员/)
   sql.run("UPDATE members SET active=1 WHERE id='member'")
+  sql.run("INSERT INTO admission_sites VALUES('site','admin','前台','dynamic',1,0,?,'seed',NULL)", now + 5000)
+  sql.run(
+    "INSERT INTO admission_claims VALUES('joined','hash','site','joined',0,1,NULL,'常驻',NULL,'member')",
+  )
   sql.run(
     "CREATE TRIGGER fail_close BEFORE INSERT ON closed_accounts BEGIN SELECT RAISE(ABORT,'rollback'); END",
   )
   assert.throws(() => close(), /rollback/)
   assert.equal(isClosed(sql, 'member'), false)
+  assert.equal(sql.get("SELECT status FROM admission_claims WHERE memberId='member'").status, 'joined')
+  assert.equal(sql.get('SELECT 1 FROM admission_closed_counts'), undefined)
   assert.equal(currentSession(sql, tokens.member).me.bio, 'bio-member')
   assert.equal(sql.get('SELECT COUNT(*) AS n FROM sessions').n, 3)
 })
@@ -128,14 +134,20 @@ test('注销接口仅返回成功标记，各端旧会话、配对、设备码�
   sql.run(
     "INSERT INTO admission_claims VALUES('joined',?,'site','joined',0,?,NULL,'常驻',NULL,'member')",
     digest(claim),
-    now + 5000,
+    now - 1,
   )
   sql.run("INSERT INTO admission_devices VALUES(?,?,?,'nonce')", digest(claim), digest(deviceKey), now + 5000)
   sql.run(
     "INSERT INTO admission_claims VALUES('stale','stale-hash','site','approved',0,?,'{}','常驻','wx-member',NULL)",
     now + 5000,
   )
+  sql.run(
+    "INSERT INTO admission_claims VALUES('pending','pending-hash','site','pending',0,?,'{}','常驻','wx-member',NULL)",
+    now + 5000,
+  )
   assert.deepEqual(act('member', confirmation), { closed: true })
+  const counts = sql.get('SELECT * FROM admission_closed_counts')
+  assert.deepEqual({ ...counts }, { siteId: 'site', joinedCount: 1 })
   assert.equal(isClosed(sql, 'member'), true)
   assert.equal(isClosed(sql, 'other'), false)
   assert.deepEqual(

@@ -39,16 +39,17 @@ export function acceptPolicy() {
   uni.setStorageSync(policyKey, true)
   policyAccepted.value = true
 }
-function forgetConsent() {
-  // Signing out a guest also invalidates in-flight admission polls in other tabs.
+function invalidateLogin(withdrawConsent: boolean) {
+  // A guest may sign out while another tab is still waiting for a login code.
   uni.setStorageSync(withdrawalKey, withdrawal() + 1)
   uni.removeStorageSync(wechatRestoreKey)
-  uni.removeStorageSync(policyKey)
-  policyAccepted.value = false
+  if (withdrawConsent) {
+    uni.removeStorageSync(policyKey)
+    policyAccepted.value = false
+  }
 }
 export function withdrawPolicy() {
-  forgetConsent()
-  logout()
+  signOut(true)
 }
 function clearApplications() {
   uni.removeStorageSync(pendingKey)
@@ -94,6 +95,12 @@ let applied = 0
 let refreshing: Promise<boolean> | undefined
 let writeTail = Promise.resolve()
 let queuedWrites = 0
+// A successful login changes the session itself. Keep checking the original
+// decision across that transition, including before saving renewal preferences.
+export function loginGuard() {
+  const before = withdrawal()
+  return () => before === withdrawal() && String(uni.getStorageSync(SESSION) || '') === token
+}
 // #ifdef H5
 export interface AgentKey {
   id: string
@@ -306,7 +313,10 @@ function clearSession() {
   phase.value = 'login'
 }
 export function logout() {
-  uni.removeStorageSync(wechatRestoreKey)
+  signOut(false)
+}
+function signOut(withdrawConsent: boolean) {
+  invalidateLogin(withdrawConsent)
   clearApplications()
   if (isShared.value) uni.setStorageSync('dn-explicit-logout', true)
   if (token)
@@ -481,7 +491,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
               },
             })
           }
-          reject(Object.assign(new Error('本机已撤回同意，请重新确认'), { status: 409 }))
+          reject(Object.assign(new Error('本机已退出或撤回同意，请重新确认'), { status: 409 }))
           return
         }
         if (generation !== epoch || (identity?.current && !identity.current())) {
@@ -502,7 +512,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           forgetPersonalData(String(data.memberId))
           if (String(uni.getStorageSync(SESSION) || '') === token) {
             clearApplications()
-            forgetConsent()
+            invalidateLogin(true)
             uni.removeStorageSync('dn-had-member')
             uni.setStorageSync('dn-explicit-logout', true)
           }
