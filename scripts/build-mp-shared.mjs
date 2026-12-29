@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
+import sharp from 'sharp'
 import config, { weixinAppId } from '../cloudflare.config.ts'
 import { origin, httpsOnly } from './mp-endpoint.mjs'
 
@@ -37,6 +38,28 @@ const build = spawnSync(
   },
 )
 if (build.status !== 0) throw build.error || new Error('微信共享版构建失败')
+// DevTools adds packaging overhead to the raw project size. Recompress only
+// the bundled covers here: the server uses the original PNG bytes for matching.
+const art = join(output, 'static/art')
+let saved = 0
+for (const name of await readdir(art)) {
+  if (!/^(coffee|lake|studio)(-thumb)?\.png$/.test(name)) continue
+  const path = join(art, name)
+  const source = await readFile(path)
+  const packed = await sharp(source).png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer()
+  if (packed.length >= source.length) continue
+  const before = await sharp(source).raw().toBuffer({ resolveWithObject: true })
+  const after = await sharp(packed).raw().toBuffer({ resolveWithObject: true })
+  if (
+    before.info.width !== after.info.width ||
+    before.info.height !== after.info.height ||
+    !before.data.equals(after.data)
+  )
+    throw new Error('微信活动插画压缩校验失败 ' + name)
+  await writeFile(path, packed)
+  saved += source.length - packed.length
+}
+console.log('WeChat cover PNGs saved', saved, 'bytes')
 const file = join(output, 'project.config.json')
 const project = JSON.parse(await readFile(file, 'utf8'))
 project.appid = weixinAppId
