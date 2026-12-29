@@ -184,7 +184,7 @@
         >
           <Avatar :user="user" :size="78" />
           <view class="info">
-            <view class="person-name cut">{{ user.name }}</view>
+            <view class="person-name cut"><MemberName :user="user" /></view>
             <view class="cut short">{{ user.tags.join(' · ') || user.offer || user.bio || '社区成员' }}</view>
           </view>
           <WebIcon name="arrow-up-right" :size="16" color="#92a198" />
@@ -206,6 +206,7 @@ import { useTopicFeed } from '../useTopicFeed'
 import WebIcon from './WebIcon.vue'
 import StoryItem from './StoryItem.vue'
 import Avatar from '../Avatar.vue'
+import MemberName from '../MemberName.vue'
 import Schedule from '../Schedule.vue'
 import SmartCover from '../SmartCover.vue'
 import lake from './lakeside.webp'

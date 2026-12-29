@@ -14,7 +14,7 @@
       <view class="row top">
         <view class="row find">
           <WebIcon name="search" :size="18" />
-          <input v-model="query" aria-label="查找社区伙伴" placeholder="搜索昵称、技能、兴趣或需求" />
+          <input v-model="query" aria-label="查找社区伙伴" placeholder="搜索昵称、马甲、技能或需求" />
           <button v-bind="keyboardButton" v-if="query" aria-label="清空成员搜索" @tap="query = ''">
             <WebIcon name="x" :size="16" />
           </button>
@@ -50,10 +50,7 @@
         <button v-bind="keyboardButton" class="row identity" @tap="person(user.id)">
           <Avatar :user="user" :size="100" />
           <view class="main">
-            <view class="row">
-              <text class="cut name">{{ user.name }}</text>
-              <WebIcon v-if="user.role === 'admin'" name="badge-check" color="#126b50" :size="17" />
-            </view>
+            <view class="name"><MemberName :user="user" /></view>
             <view class="cut bio">{{ user.bio || '杭州创营成员' }}</view>
           </view>
           <WebIcon name="arrow-up-right" :size="18" color="#84938a" />
@@ -89,6 +86,7 @@ import { computed, ref, watch } from 'vue'
 import { state, person, go } from '@/lib/store'
 import { memberMatches } from '@/lib/webPeople'
 import Avatar from '../Avatar.vue'
+import MemberName from '../MemberName.vue'
 import WebIcon from './WebIcon.vue'
 const members = computed(() => state.members.filter((u) => u.active))
 const query = ref(''),

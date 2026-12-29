@@ -20,7 +20,7 @@
         <view class="listing-price">{{ priceLabel(item.priceFen) }}</view>
         <view class="row author" :class="{ shareable: item.status === 'active' }">
           <Avatar :user="author" :size="38" />
-          <text class="cut">{{ author.name }}</text>
+          <view class="cut"><MemberName :user="author" :stacked="true" /></view>
         </view>
       </view>
     </button>
@@ -36,6 +36,7 @@ import type { Listing } from '@/lib/model'
 import { priceLabel } from '@/lib/money'
 import { go, member } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
+import MemberName from '@/components/MemberName.vue'
 import Avatar from './Avatar.vue'
 import DnIcon from './Icon.vue'
 import SmartCover from './SmartCover.vue'

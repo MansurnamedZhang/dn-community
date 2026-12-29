@@ -98,6 +98,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { listingCategories } from '@/lib/model'
+import { identityText } from '@/lib/memberBadges'
 import { go, member, phase, state } from '@/lib/store'
 import DnIcon from './Icon.vue'
 import ListingCard from './ListingCard.vue'
@@ -119,7 +120,7 @@ const results = computed(() => {
     if (category.value !== '全部' && item.category !== category.value) return false
     return (
       !keyword ||
-      [item.title, item.body, member(item.authorId).name].some((value) =>
+      [item.title, item.body, identityText(member(item.authorId))].some((value) =>
         value.toLowerCase().includes(keyword),
       )
     )

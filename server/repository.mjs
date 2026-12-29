@@ -5,6 +5,7 @@ import { listingSchema, listingsFor } from './listings.mjs'
 import { feeSchema, attachFees } from './event-fees.mjs'
 import { chatSchema, chatSummaries } from './chat.mjs'
 import { topicSchema, attachTopics, insertTopic } from './topics.mjs'
+import { badgeSchema, attachBadges } from './member-badges.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS settings (
@@ -15,6 +16,7 @@ export const schema = `
     role TEXT NOT NULL CHECK(role IN ('member','admin')), active INTEGER NOT NULL,
     bio TEXT NOT NULL, tags TEXT NOT NULL, offer TEXT NOT NULL, seek TEXT NOT NULL
   );
+  ${badgeSchema}
   CREATE TABLE IF NOT EXISTS sessions (
     hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES members, expires INTEGER NOT NULL,
     imageKey BLOB NOT NULL
@@ -189,6 +191,7 @@ export function snapshot(sql, current, sessionHash) {
 
   const session = sql.get('SELECT rowid, imageKey FROM sessions WHERE hash=?', sessionHash)
   const members = sql.all('SELECT * FROM members').map(member)
+  attachBadges(sql, me, members)
   const listings = listingsFor(sql, me, session)
   const entries = sql.all('SELECT * FROM entries ORDER BY createdAt DESC, rowid DESC').map((row) => {
     if (row.kind === 'event') row.cancelled = Boolean(row.cancelled)

@@ -4,7 +4,7 @@
       <view class="row author" @tap.stop="person(item.authorId)">
         <Avatar :user="author" :size="68" />
         <view class="author-info">
-          <view class="name cut">{{ author.name }}</view>
+          <view class="name cut"><MemberName :user="author" /></view>
           <view class="time">{{ timeAgo(item.createdAt) }}</view>
         </view>
       </view>
@@ -36,6 +36,7 @@ import { computed, ref } from 'vue'
 import type { Entry } from '@/lib/model'
 import { act, detail, state, timeAgo, member, person } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
+import MemberName from '@/components/MemberName.vue'
 import PhotoGallery from './PhotoGallery.vue'
 import TopicBadges from './TopicBadges.vue'
 import TopicLatest from './TopicLatest.vue'
@@ -66,6 +67,9 @@ async function toggleLike() {
 .author {
   min-width: 0;
   gap: 18rpx;
+}
+.post-top {
+  gap: 12rpx;
 }
 .author-info {
   min-width: 0;

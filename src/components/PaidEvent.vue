@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import type { Entry, EventPayment } from '@/lib/model'
 import { paymentLabels as labels, priceLabel } from '@/lib/money'
 import { confirm, eventTime, member, person, state, toast } from '@/lib/store'
+import MemberName from '@/components/MemberName.vue'
 // #ifdef H5
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
@@ -222,8 +223,9 @@ function update(action: PaymentAction, payment?: EventPayment) {
       <view class="explain">{{ summary }}</view>
       <view v-for="record in records" :key="record.id" class="payment-row">
         <view class="between fee-line">
-          <button class="payer" role="button" tabindex="0" @tap="person(record.memberId)">
-            {{ member(record.memberId).name }}{{ record.memberId === state.me.id ? '（我）' : '' }}
+          <button class="row payer" role="button" tabindex="0" @tap="person(record.memberId)">
+            <view class="payer-name"><MemberName :user="member(record.memberId)" /></view>
+            <text v-if="record.memberId === state.me.id" class="self">（我）</text>
           </button>
           <text class="payment-status">{{ labels[record.status] }}</text>
         </view>
@@ -339,9 +341,14 @@ function update(action: PaymentAction, payment?: EventPayment) {
 }
 .payer {
   min-width: 0;
+  max-width: 100%;
   text-align: left;
-  overflow-wrap: anywhere;
-  word-break: break-all;
+}
+.payer-name {
+  min-width: 0;
+}
+.self {
+  flex-shrink: 0;
 }
 .payment-actions {
   gap: 0.6em;

@@ -35,7 +35,7 @@
                   :title="syncStatus === 'live' ? '实时连接正常' : '正在连接'"
                 />
               </view>
-              <text class="cut">{{ state.me.name }}</text>
+              <view class="cut"><MemberName :user="state.me" /></view>
             </button>
           </view>
         </view>
@@ -105,6 +105,7 @@ import Account from '../Account.vue'
 import Showcase from '../Showcase.vue'
 import Inbox from '../Inbox.vue'
 import Avatar from '../Avatar.vue'
+import MemberName from '../MemberName.vue'
 import WebIcon from './WebIcon.vue'
 import GlobalSearch from './GlobalSearch.vue'
 import EventDesk from './EventDesk.vue'
@@ -278,7 +279,7 @@ function write() {
 .identity {
   gap: 10px;
   font-weight: 600;
-  max-width: 144px;
+  max-width: 202px;
   height: 44px;
 }
 .portrait {

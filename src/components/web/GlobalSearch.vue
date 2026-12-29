@@ -64,6 +64,7 @@ import { state, detail, person, member, eventTime } from '@/lib/store'
 import { matches } from '@/lib/events'
 import { priceLabel } from '@/lib/money'
 import { memberMatches } from '@/lib/webPeople'
+import { badgeLabel, identityText } from '@/lib/memberBadges'
 import WebIcon from './WebIcon.vue'
 const open = ref(false)
 const query = ref('')
@@ -81,7 +82,7 @@ const rows = computed(() => {
       type: labels[e.kind],
       text: e.title || e.body || '图片分享',
       subtitle:
-        member(e.authorId).name +
+        identityText(member(e.authorId)) +
         ' · ' +
         (e.kind === 'event' ? eventTime(e.startsAt!) + ' ' + e.location : e.category) +
         (e.feeFen ? ' · ' + priceLabel(e.feeFen) + '/人' : ''),
@@ -92,7 +93,7 @@ const rows = computed(() => {
       id: e.id,
       type: '橱窗',
       text: e.title,
-      subtitle: [member(e.authorId).name, e.category, priceLabel(e.priceFen)].join(' · '),
+      subtitle: [identityText(member(e.authorId)), e.category, priceLabel(e.priceFen)].join(' · '),
     }))
   const people = state.members
     .filter((m) => m.active && memberMatches(m, term))
@@ -100,7 +101,7 @@ const rows = computed(() => {
       id: m.id,
       type: '成员',
       text: m.name,
-      subtitle: m.tags.join(' · ') || m.bio || '社区成员',
+      subtitle: [badgeLabel(m), ...m.tags].filter(Boolean).join(' · ') || m.bio || '社区成员',
     }))
   return [...items, ...listings, ...people].filter((r) => scope.value === '全部' || r.type === scope.value)
 })

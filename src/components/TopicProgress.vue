@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { Entry, TopicStatus } from '@/lib/model'
 import { eventTime, member, state } from '@/lib/store'
+import MemberName from '@/components/MemberName.vue'
 import {
   canUpdateTopic,
   isTopicOpen,
@@ -115,7 +116,7 @@ function press(event: KeyboardEvent) {
     <view class="timeline">
       <view v-for="item in records" :key="item.id" class="progress-record">
         <view class="row record-meta">
-          <text class="actor cut">{{ member(item.actorId).name }}</text>
+          <view class="actor cut"><MemberName :user="member(item.actorId)" /></view>
           <text>{{ item.action }}</text>
           <text class="stamp">{{ eventTime(item.createdAt) }}</text>
         </view>
@@ -123,7 +124,7 @@ function press(event: KeyboardEvent) {
       </view>
       <view v-if="expanded || !updates.length" class="progress-record">
         <view class="row record-meta">
-          <text class="actor cut">{{ member(entry.authorId).name }}</text>
+          <view class="actor cut"><MemberName :user="member(entry.authorId)" /></view>
           <text>发布话题 · {{ labels[topicStatuses[type][0]] }}</text>
           <text class="stamp">{{ eventTime(entry.createdAt) }}</text>
         </view>
@@ -296,7 +297,7 @@ function press(event: KeyboardEvent) {
 }
 .actor {
   font-weight: 600;
-  max-width: 44%;
+  max-width: 100%;
 }
 .stamp {
   font-size: 23rpx;

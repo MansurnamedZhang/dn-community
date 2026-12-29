@@ -3,7 +3,7 @@
     <view class="between byline">
       <button v-bind="keyboardButton" class="row author" @tap.stop="person(item.authorId)">
         <Avatar :user="author" :size="68" />
-        <text class="cut">{{ author.name }}</text>
+        <view class="cut"><MemberName :user="author" /></view>
       </button>
       <text class="time">{{ timeAgo(item.createdAt) }}</text>
       <button v-bind="keyboardButton" class="channel" @tap.stop="emit('filter', item.category)">
@@ -57,7 +57,7 @@
     <view class="inline" v-if="expanded" @tap.stop>
       <view v-for="r in comments.slice(-3)" :key="r.id" class="reply">
         <button v-bind="keyboardButton" class="reply-name" @tap="person(r.authorId)">
-          {{ member(r.authorId).name }}
+          <MemberName :user="member(r.authorId)" />
         </button>
         <text v-if="r.replyTo" class="in-reply">回复 {{ targetName(r.replyTo) }}</text>
         <text>{{ r.body }}</text>
@@ -85,6 +85,7 @@ import { keyboardButton } from '@/lib/webLayout'
 import { computed, ref } from 'vue'
 import { state, detail, member, person, act, timeAgo } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
+import MemberName from '@/components/MemberName.vue'
 import PhotoGallery from '../PhotoGallery.vue'
 import TopicBadges from '../TopicBadges.vue'
 import TopicLatest from '../TopicLatest.vue'
@@ -242,7 +243,8 @@ async function send() {
 }
 .reply-name {
   margin-right: 6px;
-  display: inline;
+  display: inline-block;
+  max-width: calc(100% - 6px);
   font-size: 14px;
   font-weight: 600;
   vertical-align: baseline;

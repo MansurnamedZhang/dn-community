@@ -4,6 +4,8 @@ import type { ChatKind, Member } from '@/lib/model'
 import { chatRequest, eventTime, member, refresh, state, toast } from '@/lib/store'
 import { canShare, shareBody, shareTitle, shareUrl, type ShareTarget } from '@/lib/share'
 import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
+import { badgeLabel } from '@/lib/memberBadges'
 import DnIcon from '@/components/Icon.vue'
 import ShareCard from '@/components/ShareCard.vue'
 import SharePoster from '@/components/SharePoster.vue'
@@ -29,7 +31,7 @@ const group = computed(() => channel.value === 'event')
 const heading = computed(() =>
   poster.value ? '分享海报' : !channel.value ? '分享' : group.value ? '选择活动群' : '选择私聊成员',
 )
-const placeholder = computed(() => (group.value ? '搜索活动名称' : '搜索成员昵称或标签'))
+const placeholder = computed(() => (group.value ? '搜索活动名称' : '搜索昵称、马甲或标签'))
 const query = ref('')
 const feedback = ref('')
 const manual = ref(false)
@@ -181,7 +183,8 @@ const recipients = computed(() => {
       (user) =>
         user.active &&
         user.id !== owner &&
-        (!keyword || [user.name, ...user.tags].some((text) => text.toLowerCase().includes(keyword))),
+        (!keyword ||
+          [user.name, badgeLabel(user), ...user.tags].some((text) => text.toLowerCase().includes(keyword))),
     )
     people.sort((a, b) => (recent.get(a.id) ?? chats.length) - (recent.get(b.id) ?? chats.length))
     for (const member of people) {
@@ -399,7 +402,8 @@ async function send() {
             <view v-else class="share-symbol"><DnIcon name="users" color="green" :size="36" /></view>
             <view class="share-identity">
               <view class="row share-name">
-                <text class="cut">{{ row.name }}</text>
+                <view v-if="row.member" class="cut"><MemberName :user="row.member" /></view>
+                <text v-else class="cut">{{ row.name }}</text>
                 <text v-if="row.code" class="recipient-code">{{ row.code }}</text>
               </view>
               <view v-if="row.hint" class="cut hint">{{ row.hint }}</view>

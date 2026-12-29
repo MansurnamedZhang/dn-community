@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { state } from '@/lib/store'
+import { badgeLabel } from '@/lib/memberBadges'
 import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
 import DnIcon from '@/components/Icon.vue'
 
 const emit = defineEmits<{ select: [id: string]; close: [] }>()
@@ -12,7 +14,8 @@ const people = computed(() => {
     (user) =>
       user.active &&
       user.id !== state.me.id &&
-      (!keyword || [user.name, ...user.tags].some((text) => text.toLowerCase().includes(keyword))),
+      (!keyword ||
+        [user.name, badgeLabel(user), ...user.tags].some((text) => text.toLowerCase().includes(keyword))),
   )
 })
 </script>
@@ -26,8 +29,8 @@ const people = computed(() => {
           class="search-input"
           v-model="query"
           focus
-          placeholder="搜索成员昵称或标签"
-          aria-label="搜索成员昵称或标签"
+          placeholder="搜索成员昵称、身份或标签"
+          aria-label="搜索成员昵称、身份或标签"
           confirm-type="search"
         />
         <button
@@ -45,7 +48,7 @@ const people = computed(() => {
       </view>
     </view>
     <view v-if="!people.length" class="empty">
-      {{ query.trim() ? '没有找到成员，换个昵称或标签试试' : '暂时没有其他成员' }}
+      {{ query.trim() ? '没有找到成员，换个昵称、身份或标签试试' : '暂时没有其他成员' }}
     </view>
     <button
       v-for="person in people"
@@ -59,7 +62,7 @@ const people = computed(() => {
     >
       <Avatar :user="person" :size="76" />
       <view class="identity">
-        <view class="cut name">{{ person.name }}</view>
+        <view class="cut name"><MemberName :user="person" /></view>
         <view v-if="person.tags.length" class="cut hint">{{ person.tags.join(' · ') }}</view>
       </view>
       <DnIcon name="message-circle" color="green" :size="36" />

@@ -40,9 +40,11 @@
         </view>
         <view class="row participants">
           <text v-if="item.feeFen" class="event-price">{{ priceLabel(item.feeFen) }}/人</text>
-          <text class="cut">{{ member(item.authorId).name }} 发起</text>
-          <text>·</text>
-          <text>{{ item.attendees.length }}/{{ item.capacity }} 人</text>
+          <view class="row organizer">
+            <view class="cut"><MemberName :user="member(item.authorId)" /></view>
+            <text>发起</text>
+          </view>
+          <text>· {{ item.attendees.length }}/{{ item.capacity }} 人</text>
         </view>
       </view>
     </view>
@@ -74,6 +76,7 @@ import { active, events, upcoming, cover, status } from '@/lib/events'
 import { monthStart } from '@/lib/calendar'
 import type { Entry } from '@/lib/model'
 import ShareTrigger from '@/components/ShareTrigger.vue'
+import MemberName from '@/components/MemberName.vue'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 import SmartCover from './SmartCover.vue'
@@ -184,9 +187,15 @@ const visible = computed(() => {
   gap: 6rpx;
 }
 .participants {
-  gap: 12rpx;
+  gap: 6rpx 12rpx;
+  flex-wrap: wrap;
   margin-top: 6rpx;
   white-space: nowrap;
+}
+.organizer {
+  max-width: 100%;
+  min-width: 0;
+  gap: 6rpx;
 }
 .event-price {
   font-weight: 600;

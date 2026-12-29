@@ -82,7 +82,7 @@
           <view class="hit-text">
             <view class="cut">{{ result.title || result.body || '图片分享' }}</view>
             <view class="hint cut">
-              {{ member(result.authorId).name }} ·
+              {{ identityText(member(result.authorId)) }} ·
               {{ result.kind === 'event' ? eventTime(result.startsAt!) : result.category }}
               <text v-if="result.kind === 'listing'">· {{ priceLabel(result.priceFen) }}</text>
               <text v-else-if="result.feeFen">· {{ priceLabel(result.feeFen) }}/人</text>
@@ -129,6 +129,7 @@ import {
   unreadCount,
 } from '@/lib/store'
 import { matches } from '@/lib/events'
+import { identityText } from '@/lib/memberBadges'
 import { priceLabel } from '@/lib/money'
 import Showcase from '@/components/Showcase.vue'
 import Gate from '@/components/Gate.vue'

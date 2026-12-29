@@ -1,6 +1,7 @@
 import { computed } from 'vue'
 import { state, now, member, img } from './store'
 import { registrationGroup } from './presentation'
+import { identityText } from './memberBadges'
 import type { Entry, Listing } from './model'
 
 export const events = computed(() => state.entries.filter((e) => e.kind === 'event'))
@@ -27,7 +28,7 @@ export function status(e: Entry) {
 }
 export function matches(e: Entry | Listing, query: string) {
   if (!query.trim()) return true
-  return [e.title, e.body, e.category, 'location' in e ? e.location : '', member(e.authorId).name]
+  return [e.title, e.body, e.category, 'location' in e ? e.location : '', identityText(member(e.authorId))]
     .join(' ')
     .toLowerCase()
     .includes(query.trim().toLowerCase())

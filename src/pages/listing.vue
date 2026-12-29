@@ -30,7 +30,7 @@
       <button class="row profile" role="button" tabindex="0" @tap="person(item.authorId)">
         <Avatar :user="author" :size="76" />
         <view class="identity">
-          <view class="cut">{{ author.name }}</view>
+          <view class="cut"><MemberName :user="author" /></view>
           <view class="published">{{ timeAgo(item.createdAt) }}发布</view>
         </view>
         <DnIcon name="chevron-right" color="muted" :size="32" />
@@ -175,6 +175,7 @@
 import { computed, ref, watch } from 'vue'
 import { onHide, onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
 import DnIcon from '@/components/Icon.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
 import type { Listing } from '@/lib/model'

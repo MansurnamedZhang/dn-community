@@ -4,6 +4,7 @@ import { onHide } from '@dcloudio/uni-app'
 import type { ChatExchange } from '@/lib/model'
 import { chatRequest, member, state, toast, confirm } from '@/lib/store'
 import DnIcon from '@/components/Icon.vue'
+import MemberName from '@/components/MemberName.vue'
 // #ifdef H5
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
@@ -166,7 +167,7 @@ function copy() {
     <view v-if="open" class="exchange-mask" :style="{ bottom: keyboard + 'px' }" @tap="close">
       <view class="exchange-dialog" role="dialog" aria-modal="true" aria-label="交换微信" @tap.stop>
         <view class="row exchange-heading">
-          <text class="cut">{{ peer.name }}</text>
+          <view class="cut"><MemberName :user="peer" /></view>
           <text class="exchange-title">
             {{ accepted ? '的微信号' : incoming ? ' 邀请你交换微信' : ' · 交换微信' }}
           </text>

@@ -112,10 +112,15 @@
               </div>
               <div class="participants">
                 <span v-if="item.feeFen" class="event-price">{{ priceLabel(item.feeFen) }}/人</span>
-                <span class="cut">{{ member(item.authorId).name }} 发起</span>
-                <span class="sep" />
-                <WebIcon name="users" :size="15" />
-                <span>{{ item.attendees.length }} / {{ item.capacity }} 人</span>
+                <div class="organizer cut">
+                  <MemberName :user="member(item.authorId)" />
+                  <span>发起</span>
+                </div>
+                <div class="attendance">
+                  <span class="sep" />
+                  <WebIcon name="users" :size="15" />
+                  <span>{{ item.attendees.length }} / {{ item.capacity }} 人</span>
+                </div>
               </div>
             </div>
           </div>
@@ -170,6 +175,7 @@ import { dayKey, detail, eventTime, go, member, now, state } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
 import ShareTrigger from '@/components/ShareTrigger.vue'
+import MemberName from '@/components/MemberName.vue'
 import EventMonth from './EventMonth.vue'
 import WebIcon from './WebIcon.vue'
 import SmartCover from '../SmartCover.vue'
@@ -366,6 +372,8 @@ function exportSchedule() {
 .meta,
 .place,
 .participants,
+.organizer,
+.attendance,
 .save,
 .empty {
   display: flex;
@@ -579,7 +587,15 @@ function exportSchedule() {
 }
 .participants {
   margin-top: 5px;
+  flex-wrap: wrap;
   white-space: nowrap;
+}
+.organizer {
+  gap: 4px;
+  max-width: 100%;
+}
+.attendance {
+  gap: 6px;
 }
 .event-price {
   font-weight: 600;

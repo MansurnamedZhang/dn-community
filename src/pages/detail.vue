@@ -19,7 +19,7 @@
         <view class="row author" @tap="person(entry.authorId)">
           <Avatar :user="member(entry.authorId)" :size="78" />
           <view class="identity">
-            <view class="name">{{ member(entry.authorId).name }}</view>
+            <view class="name"><MemberName :user="member(entry.authorId)" /></view>
             <view class="hint">{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</view>
           </view>
         </view>
@@ -129,7 +129,7 @@
       <view v-if="attendees.length" class="attendees">
         <view v-for="user in attendees" :key="user.id" class="attendee" @tap="person(user.id)">
           <Avatar :user="user" :size="76" />
-          <view class="nickname">{{ user.name }}</view>
+          <view class="nickname"><MemberName :user="user" :stacked="true" /></view>
         </view>
       </view>
       <view v-if="entry.attendees.length > 5" class="toggle" @tap="expanded = !expanded">
@@ -189,7 +189,7 @@
         <button class="row profile" @tap="person(entry.authorId)">
           <Avatar :user="author" :size="84" />
           <view class="identity">
-            <view class="name">{{ author.name }}</view>
+            <view class="name"><MemberName :user="author" /></view>
             <view class="hint">查看成员主页</view>
           </view>
           <WebIcon name="chevron-right" :size="18" />
@@ -257,7 +257,7 @@
         <view @tap="person(item.authorId)"><Avatar :user="member(item.authorId)" :size="64" /></view>
         <view class="content">
           <view class="row byline" @tap="person(item.authorId)">
-            <text class="name">{{ member(item.authorId).name }}</text>
+            <view class="name"><MemberName :user="member(item.authorId)" /></view>
             <text v-if="item.authorId === entry.authorId" class="tag">{{ isEvent ? '发起人' : '作者' }}</text>
           </view>
           <view v-if="item.replyTo" class="quote" @tap="scrollToComment(item.replyTo)">
@@ -317,6 +317,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
 import DnIcon from '@/components/Icon.vue'
 import PaidEvent from '@/components/PaidEvent.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
@@ -638,8 +639,6 @@ async function submitReport() {
 .identity {
   margin-left: 6rpx;
 }
-.name,
-.nickname,
 .snippet,
 .quote {
   white-space: nowrap;
@@ -647,6 +646,7 @@ async function submitReport() {
   text-overflow: ellipsis;
 }
 .name {
+  min-width: 0;
   font-weight: 600;
   margin-bottom: 4rpx;
 }
@@ -1175,7 +1175,6 @@ async function submitReport() {
   }
   .reply .name {
     font-size: 14px;
-    min-width: 0;
   }
   .message {
     margin: 8px 0;

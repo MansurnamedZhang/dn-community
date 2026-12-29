@@ -15,8 +15,11 @@ import {
   toast,
 } from '@/lib/store'
 import type { Member, Report } from '@/lib/model'
+import { badgeLabel } from '@/lib/memberBadges'
 import Avatar from '@/components/Avatar.vue'
+import BadgeEditor from '@/components/BadgeEditor.vue'
 import DnIcon from '@/components/Icon.vue'
+import MemberName from '@/components/MemberName.vue'
 // #ifdef H5
 import { useDesktop } from '@/lib/webLayout'
 import PageBar from '@/components/web/PageBar.vue'
@@ -36,6 +39,9 @@ const loginCode = ref<{ memberId: string; code: string; expires: number }>()
 const registeredId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const announcement = ref('')
 const pending = ref(false)
+const editing = ref<{ adminId: string; memberId: string; version: number }>()
+const confirmingBadge = ref(false)
+const badgeBusy = computed(() => pending.value || confirmingBadge.value)
 const activeCount = computed(() => state.members.filter((user) => user.active).length)
 const members = computed(() => {
   const key = search.value.trim().toLowerCase()
@@ -43,8 +49,19 @@ const members = computed(() => {
     // #ifdef H5
     if (desktop.value && status.value !== '全部' && user.active !== (status.value === '在册')) return false
     // #endif
-    return user.name.toLowerCase().includes(key)
+    return user.name.toLowerCase().includes(key) || badgeLabel(user).toLowerCase().includes(key)
   })
+})
+const editingUser = computed(() => {
+  const session = editing.value
+  if (!session || !allowed.value || session.adminId !== state.me.id || tab.value !== '成员管理') return
+  return members.value.find(
+    (user) =>
+      user.id === session.memberId && canEditBadge(user) && (user.badgeVersion ?? 0) === session.version,
+  )
+})
+watch(editingUser, (user) => {
+  if (!user) editing.value = undefined
 })
 
 watch(
@@ -97,6 +114,39 @@ function canReissue(user: Member) {
   return user.active && user.role === 'member' && registeredId.test(user.id)
 }
 
+function canEditBadge(user: Member) {
+  return user.active && user.role === 'member'
+}
+
+function editBadge(user: Member) {
+  if (!allowed.value || !canEditBadge(user) || badgeBusy.value) return
+  editing.value =
+    editing.value?.memberId === user.id
+      ? undefined
+      : { adminId: state.me.id, memberId: user.id, version: user.badgeVersion ?? 0 }
+}
+
+async function updateBadge(memberId: string, badge: NonNullable<Member['badge']> | null) {
+  const session = editing.value
+  const user = editingUser.value
+  if (!session || !user || user.id !== memberId || badgeBusy.value) return
+  if (!badge) {
+    if (!user.badge) return
+    confirmingBadge.value = true
+    try {
+      if (!(await confirm('撤销马甲？', '将移除「' + user.name + '」的「' + user.badge.label + '」马甲。')))
+        return
+    } finally {
+      confirmingBadge.value = false
+    }
+    if (editing.value !== session || !editingUser.value) return
+  }
+  const result = await request('setBadge', { memberId, version: session.version, badge })
+  if (!result || state.me.id !== session.adminId) return
+  if (editing.value === session) editing.value = undefined
+  toast(badge ? '马甲已保存' : '马甲已撤销')
+}
+
 async function generateLoginCode(user: Member) {
   if (!canReissue(user) || pending.value) return
   const message = isShared.value
@@ -125,8 +175,8 @@ async function setMembership(user: Member) {
   const active = !user.active
   const operation = active ? '恢复' : '停用'
   const message = active
-    ? '恢复后可重新访问社区，之前取消的活动和报名不会自动恢复。'
-    : '停用后将禁止访问社区，下架橱窗并取消其发起的未开始活动。已转账的报名待核实和退款后释放名额。请先与该成员核对其发起活动的收退款。'
+    ? '恢复后可重新访问社区，之前取消的活动、报名和撤销的马甲不会自动恢复。'
+    : '停用后将禁止访问社区，撤销马甲、下架橱窗并取消其发起的未开始活动。已转账的报名待核实和退款后释放名额。请先与该成员核对其发起活动的收退款。'
   if (!(await confirm(operation + '成员资格？', '成员「' + user.name + '」。' + message))) return
   if (await request('membership', { memberId: user.id, active })) toast('已' + operation + '成员资格')
 }
@@ -222,7 +272,7 @@ async function resolve(report: Report, remove: boolean) {
           成员无法登录时，请核实身份后再签发登录码。登录码 10 分钟内有效，使用后其他设备将退出该账号。
         </view>
         <view class="member-tools">
-          <input v-model="search" class="field search" placeholder="搜索成员昵称" :maxlength="24" />
+          <input v-model="search" class="field search" placeholder="搜索成员昵称或马甲" :maxlength="24" />
           <!-- #ifdef H5 -->
           <view v-if="desktop" class="row statuses">
             <button
@@ -248,16 +298,25 @@ async function resolve(report: Report, remove: boolean) {
           class="member"
           :id="loginCode && loginCode.memberId === user.id ? 'login-code-owner' : ''"
         >
-          <view class="row">
+          <view class="row member-summary">
             <view class="row profile" @tap="person(user.id)">
               <Avatar :user="user" :size="80" />
               <view class="identity">
-                <view class="name">{{ user.name }}</view>
+                <view class="name"><MemberName :user="user" wrap /></view>
                 <view class="hint" :class="{ inactive: !user.active }">
-                  {{ user.role === 'admin' ? '管理员' : user.active ? '在册成员' : '已停用' }}
+                  {{ user.active ? '在册成员' : '已停用' }}
                 </view>
               </view>
             </view>
+            <button
+              v-if="canEditBadge(user)"
+              class="compact badge-edit"
+              :aria-expanded="editingUser && editingUser.id === user.id"
+              :disabled="badgeBusy"
+              @tap="editBadge(user)"
+            >
+              {{ user.badge ? '编辑马甲' : '设置马甲' }}
+            </button>
             <button
               v-if="canReissue(user)"
               class="secondary compact reissue"
@@ -276,6 +335,13 @@ async function resolve(report: Report, remove: boolean) {
               {{ user.active ? '停用' : '恢复' }}
             </button>
           </view>
+          <BadgeEditor
+            v-if="editingUser && editingUser.id === user.id"
+            :user="user"
+            :busy="badgeBusy"
+            @cancel="editing = undefined"
+            @save="updateBadge(user.id, $event)"
+          />
           <view v-if="loginCode && loginCode.memberId === user.id" class="invitation">
             <view class="between">
               <text user-select class="code">{{ loginCode.code }}</text>
@@ -336,8 +402,9 @@ async function resolve(report: Report, remove: boolean) {
           <text class="tag">{{ report.commentId ? '评论举报' : '内容举报' }}</text>
           <text class="hint">{{ timeAgo(report.createdAt) }}</text>
         </view>
-        <view class="reason">
-          {{ member(report.reporterId).name }} 举报了{{ report.commentId ? '评论' : '内容' }}
+        <view class="row reason">
+          <view class="cut"><MemberName :user="member(report.reporterId)" /></view>
+          <text>举报了{{ report.commentId ? '评论' : '内容' }}</text>
         </view>
         <view class="reason-text">{{ report.reason }}</view>
         <view class="row quote" @tap="detail(report.entryId, report.commentId)">
@@ -401,10 +468,15 @@ async function resolve(report: Report, remove: boolean) {
   font-size: 26rpx;
   border-radius: 36rpx;
 }
+.badge-edit,
 .reissue {
   margin-right: 14rpx;
   color: #167450;
   background: #e4f2e8;
+}
+.badge-edit {
+  background: #e9f3ff;
+  color: #255b94;
 }
 .instructions {
   padding-bottom: 8rpx;
@@ -444,6 +516,11 @@ async function resolve(report: Report, remove: boolean) {
 .member + .member {
   border-top: 1rpx solid #edf0ed;
 }
+.member-summary {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 16rpx;
+}
 .profile,
 .identity,
 .excerpt {
@@ -452,6 +529,9 @@ async function resolve(report: Report, remove: boolean) {
 }
 .identity {
   margin: 0 18rpx 0 20rpx;
+}
+.member-summary .profile {
+  flex-basis: 100%;
 }
 .name {
   margin-bottom: 6rpx;
@@ -467,6 +547,8 @@ async function resolve(report: Report, remove: boolean) {
   margin-top: 36rpx;
 }
 .reason {
+  gap: 6px;
+  flex-wrap: wrap;
   margin: 24rpx 0 10rpx;
   font-weight: 600;
 }
@@ -595,33 +677,28 @@ async function resolve(report: Report, remove: boolean) {
     padding: 16px 0;
     scroll-margin-top: 90px;
   }
-  .profile {
+  .member-summary .profile {
+    flex-basis: 0;
     cursor: pointer;
   }
   .profile:hover .name {
     color: #126b50;
   }
   .identity {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    margin-left: 14px;
+    margin: 0 14px;
   }
   .name {
-    flex: 0 1 46%;
-    margin: 0;
+    margin-bottom: 2px;
   }
   .identity .hint {
     font-size: 12px;
-    border-radius: 8px;
-    line-height: 24px;
-    padding: 0 9px;
-    color: #126b50;
-    background: #edf6f0;
   }
   .identity .inactive {
     color: #7b645d;
-    background: #f4f1ee;
+  }
+  .badge-edit,
+  .reissue {
+    margin-right: 8px;
   }
   .compact,
   .decision,

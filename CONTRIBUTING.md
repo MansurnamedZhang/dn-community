@@ -47,6 +47,7 @@ npm start
 | 页面与导航 | `src/pages.json`、`src/pages/index.vue`、`src/components/web/` | 手机网页、桌面网页及微信编译条件 |
 | 话题与进度 | `src/components/TopicFilters.vue`、`src/components/TopicProgress.vue`、`src/lib/topics.ts`、`server/topics.mjs` | 用途与分类分开筛选，服务端检查更新权限和话题版本 |
 | 成员头像 | `src/lib/avatars.ts`、`src/pages/edit.vue`、`scripts/avatars/` | 保留旧编号，修改插画后运行 `npm run assets`，检查旧包回传和跨端同步 |
+| 成员马甲 | `src/components/BadgeEditor.vue`、`src/components/MemberName.vue`、`src/lib/memberBadges.ts`、`server/member-badges.mjs` | 只有管理员可给在册普通成员设置马甲。马甲只影响展示和搜索，权限取决于账号角色 |
 | 成员与消息 | `src/components/Inbox.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
 | 会话与交换 | `src/pages/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
 | 分享和登录回跳 | `src/components/ShareSheet.vue`、`src/components/ShareCard.vue`、`src/lib/shareTarget.ts`、`src/pages/share.vue` | 外部预览只用通用信息，站内卡片按接收者权限显示 |
@@ -67,6 +68,7 @@ npm start
 | 内容分享 | `node --test tests/share.test.mjs` 检查分享路径和外部卡片。完成下方双端构建后运行 `npm run test:share` |
 | 分享海报 | 完成下方双端构建后运行 `npm run test:poster`，检查自选配图、二维码、内容权限和导出 |
 | 成员头像 | 完成下方双端构建后运行 `npm run test:avatars`，检查分组选择、保存、旧包回退和同步 |
+| 成员马甲 | `node --test tests/badges.test.mjs` 检查权限、停用和版本冲突。完成双端构建后运行 `npm run test:badges`，检查设置、搜索、同步和撤销 |
 | 本地网页 | `npm run build:web` 后按需运行 `npm run test:ui`、`npm run test:calendar`、`npm run test:desktop` |
 | 本地微信包 | `npm run build:mp` 后运行 `npm run test:mp` |
 | 共享服务 | `npm run build:shared` 后运行 `npm run test:shared` |

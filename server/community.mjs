@@ -5,6 +5,7 @@ import { check, text, profile, publication } from './input.mjs'
 import { hideMemberListings, listingAction } from './listings.mjs'
 import { beginAttendance, membershipChanged } from './chat.mjs'
 import { handleTopic, notifyFeedback } from './topics.mjs'
+import { clearBadge, setBadge } from './member-badges.mjs'
 import { isAvatar } from '../src/lib/avatars.ts'
 import { saveFee, reserveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
 
@@ -202,6 +203,7 @@ function setMembership(sql, me, input, now, shared) {
     notify(sql, id, '你的成员资格已恢复')
     return
   }
+  clearBadge(sql, id)
   if (shared) sql.run('DELETE FROM access_codes WHERE memberId=?', id)
   else sql.run('DELETE FROM invites WHERE memberId=?', id)
   sql.run('DELETE FROM agent_keys WHERE userId=?', id)
@@ -348,7 +350,7 @@ export function applyAgentAction(sql, me, input) {
 function act(sql, me, input, shared) {
   const now = Date.now()
   const { type, entryId } = input
-  if (['announcement', 'membership', 'invite', 'resolve'].includes(type)) {
+  if (['announcement', 'membership', 'setBadge', 'invite', 'resolve'].includes(type)) {
     check(me.role === 'admin', '仅管理员可操作', 403)
   }
   switch (type) {
@@ -438,6 +440,8 @@ function act(sql, me, input, shared) {
       return
     case 'membership':
       return setMembership(sql, me, input, now, shared)
+    case 'setBadge':
+      return setBadge(sql, input)
     case 'invite':
       return issueInvite(sql, input.memberId, shared)
     case 'deviceCode':

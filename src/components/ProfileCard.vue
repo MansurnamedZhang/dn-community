@@ -2,13 +2,8 @@
 import type { Member } from '@/lib/model'
 import { go, openChat, state } from '@/lib/store'
 import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
 import DnIcon from '@/components/Icon.vue'
-// #ifdef H5
-import { useDesktop } from '@/lib/webLayout'
-import WebIcon from '@/components/web/WebIcon.vue'
-
-const desktop = useDesktop()
-// #endif
 
 defineProps<{ user: Member; editable?: boolean }>()
 </script>
@@ -18,12 +13,9 @@ defineProps<{ user: Member; editable?: boolean }>()
     <view class="row profile-head">
       <Avatar :user="user" :size="112" />
       <view class="identity">
-        <view class="section-title">{{ user.name }}</view>
-        <view class="hint role" :class="{ admin: user.active && user.role === 'admin' }">
-          <!-- #ifdef H5 -->
-          <WebIcon v-if="desktop && user.active && user.role === 'admin'" name="badge-check" :size="15" />
-          <!-- #endif -->
-          {{ !user.active ? '已离开社区' : user.role === 'admin' ? '社区管理员' : '社区成员' }}
+        <view class="section-title"><MemberName :user="user" wrap /></view>
+        <view v-if="!user.active || user.role !== 'admin'" class="hint role">
+          {{ user.active ? '社区成员' : '已离开社区' }}
         </view>
       </view>
       <button v-if="editable" class="row edit" @tap="go('/pages/edit')">
@@ -137,6 +129,8 @@ defineProps<{ user: Member; editable?: boolean }>()
     margin: 15px 0 0;
   }
   .identity .section-title {
+    display: flex;
+    justify-content: center;
     font-size: 20px;
   }
   .role {
@@ -145,10 +139,6 @@ defineProps<{ user: Member; editable?: boolean }>()
     gap: 5px;
     margin-top: 5px;
     font-size: 13px;
-  }
-  .role.admin {
-    color: #126b50;
-    font-weight: 500;
   }
   .edit {
     margin-top: 16px;

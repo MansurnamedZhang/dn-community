@@ -277,7 +277,7 @@
         </view>
         <view class="row preview-author">
           <Avatar :user="state.me" :size="72" />
-          <text class="cut">{{ state.me.name }}</text>
+          <view class="cut"><MemberName :user="state.me" /></view>
           <text class="tag">{{ category }}</text>
         </view>
         <view
@@ -327,6 +327,7 @@ import { act, back, img, listingPhotoDraft, phase, state, toast } from '@/lib/st
 import { readPhoto, releasePhoto } from '@/lib/photos'
 // #ifdef H5
 import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 const kindIcons = { event: 'calendar-days', topic: 'messages-square', note: 'notebook-pen', listing: 'tag' }

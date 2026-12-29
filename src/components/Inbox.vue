@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { act, detail, eventTime, member, openChat, state, timeAgo, unreadCount } from '@/lib/store'
 import DnIcon from '@/components/Icon.vue'
 import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
 import ChatPicker from '@/components/ChatPicker.vue'
 import { compactPreview } from '@/lib/share'
 // #ifdef H5
@@ -44,8 +45,8 @@ const conversations = computed(() => {
     rows.push({
       ...chat,
       key: chat.kind + ':' + chat.targetId,
-      title: peer?.name || event?.title,
-      avatar: peer?.avatar,
+      title: event?.title,
+      peer,
       preview,
     })
   }
@@ -157,10 +158,13 @@ async function markAllRead() {
           <view v-if="chat.kind === 'event'" class="row group-icon">
             <DnIcon name="users" color="green" :size="42" />
           </view>
-          <Avatar v-else :user="{ avatar: chat.avatar || 1 }" :size="84" />
+          <Avatar v-else-if="chat.peer" :user="chat.peer" :size="84" />
           <view class="chat-body">
             <view class="row chat-line">
-              <view class="cut chat-title">{{ chat.title }}</view>
+              <view class="cut chat-title">
+                <MemberName v-if="chat.peer" :user="chat.peer" />
+                <template v-else>{{ chat.title }}</template>
+              </view>
               <text v-if="chat.memberCount && chat.kind === 'event'" class="hint">
                 {{ chat.memberCount }} 人
               </text>

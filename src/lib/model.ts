@@ -37,11 +37,18 @@ export interface EventPayment {
   updatedAt: number
 }
 export const categories = ['运动户外', '兴趣生活', '技术分享', '项目合作', '邻里互助', '日常闲聊'] as const
+export type BadgeTone = 'blue' | 'amber' | 'violet' | 'rose'
+export interface MemberBadge {
+  label: string
+  tone: BadgeTone
+}
 export interface Member {
   id: string
   name: string
   avatar: number
   role: 'admin' | 'member'
+  badge?: MemberBadge
+  badgeVersion?: number
   active: boolean
   bio: string
   tags: string[]

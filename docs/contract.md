@@ -11,6 +11,12 @@
 - 管理员操作 announcement {text}、membership {memberId,active}、invite {} 返回一次性 invite、resolve {reportId,remove:boolean}，remove 为真时移除被举报帖子或评论。管理员也可 remove/removeComment/cancel。停用会取消其发起的未开始活动并下架其橱窗。未来报名中的免费和未付款名额立即释放，已报转账及已收款的名额待核实或退款后释放。
 - 本地 UI 通过 src/lib/store.ts 的 state (reactive Snapshot)、act(type, params?) => Promise<Result|null>、login(params) => Promise<boolean>、logout()、refresh()、member(id) => Member、detail(entryId)、person(memberId)、go('/pages/...')、back()、toast(message)、confirm(title, content?) => Promise<boolean>、timeAgo(ms)、eventTime(ms)、img(src) 使用。act 统一提示失败、更新 state；下游不要重复提示错误。账号切换应回到主页。页面采用原生导航栏，主页面自定义导航。
 
+## 成员马甲
+
+在册管理员可通过 `setBadge {memberId, version, badge}` 设置在册普通成员的马甲。传入 `badge: {label, tone}` 设置或替换，传入 `badge: null` 撤销。名称去除首尾空白后最多 6 个字，配色为 `blue`、`amber`、`violet` 或 `rose`。管理员标识由 `role` 和在册状态决定。个人资料编辑和 Agent 都不能更改马甲或管理权限。
+
+成员快照的 `me` 和 `members` 按需包含 `badge`。管理员看到的成员记录还包含 `badgeVersion`，未设置过时按 0 处理。提交时传入打开编辑器时的版本，冲突返回 409。撤销和停用会清除马甲并保留更新后的版本。历史帖子与消息按成员编号展示当前身份。原昵称、对外分享和已存的聊天正文保持原样。
+
 ## 话题
 
 沿用 `kind: 'topic'` 和原有 `category`。普通讨论沿用 `create`，省略 `topicType` 时为 `discussion`。发布反馈、互助和招募使用 `createTopic` 并传入对应的 `topicType`，旧服务遇到该动作会直接拒绝，避免把需要跟进的帖子当普通讨论保存。普通讨论可无 `entry.topic`，等同于未置顶且版本为 0。进度、记录和置顶信息由服务端生成。所有在册成员均可查看话题，Agent 的普通发帖和管理权限保持原状。

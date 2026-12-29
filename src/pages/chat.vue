@@ -4,6 +4,7 @@ import { onResize, onShow } from '@dcloudio/uni-app'
 import { back, clock, dayKey, detail, eventTime, member, now, person, state } from '@/lib/store'
 import { useChat } from '@/lib/useChat'
 import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
 import DnIcon from '@/components/Icon.vue'
 import WechatExchange from '@/components/WechatExchange.vue'
 import ShareCard from '@/components/ShareCard.vue'
@@ -247,7 +248,7 @@ onUnmounted(() => {
         >
           <Avatar :user="peer" :size="80" />
           <view class="room-text">
-            <view class="cut room-title">{{ peer.name }}</view>
+            <view class="cut room-title"><MemberName :user="peer" /></view>
             <view v-if="peer.bio" class="cut hint">{{ peer.bio }}</view>
           </view>
           <text class="profile-link">个人主页</text>
@@ -281,7 +282,7 @@ onUnmounted(() => {
             @tap="person(user.id)"
           >
             <Avatar :user="user" :size="66" />
-            <text class="cut">{{ user.name }}</text>
+            <view class="cut"><MemberName :user="user" /></view>
             <text v-if="user.id === state.me.id" class="hint">我</text>
             <text v-if="user.id === event?.authorId" class="host">发起人</text>
             <view class="roster-arrow"><DnIcon name="chevron-right" color="muted" :size="28" /></view>
@@ -339,7 +340,7 @@ onUnmounted(() => {
                   </button>
                   <view class="message-body">
                     <view v-if="group" class="row sender">
-                      <text class="cut">{{ row.user.name }}</text>
+                      <view class="cut"><MemberName :user="row.user" /></view>
                       <text v-if="row.host" class="host">发起人</text>
                     </view>
                     <ShareCard v-if="row.share" :target="row.share" clickable />
