@@ -64,16 +64,20 @@ function removePrivateFields(text: string) {
       /^(?:[\da-f]{12}|[\da-f]{4}[\s-]+[\da-f]{4}[\s-]+[\da-f]{4}|[\da-f]{6}[\s-]+[\da-f]{6})(?![a-z0-9])/i.exec(
         value,
       )
+    const guidance = /(?:无[需须]|不用|不需要|(?:如何|怎么)(?:领取|获取|申请))\s*$/.test(parts[i - 1])
     let rest = value
-    if (enclosed && !dateOrDuration.test(value)) rest = value.slice(enclosed[0].length)
-    else if (code) rest = value.slice(code[0].length)
+    if (enclosed) {
+      // Exempt only an entire timestamp/duration, never a date-prefixed credential.
+      if (dateOrDuration.exec(value)?.[0] === enclosed[0].slice(0, -1).trimEnd()) continue
+      rest = value.slice(enclosed[0].length)
+    } else if (code) rest = value.slice(code[0].length)
     else {
       // Keep instructions after a question or negation, not labelled passphrases.
-      const guidance = /(?:无[需须]|不用|不需要|(?:如何|怎么)(?:领取|获取|申请))\s*$/.test(parts[i - 1])
       if (listed && !bracketed && guidance && /^[A-Za-z]+(?:-[a-z]+)* [A-Za-z\u4e00-\u9fff]/.test(value))
         continue
-      const phrase = listed && /^[A-Za-z]+(?:-[a-z]+)* [A-Za-z]/.test(value)
-      while (!dateOrDuration.test(rest)) {
+      // A list item may be a multi-word credential, including numbers and dashes.
+      const phrase = listed && /^[\x21-\x7e]+ [A-Za-z]/.test(value)
+      while (!dateOrDuration.test(rest) || (rest === value && phrase && !guidance)) {
         const group = /^([a-z0-9+#_-][\x21-\x7e]*)[ \t　]*/i.exec(rest)
         if (!group) break
         // Don't swallow a following English sentence as part of a grouped code.

@@ -129,6 +129,11 @@ for (const item of [event, topic, note, listing]) {
       '设备码：\n[ ] “DEMO-DEVICE”',
       '登录码：\n- [x] 【AB12CD34EF56】',
       '口令：[demo sample]',
+      '口令：[2099-01-07 Demo]',
+      '口令：- [x] 99-99 sample',
+      '密码：[19:30 demo]',
+      '登录码：\n- [x] demo1 sample',
+      '邀请码：\n- [ ] DEMO-XYZ sample',
       '邀请码：\n- [x] demo sample',
       '邀请码：\n- [x] demo\u3000sample',
       '密码：\n- [ ] [demo sample42]',
@@ -156,6 +161,7 @@ for (const item of [event, topic, note, listing]) {
     assert.equal(auto({ body: '登录码：\n• DEMO-FIELD 19:30 见' }).intro, '19:30 见')
     assert.equal(auto({ body: '入驻码：\n- [x] DEMO 请签到。' }).intro, '请签到。')
     assert.equal(auto({ body: '请保管门禁码：\n- [ ] DEMO 请签到。' }).intro, '请保管 请签到。')
+    assert.equal(auto({ body: '如何获取口令：[1-2 sample]' }).intro, '如何获取')
     assert.equal(auto({ body: '口令：[demo sample] Welcome back!' }).intro, 'Welcome back!')
     assert.equal(auto({ body: '登录码：\n• abcdefabcdef Welcome back!' }).intro, 'Welcome back!')
     for (const prose of [
@@ -175,6 +181,8 @@ for (const item of [event, topic, note, listing]) {
       '如何领取邀请码：\n🔹 请联系管理员。',
       '如何领取邀请码：\n- [ ] 联系前台。\n- [x] 核实身份。',
       '无需登录码\n[ ] 19:30 集合。',
+      '无需口令\n- [x] [19:30] 集合。',
+      '验证码[10分钟]内有效。',
       '无需登录码\n- [x] AI 分享会。',
       '无需口令\n- [ ] Welcome back!',
       '无须口令\n- [x] Welcome back!',
