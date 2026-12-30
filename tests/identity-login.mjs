@@ -37,7 +37,11 @@ function client(wxUser, storage = new Map(), options = {}) {
   let path = ''
   const uni = {
     getStorageSync: (k) => storage.get(k),
-    setStorageSync: (k, v) => storage.set(k, v),
+    setStorageSync(k, v) {
+      options.beforeWrite?.(k)
+      storage.set(k, v)
+      options.afterWrite?.(k)
+    },
     removeStorageSync: (k) => storage.delete(k),
     showToast() {},
     navigateTo({ url }) {
@@ -273,6 +277,31 @@ try {
   console.log(
     'PASS compiled scanner rejects off-site links, pair confirmation creates one independent browser session',
   )
+
+  // A sibling tab can withdraw between the last read and storage commit.
+  // Use the real exchange and inject only the synchronous storage interleaving.
+  for (const when of ['beforeWrite', 'afterWrite', 'newerSession']) {
+    const local = new Map()
+    const sibling = client(siteUser, local)
+    const desktop = client(siteUser, local, {
+      [when === 'beforeWrite' ? 'beforeWrite' : 'afterWrite'](key) {
+        if (key !== sessionKey) return
+        sibling.store.withdrawPolicy()
+        if (when === 'newerSession') local.set(sessionKey, matched.token)
+      },
+    })
+    await desktop.store.refresh(true)
+    const attempt = await web(site, command('pairStart', { device: '电脑浏览器' }))
+    await phone.api.identityRequest('pairDecision', { ticket: attempt.ticket, approve: true })
+    await assert.rejects(desktop.api.identityRequest('pairPoll', attempt))
+    await desktop.drain()
+    assert.equal(desktop.store.phase.value, 'login')
+    assert.equal(desktop.store.state.me.id, '')
+    assert.equal(local.get(sessionKey), when === 'newerSession' ? matched.token : undefined)
+    assert.equal(local.get('dn-explicit-logout'), true)
+    assert.equal(desktop.operations.filter((op) => op === '/api/logout').length, 1)
+  }
+  console.log('PASS withdrawal during session storage cancels the exchange and preserves a newer session')
 
   const held = Promise.withResolvers()
   const deliver = Promise.withResolvers()

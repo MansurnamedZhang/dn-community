@@ -212,7 +212,7 @@ async function directJoin(url) {
 }
 
 async function reviewJoin(admin, url) {
-  const guest = await open(url)
+  const guest = await open(url, true, undefined, true)
   await guest.locator('.venue-submit').filter({ hasText: '提交入驻申请' }).waitFor()
   await capture(guest, 'join-mobile')
   await guest.locator('.venue-name input').fill(applicant)
@@ -246,8 +246,8 @@ async function reviewJoin(admin, url) {
   await stopped.locator('.access-error').filter({ hasText: '停用' }).waitFor()
   assert.equal(await stopped.locator('.venue-submit').count(), 0)
   await stopped.context().close()
-  await guest.context().close()
   console.log('PASS review QR, pending recovery by reload and gate, approval, automatic login and stop')
+  return guest
 }
 
 async function recoverAfterVenueExpiry(url, { phone, id }) {
@@ -425,6 +425,58 @@ async function simultaneousTabs(code, legacy = false, otherCode = code) {
   )
 }
 
+async function withdrawBetweenPolls(sibling, { phone, id }) {
+  // Reuse a real acceptance left by registration. Signing out keeps the privacy
+  // page's withdrawal action available even when both tabs are now guests.
+  await sibling.locator('.sign-out').click()
+  await sibling.locator('.uni-modal__btn_primary').click()
+  await sibling.locator('.gate .policy-privacy').click()
+  await sibling.locator('.policy-withdraw').click()
+  await show(sibling, '.uni-modal__btn_primary')
+  const pc = await open(origin, false, sibling.context())
+  await pc.setViewportSize({ width: 1360, height: 900 })
+  await show(pc, '.pair-start')
+  const isPoll = (r) => r.url() === origin + '/api/login' && r.postDataJSON()?.op === 'pairPoll'
+  let polls = 0
+  pc.on('request', (r) => {
+    if (isPoll(r)) polls++
+  })
+  const approve = async (url) => {
+    const confirm = await open(url, true, phone.context())
+    await confirm.locator('.pair-approve').click()
+    await confirm.locator('.access-result').filter({ hasText: '已确认' }).waitFor()
+    await confirm.close()
+  }
+
+  // Only the desktop context's clock is controlled. All requests, including
+  // the first pending poll and both phone approvals, go to the real local Worker.
+  await pc.clock.pauseAt(new Date((await pc.evaluate(() => Date.now())) + 1000))
+  await pc.locator('.pair-start').click()
+  const old = await scan(pc, 'pair')
+  const pending = pc.waitForResponse((r) => isPoll(r.request()))
+  await pc.clock.runFor(3000)
+  assert.equal((await (await pending).json()).status, 'pending')
+  await sibling.locator('.uni-modal__btn_primary').click()
+  await pc.clock.runFor(500)
+  await show(sibling, '.gate-submit')
+  await approve(old)
+  await pc.bringToFront()
+  await pc.clock.runFor(6000)
+  await show(pc, '.pair-refresh,.nav-item')
+  assert.equal(polls, 1, 'Withdrawal must stop polling the old QR before redeeming it')
+  assert.equal(await pc.locator('.pair-qr,.pair-pin,.nav-item').count(), 0)
+  await show(pc, '.pair-refresh')
+  await pc.clock.resume()
+  await pc.locator('.pair-refresh').click()
+  const fresh = await scan(pc, 'pair')
+  assert.ok(fresh !== old, 'Explicit refresh must issue a new QR')
+  await approve(fresh)
+  await pc.bringToFront()
+  assert.equal((await profile(pc, name)).id, id)
+  await pc.context().close()
+  console.log('PASS cross-tab withdrawal stops an approved QR between polls and allows a fresh login')
+}
+
 async function pair({ phone, id }) {
   const pc = await open(origin, false)
   await pc.locator('.login-mode').click()
@@ -506,7 +558,8 @@ try {
   const paper = await create(admin, 'review', '前台申请登记', 2)
   await recoverAfterVenueExpiry(paper, member)
   await clearDraftAfterSync(paper, member)
-  await reviewJoin(admin, paper)
+  const reviewer = await reviewJoin(admin, paper)
+  await withdrawBetweenPolls(reviewer, member)
   await pair(member)
   assert.deepEqual(errors, [])
   console.log('PASS local identity UI, rendered QR decoding and 375px / desktop layout')

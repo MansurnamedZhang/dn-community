@@ -31,18 +31,53 @@ export function posterText(value: string) {
   return value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim()
 }
 
+function removePrivateFields(text: string) {
+  // Split before removing any values so an empty field can't consume the next label.
+  const parts = text
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .split(
+      /(微信号?|电话|手机号?|入群码|邀请码|入驻码|登[录陆](?:码|凭证)|恢复码|设备码|激活码|验证码|门禁码|口令|密码|配对码|令牌)/,
+    )
+  const dateOrDuration =
+    /^(?:(?:\d{4}[-./])?\d{1,2}[-./]\d{1,2}(?![\dA-Za-z-])|\d{1,2}:\d{2}\b|\d{1,4}\s*(?:年|月|日|天|小时|分钟|位))/
+  for (let i = 1; i < parts.length; i += 2) {
+    const tail = parts[i + 1]
+    const separator = /^(?:\s*[是为])?(?:\s*[:：=])?\s*/.exec(tail)![0]
+    const value = tail.slice(separator.length).replace(/^[\s"'“‘「『【《（(\[<*`]+/u, '')
+    // Community codes are 12 hex digits, sometimes pasted in groups across lines.
+    const splitCode =
+      /^(?:[\da-f]{4}[\s-]+[\da-f]{4}[\s-]+[\da-f]{4}|[\da-f]{6}[\s-]+[\da-f]{6})(?![a-z0-9])/i.exec(value)
+    let rest = value
+    if (splitCode) rest = value.slice(splitCode[0].length)
+    else {
+      while (!dateOrDuration.test(rest)) {
+        const group = /^([a-z0-9+#_-][\x21-\x7e]*)[ \t　]*/i.exec(rest)
+        if (!group) break
+        // Don't swallow a following English sentence as part of a grouped code.
+        if (rest !== value && !/^[A-Z0-9_+-]+$/.test(group[1]) && !/\d/.test(group[1])) break
+        rest = rest.slice(group[0].length)
+      }
+    }
+    if (rest === value) {
+      if (!/[:：=]/.test(separator) || dateOrDuration.test(value)) continue
+      // Keep a following paragraph, but still hide explicitly labelled passphrases.
+      if (value && /[\r\n]/.test(separator) && !/口令|密码|微信/.test(parts[i])) continue
+      rest = value.replace(/^[^\s，。！？、；;]+/, '')
+    }
+    parts[i] = ' '
+    parts[i + 1] = rest.replace(/^["'”’」』】》）)\]>*`]+/u, '')
+  }
+  return parts.join('')
+}
+
 // Only auto-fill short, readable text. Don't carry links, obvious contact details
 // or entry codes from member-only prose into the public image.
 function extract(text: string, limit: number) {
   const clean = posterText(
-    text
-      // Remove labels and values before standalone numbers. Never consume the
-      // next field's label as the value of a phone number we just removed.
-      .replace(
-        /(?:微信号?|电话|手机号?|入群码|邀请码|入驻码|登[录陆]码|验证码|门禁码|口令|密码|配对码)[ \t]*(?:[:：=]|[是为](?=\s*[a-z0-9])|(?=[a-z0-9+]))[ \t]*(?:\r?\n[ \t]*)?[^\r\n，。！？、；;]*/gi,
-        ' ',
-      )
-      .replace(/(?:https?:\/\/|www\.)[^\s，。！？、]+|[\w.+-]+@[\w.-]+\.\w+|1[3-9]\d{9}/gi, ' '),
+    removePrivateFields(text).replace(
+      /(?:https?:\/\/|www\.)[^\s，。！？、]+|[\w.+-]+@[\w.-]+\.\w+|1[3-9]\d{9}/gi,
+      ' ',
+    ),
   )
   if (clean.length <= limit) return clean
   const prefix = clean.slice(0, limit - 1).replace(/[\ud800-\udbff，、。！？\s]+$/, '')

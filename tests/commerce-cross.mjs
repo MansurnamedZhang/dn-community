@@ -307,6 +307,21 @@ try {
     'PASS Worker and compiled MP buttons for registration, payment, unverified exit, late report, refunds and seats',
   )
 
+  const receipts = store.state.notices
+    .filter((n) => n.entryId === entryId && n.text.includes('「手作体验课」¥39.80'))
+    .map(({ id, text }) => ({ id, text }))
+  assert.ok(receipts.some((n) => n.text.includes('已确认收到')))
+  assert.ok(receipts.some((n) => n.text.includes('已登记线下退款')))
+  await web('remove', { entryId, version: event().eventVersion ?? 0 })
+  await until(() => !event(), 'MP sees event removal')
+  for (const receipt of receipts) {
+    const notice = store.state.notices.find((n) => n.id === receipt.id)
+    assert.equal(notice?.text, receipt.text)
+    assert.equal(notice.removed, true)
+    assert.equal(notice.entryId, undefined)
+  }
+  console.log('PASS compiled MP receives the original payment notices with no link after web removal')
+
   // Keep the payer's original reference after a suspension, even if the hidden activity changes.
   const original = {
     title: '夏日摄影练习',

@@ -25,6 +25,7 @@ const privateEmail = 'guest@example.invalid'
 const privateCode = 'private-328'
 const secrets = [body, progressNote, payNote, contact].map((value) => value.slice(0, 4))
 secrets.push(source, authorName, memberName, site.code, privateEmail, privateCode)
+secrets.push('TESTTITLE', 'TESTRECOVER', 'TESTJOIN', 'TESTGROUP', 'TESTDOOR')
 const link = ({ kind, id }) => origin + '/#/pages/share?kind=' + kind + '&id=' + id
 const tap = (p, selector) => p.locator(selector + ':visible').click()
 const theme = (name) => '.poster-theme[data-theme="' + name + '"]'
@@ -64,7 +65,20 @@ async function fixtures() {
       body,
       ...(kind !== 'listing' && { kind }),
       ...fields,
-      ...(fields.body && { body: fields.body + '\n' + privateEmail + ' 口令：' + privateCode }),
+      // Keep the expected public text in fields and store private markers in the real post.
+      ...(fields.body && {
+        ...(fields.location && {
+          title: fields.title + ' 恢复码：TESTTITLE',
+          location: fields.location + '\n门禁码\nTESTDOOR',
+        }),
+        body:
+          '恢复码：\n“TESTRECOVER”\r\n邀请码\r\n\r\n【TESTJOIN TESTGROUP】\n' +
+          fields.body +
+          '\n' +
+          privateEmail +
+          ' 口令：' +
+          privateCode,
+      }),
     })
     return { kind, id: entryId, title: fields.title, intro: fields.body, location: fields.location, extra }
   }

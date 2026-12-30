@@ -193,7 +193,7 @@ function member(row) {
 function noticeText(row) {
   if (row.entryId || row.id.startsWith('payment:')) return row.text
   return row.text.replace(
-    /^(发起人(?:已确认收到|核实未收到|已登记线下退款) )「[\s\S]*」(?=¥\d)/u,
+    /^(发起人(?:已确认收到|核实未收到|暂未查到|已登记线下退款) )「[\s\S]*」(?=¥\d)/u,
     '$1「' + releasedTitleFallback + '」',
   )
 }

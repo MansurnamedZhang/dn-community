@@ -315,6 +315,69 @@ test('同一成员退款后再报名按新时间计算，申请和删除使用�
   assert.equal(host.get(entryId), undefined)
 })
 
+for (const removal of ['发起人删除', '管理员处理举报移除']) {
+  test(`${removal}活动后，收款和退款通知保留当时的活动名与金额，去掉失效链接`, (t) => {
+    const { host, guest, admin } = fixture(t)
+    const entryId = host.create(price)
+    guest.call('join', { entryId, agreeFeeFen: price.feeFen })
+    host.call('confirmPayment', payment(guest, entryId))
+    host.edit(entryId, { title: '改期读书会' })
+    guest.call('requestRefund', payment(guest, entryId))
+    host.call('confirmRefund', payment(host, entryId))
+    const receipts = guest.notices(entryId).filter((n) => n.text.includes('¥19.90'))
+    assert.equal(receipts.length, 2)
+    assert.ok(receipts.some((n) => n.text === '发起人已确认收到 「周末读书会」¥19.90'))
+    assert.ok(receipts.some((n) => n.text === '发起人已登记线下退款 「改期读书会」¥19.90，请核对到账情况'))
+    if (removal === '发起人删除') {
+      host.call('remove', { entryId, version: 1 })
+    } else {
+      guest.call('report', { entryId, reason: '活动改期' })
+      const reportId = admin.state().reports.find((r) => r.entryId === entryId).id
+      admin.call('resolve', { reportId, remove: true, version: 1 })
+    }
+    const state = guest.state()
+    assert.ok(!state.entries.some((entry) => entry.id === entryId))
+    for (const receipt of receipts) {
+      const notice = state.notices.find((n) => n.id === receipt.id)
+      assert.equal(notice.text, receipt.text)
+      assert.equal(notice.entryId, undefined)
+      assert.equal(notice.removed, true)
+    }
+  })
+}
+
+test('活动删除后，暂未查到款项的旧通知仅隐藏标题，新通知保留原文', (t) => {
+  const { db, host, guest } = fixture(t)
+  const title = '读书会」¥3.00「第二期'
+  const entryId = host.create({ ...price, title })
+  guest.call('join', { entryId, agreeFeeFen: price.feeFen })
+  guest.call('reportPayment', payment(guest, entryId))
+  host.call('resetPayment', payment(guest, entryId))
+  const text = `发起人暂未查到 「${title}」¥19.90 的款项，请与发起人核对`
+  const current = guest.notices(entryId).find((n) => n.text === text)
+  assert.ok(current)
+  db.run(
+    "INSERT INTO notices(id,userId,text,createdAt,entryId,read) VALUES('legacy-reset',?,?,?,?,0)",
+    guest.me.id,
+    text,
+    current.createdAt,
+    entryId,
+  )
+  assert.equal(guest.notices(entryId).find((n) => n.id === 'legacy-reset').text, text)
+  guest.call('leave', payment(guest, entryId))
+  host.call('remove', { entryId })
+  const { notices } = guest.state()
+  const legacy = notices.find((n) => n.id === 'legacy-reset')
+  const receipt = notices.find((n) => n.id === current.id)
+  for (const notice of [legacy, receipt]) {
+    assert.equal(notice.removed, true)
+    assert.equal(notice.entryId, undefined)
+  }
+  assert.equal(receipt.text, text)
+  assert.equal(legacy.text, '发起人暂未查到 「已释放名额的活动」¥19.90 的款项，请与发起人核对')
+  assert.equal(db.get("SELECT text FROM notices WHERE id='legacy-reset'").text, text)
+})
+
 test('下架后取消活动，待付款人失去活动权限仍收到不带链接的取消通知', (t) => {
   const { host, guest, admin } = fixture(t)
   const id = host.create(price)
@@ -422,11 +485,12 @@ test('升级前的脱链通知与已退款摘要不显示事后改名，保留�
     '发起人核实未收到 ' + original + '，该笔报名已关闭。如已付款，请凭转账记录与发起人核对',
   ].entries()) {
     f.db.run(
-      'INSERT INTO notices(id,userId,text,createdAt,read) VALUES(?,?,?,?,0)',
+      'INSERT INTO notices(id,userId,text,createdAt,read,removed) VALUES(?,?,?,?,0,?)',
       'legacy-' + i,
       guest.me.id,
       text,
       Date.now(),
+      Number(i === 0), // A removal flag alone cannot make a legacy title trustworthy.
     )
   }
   for (let i = 0; i < 2; i++) {

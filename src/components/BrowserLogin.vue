@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
 import { accessUrl, identityRequest } from '@/lib/identity'
+import { loginGuard } from '@/lib/store'
 import { keyboardButton } from '@/lib/webLayout'
 import AccessQr from '@/components/AccessQr.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
@@ -54,6 +55,10 @@ function finish(text: string) {
 
 async function start() {
   if (!active || starting || resume) return
+  // Bind the whole QR attempt to the original decision, including time spent
+  // between requests or in a background tab. Only an explicit refresh starts over.
+  const valid = loginGuard()
+  const cancelled = '本机登录状态已变更，请刷新二维码后重新扫码'
   starting = true
   message.value = ''
   try {
@@ -62,10 +67,9 @@ async function start() {
       secret,
       pin: digits,
       expiresAt,
-    } = await identityRequest('pairStart', {
-      device: '电脑浏览器',
-    })
+    } = await identityRequest('pairStart', { device: '电脑浏览器' }, () => active && valid())
     if (!active) return
+    if (!valid()) return finish(cancelled)
     const link = accessUrl('pair', ticket)
     if (!link || !secret || !digits || !expiresAt) return finish('无法生成登录二维码')
     url.value = link
@@ -74,12 +78,15 @@ async function start() {
     let polling = false
     const current = () => active && resume === poll
     const poll = async () => {
-      if (!current() || polling || !visible) return
+      if (!current() || !visible) return
+      if (!valid()) return finish(cancelled)
+      if (polling) return
       if (Date.now() >= expiresAt) return finish('二维码已过期')
       polling = true
       try {
-        const { status } = await identityRequest('pairPoll', { ticket, secret }, current)
+        const { status } = await identityRequest('pairPoll', { ticket, secret }, () => current() && valid())
         if (!current()) return
+        if (!valid()) return finish(cancelled)
         if (status === 'approved' || status === 'joined') {
           approved.value = true
           return finish('已确认，正在登录…')
@@ -88,7 +95,7 @@ async function start() {
         if (status === 'expired') return finish('二维码已过期')
         if (status !== 'pending') return finish('无法确认登录状态')
       } catch {
-        if (current()) finish('暂时连不上社区')
+        if (current()) finish(valid() ? '暂时连不上社区' : cancelled)
         return
       } finally {
         polling = false
@@ -98,7 +105,7 @@ async function start() {
     resume = poll
     if (visible) timer = setTimeout(poll, 2500)
   } catch {
-    if (active) finish('暂时无法生成登录二维码')
+    if (active) finish(valid() ? '暂时无法生成登录二维码' : cancelled)
   } finally {
     starting = false
   }

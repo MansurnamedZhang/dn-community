@@ -328,6 +328,7 @@ export function handlePayment(sql, me, event, input, now, notify) {
       detached ? undefined : event.id,
       false,
       self ? bill.memberId : event.authorId,
-      detached ? 'payment:' + randomUUID() : undefined,
+      // Event deletion can also detach a receipt that was linked when sent.
+      self ? undefined : 'payment:' + randomUUID(),
     )
 }

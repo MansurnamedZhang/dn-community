@@ -108,12 +108,52 @@ for (const item of [event, topic, note, listing]) {
     }).summary
     assert.equal(cleaned.title, kind === 'event' ? '社区活动' : '社区话题')
     assert.equal(cleaned.intro, '读书会')
+    const auto = (fields) => poster({ ...item, ...fields }, viewer).summary
+    assert.equal(auto({ title: '读书会 恢复码：DEMO-RECOVER' }).title, '读书会')
+    for (const field of [
+      '邀请码\nDEMO-INVITE',
+      '门禁码：\n#123456#',
+      '恢复码：\n“DEMO-AB12”',
+      '邀请码\n【DEMO-AB12】',
+      '设备码 \r\n["DEMO-ID"]',
+      '恢复码：\n「DEMO-KEY」',
+      '邀请码\nAB12\nCD34\nEF56',
+      '邀\u200b请码：\nDEMO-VALUE',
+      '登录码 \r\n \t\r\n DEMO LOGIN 0000',
+      '恢复码：\n\nDEMO-RECALL',
+      '入驻码为 DEMO-ENTRY 验证码\nDEMO-CHECK',
+      '密码：\n邀请码\nDEMO-JOIN\n配对码=DEMO-PAIR',
+      '电话：\n恢复码\r\nDEMO-RESET',
+      '登录码是\nDEMO-DEVICE\n门禁码\n000-000',
+      '设备码\nDEMO-DEVICE 激活码：DEMO-START',
+      '登录凭证：DEMO-CREDENTIAL 令牌\nDEMO-TOKEN',
+      '口令：茶香四溢',
+    ]) {
+      assert.equal(auto({ body: '读书会\n' + field + '\n欢迎参加。' }).intro, '读书会 欢迎参加。', field)
+    }
+    assert.equal(auto({ body: '到场后 邀请码：DEMO-SAMPLE 请签到。' }).intro, '到场后 请签到。')
+    assert.equal(auto({ body: '恢复码：DEMO-AB12 Welcome back!' }).intro, 'Welcome back!')
+    assert.equal(auto({ body: '恢复码：“DEMO-AB12” 19:30 见' }).intro, '19:30 见')
+    assert.equal(auto({ body: '恢复码 DEMO CODE 2099-01-07 开放。' }).intro, '2099-01-07 开放。')
+    for (const prose of [
+      '无需邀请码，欢迎参加。如何申请恢复码？',
+      '请妥善保管登录码\n下周继续交流。',
+      '无需邀请码\n12/30 14:00 开始。',
+      '如何获取邀请码：\n请联系管理员。',
+      '如何领取邀请码\n2099-01-07 开放咨询。',
+      '邀请码 7 天内有效，登录码 10 分钟内有效。',
+    ]) {
+      assert.equal(auto({ body: prose }).intro, prose.replace('\n', ' '))
+    }
     assert.equal(summary.intro, '带一本喜欢的书。')
     assert.equal(summary.category, item.category)
     if (kind === 'topic') {
       assert.match(summary.detail, /招募搭子/)
       assert.equal(summary.status, '招募中')
     } else {
+      assert.equal(auto({ location: '一楼大厅\r\n门禁码\r\nDEMO-DOOR' }).location, '一楼大厅')
+      const blocks = [{ type: 'text', text: '恢复码\nDEMO-BLOCK\n交流读书心得。' }]
+      assert.equal(auto({ body: ' ', program: { ...event.program, blocks } }).intro, '交流读书心得。')
       assert.equal(summary.location, event.location)
       assert.match(summary.detail, /2099\.01\.07.*16:00.*18:00/)
       assert.match(summary.deadline, /2099\.01\.06.*18:30/)

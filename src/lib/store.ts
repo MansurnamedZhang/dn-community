@@ -459,6 +459,27 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
   const seq = ++sequence
   const before = path === 'login' ? withdrawal() : 0
   return new Promise<Result>((resolve, reject) => {
+    function rejectStaleLogin(issued?: string, written = false) {
+      // Only undo our own provisional write. A sibling tab may have already
+      // installed a different session, including a deliberate new sign-in.
+      if (issued) {
+        if (written && uni.getStorageSync(SESSION) === issued) uni.removeStorageSync(SESSION)
+        if (uni.getStorageSync(SESSION) !== issued) {
+          uni.request({
+            url: base + '/api/logout',
+            method: 'POST',
+            data: {},
+            timeout: 5000,
+            header: {
+              ...clientHeaders,
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + issued,
+            },
+          })
+        }
+      }
+      reject(Object.assign(new Error('本机已退出或撤回同意，请重新确认'), { status: 409 }))
+    }
     uni.request({
       url: base + '/api/' + path,
       method: data ? 'POST' : 'GET',
@@ -476,22 +497,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
         if (path === 'state' && generation === epoch) syncBrowserSession()
         // #endif
         if (path === 'login' && before !== withdrawal()) {
-          // The response belongs to a superseded consent decision. Never save it.
-          const orphan = (res.data as Result)?.token
-          if (orphan && uni.getStorageSync(SESSION) !== orphan) {
-            uni.request({
-              url: base + '/api/logout',
-              method: 'POST',
-              data: {},
-              timeout: 5000,
-              header: {
-                ...clientHeaders,
-                'Content-Type': 'application/json',
-                Authorization: 'Bearer ' + orphan,
-              },
-            })
-          }
-          reject(Object.assign(new Error('本机已退出或撤回同意，请重新确认'), { status: 409 }))
+          rejectStaleLogin((res.data as Result)?.token)
           return
         }
         if (generation !== epoch || (identity?.current && !identity.current())) {
@@ -536,14 +542,16 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           // Cover webviews without Web Locks and delayed storage events.
           if (isShared.value && !mayExchangeSession(!!identity))
             return reject(new Error('本机已登录，请勿重复登录'))
-          // Invalidate reads started during sign-in. Reactive consumers of the
-          // new member must already have that member's token, even in this tick.
+          if (before !== withdrawal()) return rejectStaleLogin(result.token)
           try {
             uni.setStorageSync(SESSION, result.token)
           } catch {
             reject(new Error('无法保存账号，请检查本机存储空间后重试'))
             return
           }
+          // A cross-tab sign-out can race the storage write itself. Check
+          // before publishing the member or clearing explicit logout markers.
+          if (before !== withdrawal()) return rejectStaleLogin(result.token, true)
           epoch++
           refreshing = undefined
           token = result.token

@@ -461,7 +461,7 @@ async function useImage(action: 'save' | 'share') {
     </view>
     <view class="poster-export">
       <view class="poster-hint">
-        {{ include ? '图上信息对外可见，转发前请核对。' : '仅展示社区邀请，扫码登录或受邀加入后查看。' }}
+        {{ include ? '图上信息对外可见，请核对文字和配图。' : '仅展示社区邀请，扫码登录或受邀加入后查看。' }}
         {{ include && story ? '编辑不影响原文。' : '' }}
       </view>
       <view v-if="localOnly" class="poster-local">本机预览链接仅限当前电脑访问</view>
