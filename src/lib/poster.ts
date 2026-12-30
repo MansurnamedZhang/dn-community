@@ -40,16 +40,24 @@ function removePrivateFields(text: string) {
     )
   const dateOrDuration =
     /^(?:(?:\d{4}[-./])?\d{1,2}[-./]\d{1,2}(?![\dA-Za-z-])|\d{1,2}:\d{2}\b|\d{1,4}\s*(?:年|月|日|天|小时|分钟|位))/
+  const opening = /^[\s"'“‘「『【《（(\[<`]+/u
+  const listMarker =
+    /^(?:[>*·•‣⁃–—\u2190-\u2bff\u{1f000}-\u{1faff}]|[-+](?=\s)|\d{1,3}[、)）]|\d{1,3}[.．](?=\s))[\ufe0e\ufe0f]?/u
   for (let i = 1; i < parts.length; i += 2) {
     const tail = parts[i + 1]
     const separator = /^(?:\s*[是为])?(?:\s*[:：=])?\s*/.exec(tail)![0]
-    const value = tail.slice(separator.length).replace(/^[\s"'“‘「『【《（(\[<*`]+/u, '')
+    // Quotes and list markers can be nested in either order.
+    const field = tail.slice(separator.length).replace(opening, '')
+    let value = field
+    while (listMarker.test(value)) value = value.replace(listMarker, '').replace(opening, '')
     // Community codes are 12 hex digits, sometimes pasted in groups across lines.
-    const splitCode =
-      /^(?:[\da-f]{4}[\s-]+[\da-f]{4}[\s-]+[\da-f]{4}|[\da-f]{6}[\s-]+[\da-f]{6})(?![a-z0-9])/i.exec(value)
+    const code =
+      /^(?:[\da-f]{12}|[\da-f]{4}[\s-]+[\da-f]{4}[\s-]+[\da-f]{4}|[\da-f]{6}[\s-]+[\da-f]{6})(?![a-z0-9])/i.exec(value)
     let rest = value
-    if (splitCode) rest = value.slice(splitCode[0].length)
+    if (code) rest = value.slice(code[0].length)
     else {
+      // A list of instructions can also follow a mention of a code.
+      if (field !== value && /^[A-Za-z][a-z]+[ \t]+[A-Za-z][a-z]/.test(value)) continue
       while (!dateOrDuration.test(rest)) {
         const group = /^([a-z0-9+#_-][\x21-\x7e]*)[ \t　]*/i.exec(rest)
         if (!group) break

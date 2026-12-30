@@ -42,7 +42,11 @@ function client(wxUser, storage = new Map(), options = {}) {
       storage.set(k, v)
       options.afterWrite?.(k)
     },
-    removeStorageSync: (k) => storage.delete(k),
+    removeStorageSync(k) {
+      options.beforeRemove?.(k)
+      storage.delete(k)
+      options.afterRemove?.(k)
+    },
     showToast() {},
     navigateTo({ url }) {
       path = url
@@ -80,7 +84,7 @@ function client(wxUser, storage = new Map(), options = {}) {
         .then(async (r) => {
           const value = await r.json()
           noLeaks(value)
-          if (value.token && options.beforeDelivery) await options.beforeDelivery()
+          if (value.token && options.beforeDelivery) await options.beforeDelivery(value.token)
           if (timedOut) {
             assert.equal(r.status, 200)
             return
@@ -280,28 +284,52 @@ try {
 
   // A sibling tab can withdraw between the last read and storage commit.
   // Use the real exchange and inject only the synchronous storage interleaving.
-  for (const when of ['beforeWrite', 'afterWrite', 'newerSession']) {
+  for (const [when, target, action = 'withdraw'] of [
+    ['beforeWrite', sessionKey],
+    ['afterWrite', sessionKey],
+    ['afterWrite', sessionKey, 'withdrawAndReplace'],
+    ['afterRemove', restoreKey],
+    ['beforeWrite', 'dn-had-member'],
+    ['afterWrite', 'dn-had-member'],
+    ['beforeRemove', 'dn-explicit-logout'],
+    ['afterRemove', 'dn-explicit-logout'],
+    ['beforeRemove', 'dn-choose-identity'],
+    ['afterRemove', 'dn-choose-identity'],
+    ['afterWrite', 'dn-had-member', 'replace'],
+  ]) {
     const local = new Map()
     const sibling = client(siteUser, local)
+    sibling.store.acceptPolicy()
+    let issued
     const desktop = client(siteUser, local, {
-      [when === 'beforeWrite' ? 'beforeWrite' : 'afterWrite'](key) {
-        if (key !== sessionKey) return
-        sibling.store.withdrawPolicy()
-        if (when === 'newerSession') local.set(sessionKey, matched.token)
+      beforeDelivery(token) {
+        issued = token
+      },
+      [when](key) {
+        if (key !== target) return
+        if (action !== 'replace') sibling.store.withdrawPolicy()
+        if (action !== 'withdraw') local.set(sessionKey, matched.token)
+        if (action === 'replace') local.set(restoreKey, true)
       },
     })
     await desktop.store.refresh(true)
     const attempt = await web(site, command('pairStart', { device: '电脑浏览器' }))
     await phone.api.identityRequest('pairDecision', { ticket: attempt.ticket, approve: true })
-    await assert.rejects(desktop.api.identityRequest('pairPoll', attempt))
+    await assert.rejects(desktop.api.identityRequest('pairPoll', attempt), /撤回同意/)
     await desktop.drain()
     assert.equal(desktop.store.phase.value, 'login')
     assert.equal(desktop.store.state.me.id, '')
-    assert.equal(local.get(sessionKey), when === 'newerSession' ? matched.token : undefined)
-    assert.equal(local.get('dn-explicit-logout'), true)
+    assert.equal(local.get(sessionKey), action === 'withdraw' ? undefined : matched.token)
+    assert.equal(local.get('dn-explicit-logout'), action === 'replace' ? undefined : true)
+    if (action === 'withdraw') assert.equal(local.get('dn-choose-identity'), true)
+    assert.equal(local.has(restoreKey), action === 'replace')
+    assert.equal(local.has(sessionKey + ':policy-v' + desktop.store.policyVersion), action === 'replace')
     assert.equal(desktop.operations.filter((op) => op === '/api/logout').length, 1)
+    assert.ok(issued)
+    await web(site, command('profile'), issued, 401)
   }
-  console.log('PASS withdrawal during session storage cancels the exchange and preserves a newer session')
+  await web(site, command('profile'), matched.token)
+  console.log('PASS late withdrawal and session replacement revoke only the provisional session')
 
   const held = Promise.withResolvers()
   const deliver = Promise.withResolvers()

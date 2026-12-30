@@ -51,9 +51,9 @@ function invalidateLogin(withdrawConsent: boolean) {
 export function withdrawPolicy() {
   signOut(true)
 }
+const applicationKeys = [pendingKey, pendingKey + ':device']
 function clearApplications() {
-  uni.removeStorageSync(pendingKey)
-  uni.removeStorageSync(pendingKey + ':device')
+  for (const key of applicationKeys) uni.removeStorageSync(key)
 }
 let manualLogin = false
 const emptyMember: Member = {
@@ -464,6 +464,11 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
       // installed a different session, including a deliberate new sign-in.
       if (issued) {
         if (written && uni.getStorageSync(SESSION) === issued) uni.removeStorageSync(SESSION)
+        // A withdrawal can land inside removal of the logout marker itself.
+        if (written && isShared.value && before !== withdrawal() && !uni.getStorageSync(SESSION)) {
+          uni.setStorageSync('dn-explicit-logout', true)
+          uni.setStorageSync('dn-choose-identity', true)
+        }
         if (uni.getStorageSync(SESSION) !== issued) {
           uni.request({
             url: base + '/api/logout',
@@ -549,19 +554,26 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
             reject(new Error('无法保存账号，请检查本机存储空间后重试'))
             return
           }
-          // A cross-tab sign-out can race the storage write itself. Check
-          // before publishing the member or clearing explicit logout markers.
-          if (before !== withdrawal()) return rejectStaleLogin(result.token, true)
+          // Until all storage writes finish, the issued session is provisional.
+          // loginGuard still compares against the previous in-memory token.
+          const current = () =>
+            generation === epoch && before === withdrawal() && uni.getStorageSync(SESSION) === result.token
+          if (!current()) return rejectStaleLogin(result.token, true)
+          if (isShared.value) {
+            for (const key of [...applicationKeys, wechatRestoreKey]) {
+              uni.removeStorageSync(key)
+              if (!current()) return rejectStaleLogin(result.token, true)
+            }
+            uni.setStorageSync('dn-had-member', true)
+            if (!current()) return rejectStaleLogin(result.token, true)
+            uni.removeStorageSync('dn-explicit-logout')
+            if (!current()) return rejectStaleLogin(result.token, true)
+          }
+          uni.removeStorageSync('dn-choose-identity')
+          if (!current()) return rejectStaleLogin(result.token, true)
           epoch++
           refreshing = undefined
           token = result.token
-          if (isShared.value) {
-            clearApplications()
-            uni.removeStorageSync(wechatRestoreKey)
-            uni.setStorageSync('dn-had-member', true)
-            uni.removeStorageSync('dn-explicit-logout')
-          }
-          uni.removeStorageSync('dn-choose-identity')
         }
         if (path === 'login' || seq >= applied) {
           applied = seq
@@ -600,7 +612,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           }
           syncPhotos(next)
           Object.assign(state, next)
-          if (isShared.value && !uni.getStorageSync('dn-had-member'))
+          if (path !== 'login' && isShared.value && !uni.getStorageSync('dn-had-member'))
             uni.setStorageSync('dn-had-member', true)
           phase.value = 'ready'
           now.value = Date.now()

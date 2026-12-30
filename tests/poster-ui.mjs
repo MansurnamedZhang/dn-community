@@ -26,6 +26,7 @@ const privateCode = 'private-328'
 const secrets = [body, progressNote, payNote, contact].map((value) => value.slice(0, 4))
 secrets.push(source, authorName, memberName, site.code, privateEmail, privateCode)
 secrets.push('TESTTITLE', 'TESTRECOVER', 'TESTJOIN', 'TESTGROUP', 'TESTDOOR')
+secrets.push('DEMO-FIELD', 'DEMO-KEY', 'AB12', 'CD34', 'EF56')
 const link = ({ kind, id }) => origin + '/#/pages/share?kind=' + kind + '&id=' + id
 const tap = (p, selector) => p.locator(selector + ':visible').click()
 const theme = (name) => '.poster-theme[data-theme="' + name + '"]'
@@ -73,6 +74,8 @@ async function fixtures() {
         }),
         body:
           '恢复码：\n“TESTRECOVER”\r\n邀请码\r\n\r\n【TESTJOIN TESTGROUP】\n' +
+          '登录码：\n• DEMO-FIELD\n设备码：\n▪️ 「DEMO-KEY」\n入驻码：\n“🔹【AB12\nCD34\nEF56】”\n' +
+          '邀请码：\n1、▶️ AB12CD34EF56\n' +
           fields.body +
           '\n' +
           privateEmail +

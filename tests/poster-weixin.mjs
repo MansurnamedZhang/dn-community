@@ -118,6 +118,13 @@ for (const item of [event, topic, note, listing]) {
       '设备码 \r\n["DEMO-ID"]',
       '恢复码：\n「DEMO-KEY」',
       '邀请码\nAB12\nCD34\nEF56',
+      '登录码：\n• DEMO-FIELD',
+      '登录码\r\n  - “DEMO-FIELD”',
+      '恢复码：\n●「DEMO-KEY」',
+      '邀请码：\n• 【AB12\nCD34\nEF56】',
+      '设备码：\n> DEMO DEVICE 0000',
+      '邀请码：\n“🔹「AB12\nCD34\nEF56」”',
+      '恢复码：\n1、▶️ 【DEMO-KEY】',
       '邀\u200b请码：\nDEMO-VALUE',
       '登录码 \r\n \t\r\n DEMO LOGIN 0000',
       '恢复码：\n\nDEMO-RECALL',
@@ -131,10 +138,16 @@ for (const item of [event, topic, note, listing]) {
     ]) {
       assert.equal(auto({ body: '读书会\n' + field + '\n欢迎参加。' }).intro, '读书会 欢迎参加。', field)
     }
+    for (const mark of ['▪️', '▪︎', '▫️', '🔹', '➤', '▸', '▶️', '1、', '2.', '3)']) {
+      const body = '读书会\n邀请码：\n' + mark + ' AB12CD34EF56\n欢迎参加。'
+      assert.equal(auto({ body }).intro, '读书会 欢迎参加。', mark)
+    }
     assert.equal(auto({ body: '到场后 邀请码：DEMO-SAMPLE 请签到。' }).intro, '到场后 请签到。')
     assert.equal(auto({ body: '恢复码：DEMO-AB12 Welcome back!' }).intro, 'Welcome back!')
     assert.equal(auto({ body: '恢复码：“DEMO-AB12” 19:30 见' }).intro, '19:30 见')
     assert.equal(auto({ body: '恢复码 DEMO CODE 2099-01-07 开放。' }).intro, '2099-01-07 开放。')
+    assert.equal(auto({ body: '登录码：\n• DEMO-FIELD 19:30 见' }).intro, '19:30 见')
+    assert.equal(auto({ body: '登录码：\n• abcdefabcdef Welcome back!' }).intro, 'Welcome back!')
     for (const prose of [
       '无需邀请码，欢迎参加。如何申请恢复码？',
       '请妥善保管登录码\n下周继续交流。',
@@ -142,8 +155,16 @@ for (const item of [event, topic, note, listing]) {
       '如何获取邀请码：\n请联系管理员。',
       '如何领取邀请码\n2099-01-07 开放咨询。',
       '邀请码 7 天内有效，登录码 10 分钟内有效。',
+      '如何领取邀请码：\n• 向管理员申请。\n• 到场签到。',
+      '无需登录码\n- Welcome back!',
+      '无需邀请码\n• 2099-01-07 开放咨询。',
+      '无需登录码\n- 19:30 集合。',
+      '请保管好验证码：\n• 10 分钟内有效。',
+      '无需邀请码\n1、2099-01-07 签到。\n2、带书参加。',
+      '无需登录码\n▪️ 19:30 集合。',
+      '如何领取邀请码：\n🔹 请联系管理员。',
     ]) {
-      assert.equal(auto({ body: prose }).intro, prose.replace('\n', ' '))
+      assert.equal(auto({ body: prose }).intro, prose.replaceAll('\n', ' '))
     }
     assert.equal(summary.intro, '带一本喜欢的书。')
     assert.equal(summary.category, item.category)
