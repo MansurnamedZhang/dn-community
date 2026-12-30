@@ -3,7 +3,7 @@
     { "path": "pages/index", "style": { "navigationStyle": "custom", "navigationBarTitleText": "DN营里见", "enablePullDownRefresh": true } },
     { "path": "pages/detail", "style": { "navigationBarTitleText": "社区详情", "enablePullDownRefresh": true } },
     { "path": "pages/share", "style": { "navigationBarTitleText": "来自DN营里见的分享" } },
-    { "path": "pages/access", "style": { "navigationBarTitleText": "DN营里见 · 成员入口" } },
+    { "path": "pages/access", "style": { "navigationBarTitleText": "DN营里见", "navigationBarBackgroundColor": "#ffffff" } },
     { "path": "pages/write", "style": { "navigationBarTitleText": "发布" } },
     { "path": "pages/listing", "style": { "navigationBarTitleText": "橱窗详情", "enablePullDownRefresh": true } },
     { "path": "pages/person", "style": { "navigationBarTitleText": "成员主页" } },

@@ -280,7 +280,7 @@ watch(desktop, (wide) => {
 })
 // #endif
 const props = defineProps<{ shareLabel?: string; shareTarget?: ShareTarget; embedded?: boolean }>()
-const emit = defineEmits<{ leaveShare: [] }>()
+const emit = defineEmits<{ leaveShare: []; loginBusy: [busy: boolean] }>()
 const codeFirst = computed(() => {
   // #ifdef H5
   return !desktop.value || props.embedded
@@ -312,6 +312,8 @@ const returning = ref(Boolean(props.embedded || (isShared.value && hasPriorLogin
   name = ref(''),
   error = ref(''),
   busy = ref(false)
+// Keep the venue form unavailable until this login attempt has settled.
+if (props.embedded) watch(busy, (value) => emit('loginBusy', value), { flush: 'sync' })
 // On an expired session the prior-login flag may only be set after Gate mounts.
 // Read it when entering login, never on a clock tick or an application refresh.
 watch(phase, (next) => {
@@ -922,11 +924,22 @@ async function enter(demo?: string) {
 }
 .gate.embedded .entrance {
   width: 100%;
+  max-width: none;
   margin: 0 auto;
+  border: 0;
   box-shadow: none;
 }
 .gate.embedded .access {
   padding: 0;
+}
+.embedded .gate-code {
+  border-color: transparent;
+  border-radius: 24rpx;
+  background: #f4f6f5;
+}
+.embedded .gate-submit,
+.embedded .gate-wechat {
+  border-radius: 64rpx;
 }
 .embedded .method-divider,
 .embedded .gate-wechat.primary {

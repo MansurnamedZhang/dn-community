@@ -26,11 +26,19 @@ const shareFailed = ref(false)
 let returning = false
 const ready = ref(false)
 const pairing = computed(() => entry.value?.kind === 'pair')
+const onsite = computed(() => entry.value?.kind === 'join' && isShared.value)
 const member = computed(() => (phase.value === 'ready' && state.me.active ? state.me.id : ''))
 const recovering = ref(false)
+const detailsOpen = ref(false)
 const busy = ref(false)
+const loginBusy = ref(false)
 const error = ref('')
-const kinds = ['常驻', '日常办公', '短期体验', '特邀嘉宾']
+const kinds = [
+  { name: '常驻', art: 35 },
+  { name: '日常办公', art: 38 },
+  { name: '短期体验', art: 39 },
+  { name: '特邀嘉宾', art: 32 },
+]
 const emptyForm = () => ({ name: '', kind: '', bio: '', tags: '', agreed: false, bindWechat: false })
 const form = reactive(emptyForm())
 watch(form, () => {
@@ -55,6 +63,8 @@ const outcomes = {
 const step = ref<
   'loading' | 'form' | 'pair' | 'processing' | 'pending' | 'joined' | 'failed' | keyof typeof outcomes
 >('loading')
+const choosing = computed(() => phase.value === 'login' && !pairing.value && step.value === 'form')
+const needsReview = computed(() => info.value?.mode === 'review')
 const outcome = computed(() =>
   step.value in outcomes ? outcomes[step.value as keyof typeof outcomes] : undefined,
 )
@@ -106,6 +116,8 @@ watch(
     if (previous === 'login') {
       Object.assign(form, emptyForm())
       recovering.value = false
+      loginBusy.value = false
+      detailsOpen.value = false
       checkingSince = 0
       slow.value = false
     }
@@ -178,11 +190,12 @@ function checkExpiry() {
   return true
 }
 function recoverAccount() {
-  if (busy.value || step.value !== 'form') return
+  if (busy.value || loginBusy.value || !choosing.value || recovering.value) return
   clearTimeout(timer)
   recovering.value = true
 }
 function returnToForm() {
+  if (busy.value || loginBusy.value || !choosing.value || !recovering.value) return
   recovering.value = false
   checkExpiry()
 }
@@ -214,7 +227,8 @@ async function request(op: string, fields: Record<string, unknown>) {
     } else if (op === 'venueInspect') {
       info.value = data
       claim = data.claim || ''
-      recovering.value = hasPriorLogin()
+      // A paper QR is an application entry, even on a device previously used by a member.
+      recovering.value = data.mode === 'dynamic' && hasPriorLogin()
       step.value = claim && (data.mode === 'dynamic' || data.mode === 'review') ? 'form' : 'invalid'
     } else if (
       data.status === 'joined' ||
@@ -250,9 +264,14 @@ function submit() {
   const bio = form.bio.trim()
   if (!name || [...name].length > 24) return (error.value = '请填写 1 至 24 个字的昵称')
   if (!form.kind) return (error.value = '请选择你的入驻类型')
-  if ([...bio].length > 160) return (error.value = '自我介绍最多 160 个字')
-  if (tags.value.length > 6 || tags.value.some((tag) => [...tag].length > 12))
+  if ([...bio].length > 160) {
+    detailsOpen.value = true
+    return (error.value = '自我介绍最多 160 个字')
+  }
+  if (tags.value.length > 6 || tags.value.some((tag) => [...tag].length > 12)) {
+    detailsOpen.value = true
     return (error.value = '最多添加 6 个兴趣标签，每个不超过 12 个字')
+  }
   if (!form.agreed) return (error.value = '请先阅读并勾选同意《用户协议》和《隐私政策》，再提交入驻资料。')
   void request('venueJoin', { claim, name, kind: form.kind, bio, tags: tags.value })
 }
@@ -275,8 +294,8 @@ function reviewForm() {
 </script>
 
 <template>
-  <view class="page access-page">
-    <view class="between brand">
+  <view class="page access-page" :class="{ onsite }">
+    <view v-if="!onsite" class="between brand">
       <view class="row access-brand">
         <image class="brand-img" src="/static/art/mark.png" />
         <view>
@@ -286,9 +305,57 @@ function reviewForm() {
       </view>
       <text class="tag">{{ pairing ? '电脑登录' : '现场入驻' }}</text>
     </view>
-    <view class="panel card">
-      <image class="lake" mode="aspectFill" src="/static/art/lake.png" />
+    <view class="panel card" :class="{ enrolling: choosing }">
+      <view v-if="onsite" class="venue-banner">
+        <image class="venue-art" mode="aspectFill" src="/static/posters/tea.jpg" aria-hidden="true" />
+        <!-- #ifdef H5 -->
+        <view class="row venue-brand">
+          <image class="brand-img" src="/static/art/mark.png" aria-hidden="true" />
+          营里见
+        </view>
+        <!-- #endif -->
+        <view class="venue-caption">
+          <view class="venue-welcome">杭州创营 OPC 社区</view>
+          <view v-if="info?.label && !member" class="row venue-place">
+            <view class="place-icon"><DnIcon name="map-pin" color="white" :size="28" /></view>
+            <text>{{ info.label }}</text>
+          </view>
+        </view>
+      </view>
+      <image v-else class="lake" mode="aspectFill" src="/static/art/lake.png" />
       <view class="content">
+        <view
+          v-if="choosing"
+          class="between venue-modes"
+          role="group"
+          aria-label="选择入驻或登录"
+          @keydown="press"
+        >
+          <button
+            role="button"
+            tabindex="0"
+            class="row access-back"
+            :class="{ selected: !recovering }"
+            :aria-pressed="!recovering"
+            :disabled="busy || loginBusy"
+            @tap="returnToForm"
+          >
+            填写入驻资料
+            <DnIcon v-if="recovering" name="chevron-right" color="green" :size="28" />
+          </button>
+          <button
+            role="button"
+            tabindex="0"
+            class="row access-recover"
+            :class="{ selected: recovering }"
+            :aria-pressed="recovering"
+            :disabled="busy || loginBusy"
+            @tap="recoverAccount"
+          >
+            已有账号登录
+            <DnIcon v-if="!recovering" name="chevron-right" color="green" :size="28" />
+          </button>
+        </view>
         <template v-if="!ready || phase === 'init'">
           <view class="empty" role="status">正在核对身份…</view>
         </template>
@@ -298,25 +365,15 @@ function reviewForm() {
         </template>
         <Gate v-else-if="phase === 'offline' || (phase === 'ready' && !member)" embedded />
         <template v-else-if="!member && (pairing || (step === 'form' && recovering))">
-          <view class="title">{{ pairing ? '登录后核对电脑' : '回到原来的账号' }}</view>
+          <view v-if="pairing" class="title">登录后核对电脑</view>
           <view class="copy">
             {{
               pairing
                 ? '登录后还需你亲自确认，电脑才会获得访问权限。'
-                : '已经加入过创营？直接登录，保留原有的资料与动态。'
+                : '登录原账号，保留已有的资料、报名和消息。'
             }}
           </view>
-          <Gate embedded />
-          <button
-            v-if="!pairing"
-            role="button"
-            tabindex="0"
-            class="secondary access-back"
-            @keydown="press"
-            @tap="returnToForm"
-          >
-            返回填写入驻资料
-          </button>
+          <Gate embedded @login-busy="loginBusy = $event" />
         </template>
         <view v-else-if="member && shareReturn" class="share-return" role="status">
           <view class="title">{{ shareFailed ? '暂时无法打开分享' : '正在打开分享…' }}</view>
@@ -345,78 +402,87 @@ function reviewForm() {
         </view>
         <view v-else-if="step === 'loading'" class="empty" role="status">正在核验二维码…</view>
         <view v-else-if="step === 'form'" class="venue-form" @keydown="press">
-          <view class="title">{{ info?.label || '加入杭州创营 OPC 社区' }}</view>
-          <view class="copy">
-            {{
-              info?.mode === 'review'
-                ? '提交资料后，由工作人员审核入驻申请。'
-                : '填写资料即可加入，和身边的伙伴打个招呼。'
-            }}
+          <view class="venue-guide">
+            {{ needsReview ? '无需邀请码，提交后由管理员审核。' : '无需邀请码，提交资料即可加入社区。' }}
           </view>
-          <button
-            role="button"
-            tabindex="0"
-            class="row access-recover"
-            :disabled="busy"
-            @tap="recoverAccount"
-          >
-            <DnIcon name="user-round" color="green" :size="32" />
-            {{ isWeixinClient ? '已有账号？先用微信登录原账号' : '已有账号？直接登录，无需重复入驻' }}
-            <DnIcon name="chevron-right" color="green" :size="28" />
-          </button>
           <view class="label">昵称</view>
-          <input
-            v-model="form.name"
-            class="field venue-name"
-            aria-label="昵称"
-            :maxlength="24"
-            :disabled="busy"
-            placeholder="大家怎么称呼你？"
-          />
-          <view class="label">
-            入驻类型
-            <text class="hint">供管理员核对</text>
+          <view class="nickname">
+            <input
+              v-model="form.name"
+              class="field venue-name"
+              aria-label="昵称"
+              :maxlength="24"
+              :disabled="busy"
+              placeholder="大家怎么称呼你？"
+            />
+            <view class="row nickname-icon" aria-hidden="true">
+              <DnIcon name="user-round" color="muted" :size="36" />
+            </view>
           </view>
+          <view class="label">入驻类型</view>
           <view class="kinds" role="group" aria-label="入驻类型">
             <button
               v-for="kind in kinds"
-              :key="kind"
+              :key="kind.name"
               class="venue-kind"
-              :class="{ chosen: form.kind === kind }"
-              :aria-pressed="form.kind === kind"
+              :class="{ chosen: form.kind === kind.name }"
+              :aria-pressed="form.kind === kind.name"
               role="button"
               tabindex="0"
               :disabled="busy"
-              @tap="form.kind = kind"
+              @tap="form.kind = kind.name"
             >
-              {{ kind }}
+              <image class="kind-art" :src="'/static/art/avatar-' + kind.art + '.png'" aria-hidden="true" />
+              {{ kind.name }}
+              <view v-if="form.kind === kind.name" class="kind-check" aria-hidden="true">
+                <DnIcon name="check" color="white" :size="22" />
+              </view>
             </button>
           </view>
-          <view class="label">
-            自我介绍
-            <text class="hint">选填 · {{ form.bio.length }}/160</text>
-          </view>
-          <textarea
-            v-model="form.bio"
-            class="field venue-bio"
-            aria-label="自我介绍"
-            :maxlength="160"
+          <button
+            v-if="needsReview"
+            role="button"
+            tabindex="0"
+            class="between venue-more"
+            :aria-expanded="detailsOpen"
             :disabled="busy"
-            placeholder="最近在做什么？想认识怎样的伙伴？"
-          />
-          <view class="label">
-            兴趣标签
-            <text class="hint">选填 · {{ tags.length }}/6</text>
+            @tap="detailsOpen = !detailsOpen"
+          >
+            <text>自我介绍与兴趣标签</text>
+            <view class="row hint">
+              {{ form.bio.trim() || tags.length ? '已填写' : '选填' }}
+              <view class="more-arrow" :class="{ open: detailsOpen }">
+                <DnIcon name="chevron-down" color="muted" :size="30" />
+              </view>
+            </view>
+          </button>
+          <view v-if="!needsReview || detailsOpen" class="venue-details">
+            <view class="label">
+              自我介绍
+              <text class="hint">选填 · {{ form.bio.length }}/160</text>
+            </view>
+            <textarea
+              v-model="form.bio"
+              class="field venue-bio"
+              aria-label="自我介绍"
+              :maxlength="160"
+              :disabled="busy"
+              placeholder="最近在做什么？想认识怎样的伙伴？"
+            />
+            <view class="label">
+              兴趣标签
+              <text class="hint">选填 · {{ tags.length }}/6</text>
+            </view>
+            <input
+              v-model="form.tags"
+              class="field venue-tags"
+              aria-label="兴趣标签"
+              :maxlength="180"
+              :disabled="busy"
+              placeholder="用逗号分隔，如摄影，独立开发"
+              @confirm="submit"
+            />
           </view>
-          <input
-            v-model="form.tags"
-            class="field venue-tags"
-            aria-label="兴趣标签"
-            :maxlength="180"
-            :disabled="busy"
-            placeholder="用逗号分隔，如摄影，独立开发"
-            @confirm="submit"
-          />
           <button
             v-if="isWeixinClient && info?.wechatEnabled"
             class="policy-wechat"
@@ -426,8 +492,13 @@ function reviewForm() {
             :disabled="busy"
             @tap="form.bindWechat = !form.bindWechat"
           >
-            <text class="check" :class="{ chosen: form.bindWechat }">{{ form.bindWechat ? '✓' : '' }}</text>
-            同时绑定当前微信，用于自动登录和找回账号（选填，可在「我的」解绑）
+            <view class="check" :class="{ chosen: form.bindWechat }">
+              <DnIcon v-if="form.bindWechat" name="check" color="white" :size="24" />
+            </view>
+            <view>
+              绑定当前微信（选填）
+              <view class="wechat-note">用于自动登录和找回账号，可在「我的」解绑</view>
+            </view>
           </button>
           <PolicyConsent
             join
@@ -437,7 +508,8 @@ function reviewForm() {
           />
           <view v-if="error" class="access-error" role="alert">{{ error }}</view>
           <button role="button" tabindex="0" class="primary venue-submit" :disabled="busy" @tap="submit">
-            {{ busy ? '正在提交…' : info?.mode === 'review' ? '提交入驻申请' : '加入杭州创营 OPC 社区' }}
+            {{ busy ? '正在提交…' : needsReview ? '提交入驻申请' : '加入杭州创营 OPC 社区' }}
+            <DnIcon v-if="!busy" name="arrow-right" color="white" :size="36" />
           </button>
         </view>
         <view v-else-if="step === 'processing'" class="venue-processing" role="status">
@@ -455,12 +527,12 @@ function reviewForm() {
           </button>
         </view>
         <view v-else-if="step === 'pending'" class="venue-pending" role="status">
-          <DnIcon name="clock-3" color="green" :size="68" />
+          <view class="pending-clock"><DnIcon name="clock-3" color="green" :size="62" /></view>
           <view class="title">申请已提交，等待审核</view>
           <view class="copy">
             {{ shareReturn ? '审核通过后会自动打开原分享。' : '审核通过后本页会自动登录。' }}
-            离开后请用同一设备打开社区，点「查看入驻申请」继续。无需重复提交。
           </view>
+          <view class="note">离开后请用同一设备打开社区，点「查看入驻申请」继续。无需重复提交。</view>
           <view v-if="error" class="access-error">{{ error }}，稍后自动重试。</view>
         </view>
         <view v-else-if="step === 'pair'" class="pair" @keydown="press">
@@ -551,21 +623,29 @@ function reviewForm() {
 .policy-wechat {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 12px;
-  color: #405e51;
+  gap: 8px;
+  margin-top: 8px;
+  color: #284a3f;
   font-size: 13px;
   min-height: 44px;
   text-align: left;
 }
+.wechat-note {
+  color: #60736a;
+  font-size: 12px;
+}
 .check {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 18px;
   height: 18px;
-  line-height: 16px;
-  text-align: center;
   border: 1px solid #648273;
   border-radius: 5px;
+}
+.check.chosen {
+  background: #126b50;
 }
 .card {
   padding: 0;
@@ -581,13 +661,118 @@ function reviewForm() {
 .content {
   padding: 36rpx;
 }
+.access-page.onsite {
+  padding: 0;
+  background: white;
+  min-height: 100vh;
+}
+.onsite .card {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.venue-banner {
+  position: relative;
+  min-height: 350rpx;
+  background: #30644c;
+  color: white;
+}
+.venue-art {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+.venue-caption {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: inherit;
+  padding: 50rpx 44rpx 82rpx;
+  background: linear-gradient(25deg, rgba(5, 39, 29, 0.88), rgba(6, 42, 32, 0.54) 37%, transparent 67%);
+}
+.venue-welcome {
+  font-size: 44rpx;
+  line-height: 1.35;
+  font-weight: 700;
+  text-shadow: 0 1px 6px #102e2033;
+}
+.venue-place {
+  gap: 8rpx;
+  align-items: flex-start;
+  margin-top: 8rpx;
+  font-size: max(13px, 26rpx);
+  line-height: 1.45;
+  text-shadow: 0 1px 4px #0b3026a6;
+}
+.place-icon {
+  flex: none;
+  margin-top: 4rpx;
+}
+.onsite .content {
+  position: relative;
+  margin-top: -44rpx;
+  padding: 40rpx 44rpx calc(48rpx + env(safe-area-inset-bottom));
+  border-radius: 44rpx 44rpx 0 0;
+  background: white;
+}
+.onsite .enrolling .content {
+  padding-top: 24rpx;
+}
+.venue-modes {
+  gap: 10rpx;
+}
+.access-back,
+.access-recover {
+  min-height: 44px;
+  color: #126b50;
+  font-size: max(13px, 26rpx);
+  font-weight: 500;
+  line-height: 1.35;
+  gap: 4rpx;
+}
+.venue-modes .selected {
+  order: -1;
+  font-size: max(19px, 42rpx);
+  color: #162d25;
+  font-weight: 700;
+  cursor: default;
+}
+.enrolling .copy,
+.venue-guide {
+  margin-top: -4rpx;
+  font-size: max(13px, 27rpx);
+  color: #617269;
+  line-height: 1.5;
+}
+.venue-pending {
+  padding-top: 10rpx;
+  text-align: center;
+}
+.pending-clock {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: auto;
+  width: 118rpx;
+  height: 118rpx;
+  background: #e7f6ee;
+  border-radius: 50%;
+}
+.venue-pending .note {
+  text-align: left;
+  background: #f4f7f5;
+  color: #4d6258;
+}
 .empty {
   color: #405e51;
 }
 .primary,
 .secondary,
 .venue-kind,
-.access-recover {
+.venue-more {
   min-height: 44px;
 }
 .primary,
@@ -602,7 +787,6 @@ function reviewForm() {
   margin: 14rpx 0 26rpx;
   color: #405e51;
 }
-.access-recover,
 .note {
   color: #155c43;
   font-size: 26rpx;
@@ -611,16 +795,10 @@ function reviewForm() {
   background: #eff6f1;
   line-height: 1.7;
 }
-.access-recover {
-  justify-content: space-between;
-  gap: 10rpx;
-  text-align: left;
-  padding: 18rpx;
-  font-weight: 600;
-}
 .label {
-  font-weight: 600;
-  margin: 28rpx 0 12rpx;
+  font-size: max(14px, 29rpx);
+  font-weight: 650;
+  margin: 32rpx 0 14rpx;
 }
 .label .hint {
   font-weight: 400;
@@ -629,30 +807,84 @@ function reviewForm() {
 }
 .field {
   font-size: 16px;
-  border: 1px solid #c9d8cf;
+  border: 1px solid transparent;
+  border-radius: 24rpx;
+  background: #f4f6f5;
   min-height: 46px;
+}
+.nickname {
+  position: relative;
+}
+.nickname-icon {
+  position: absolute;
+  top: 0;
+  left: 28rpx;
+  bottom: 0;
+  pointer-events: none;
+}
+.venue-name {
+  padding: 0 28rpx 0 84rpx;
+  height: 96rpx;
+}
+.venue-more {
+  margin-top: 20rpx;
+  min-height: 94rpx;
+  font-size: max(14px, 28rpx);
+  color: #34483f;
+  border-radius: 0;
+  border-bottom: 1px solid #edf0ee;
+}
+.more-arrow {
+  display: flex;
+  margin-left: 10rpx;
+}
+.more-arrow.open {
+  transform: rotate(180deg);
 }
 .venue-bio {
   height: 150rpx;
 }
 .kinds {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14rpx;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18rpx;
 }
 .venue-kind {
-  border: 1px solid #c9d8cf;
+  position: relative;
+  border: 1px solid transparent;
   display: flex;
-  justify-content: center;
   align-items: center;
-  line-height: 78rpx;
-  border-radius: 16rpx;
+  gap: 18rpx;
+  padding: 0 20rpx;
+  min-height: max(48px, 110rpx);
+  border-radius: 24rpx;
+  font-size: max(14px, 28rpx);
+  font-weight: 500;
+  color: #273d34;
+  background: #f4f6f5;
+}
+.kind-art {
+  width: 64rpx;
+  height: 64rpx;
+  flex: none;
+  border-radius: 50%;
 }
 .chosen {
-  background: #eaf6ee;
+  background: #ebf8f0;
   color: #126b50;
-  border-color: #167450;
+  border-color: #14805b;
   font-weight: 600;
+}
+.kind-check {
+  position: absolute;
+  right: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32rpx;
+  height: 32rpx;
+  border-radius: 50%;
+  background: #137651;
 }
 .primary,
 .secondary,
@@ -661,6 +893,63 @@ function reviewForm() {
 .venue-joined .title,
 .venue-pending .title {
   margin-top: 24rpx;
+}
+.venue-submit,
+.onsite .access-home {
+  margin-top: 20rpx;
+  min-height: max(46px, 98rpx);
+  border-radius: 64rpx;
+  background: #116e50;
+  color: #fff;
+  font-size: max(16px, 32rpx);
+  gap: 16rpx;
+}
+@media (max-width: 360px) {
+  .onsite .content {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+  .venue-kind {
+    gap: 8px;
+    padding: 0 9px;
+  }
+  .kind-check {
+    right: 7px;
+  }
+}
+@media (max-height: 670px) and (max-width: 500px) {
+  .venue-banner {
+    min-height: 284rpx;
+  }
+  .venue-caption {
+    padding-top: 32rpx;
+    padding-bottom: 70rpx;
+  }
+  .onsite .enrolling .content {
+    padding-top: 12rpx;
+  }
+  .label {
+    margin: 22rpx 0 10rpx;
+  }
+  .venue-more,
+  .venue-submit {
+    margin-top: 10rpx;
+  }
+}
+@media (max-height: 600px) and (max-width: 360px) {
+  .venue-kind {
+    min-height: 44px;
+  }
+  .kinds {
+    row-gap: 6px;
+  }
+  .venue-more,
+  .venue-submit {
+    margin-top: 0;
+  }
+  .venue-caption {
+    padding-top: 18rpx;
+  }
 }
 .caution {
   color: #865414;
@@ -682,6 +971,109 @@ function reviewForm() {
   margin-bottom: 20rpx;
 }
 /* #ifdef H5 */
+.access-page.onsite {
+  min-height: calc(100vh - var(--window-top, 0px));
+}
+.venue-brand {
+  display: none;
+}
+.venue-kind,
+.venue-submit {
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+@media (hover: hover) {
+  .venue-kind:not(.chosen):hover {
+    background: #edf4ef;
+    border-color: #d6e6dc;
+  }
+  .venue-modes [role='button']:not(.selected):hover,
+  .venue-more:hover {
+    color: #0b573e;
+  }
+}
+@media screen and (min-width: 560px) {
+  .access-page.onsite {
+    display: flex;
+    align-items: center;
+    padding: 36px 0;
+    background: transparent;
+  }
+  .onsite .card {
+    width: 100%;
+    border-radius: 26px;
+    box-shadow: 0 14px 54px #173f2d12;
+  }
+}
+@media screen and (min-width: 960px) {
+  .access-page.onsite {
+    max-width: min(1000px, 93vw);
+  }
+  .onsite .card {
+    display: grid;
+    grid-template-columns: 47% 53%;
+    min-height: 634px;
+  }
+  .venue-brand {
+    position: absolute;
+    z-index: 1;
+    top: 30px;
+    left: 34px;
+    display: flex;
+    font-size: 20px;
+    font-weight: 700;
+    text-shadow: 0 1px 6px #173d2daa;
+  }
+  .venue-brand .brand-img {
+    width: 36px;
+    height: 36px;
+    margin-right: 10px;
+  }
+  .venue-caption {
+    height: 100%;
+    padding: 36px;
+    background: linear-gradient(175deg, #12332aa3, transparent 23%, transparent 62%, #0b3428ed);
+  }
+  .venue-welcome {
+    font-size: 30px;
+  }
+  .venue-place {
+    font-size: 15px;
+    margin-top: 9px;
+  }
+  .onsite .card .content {
+    align-self: center;
+    min-width: 0;
+    margin: 0;
+    padding: 44px clamp(36px, 4vw, 54px);
+    border-radius: 0;
+  }
+  .venue-modes .selected {
+    font-size: 25px;
+  }
+  .venue-guide,
+  .enrolling .copy {
+    margin: 4px 0 26px;
+    font-size: 15px;
+  }
+  .access-back,
+  .access-recover {
+    font-size: 14px;
+  }
+  .label {
+    margin: 21px 0 9px;
+  }
+  .venue-kind {
+    min-height: 58px;
+    font-size: 15px;
+    gap: 12px;
+    padding-left: 14px;
+  }
+  .venue-submit {
+    margin-top: 18px;
+  }
+}
 .access-page .field:focus-within {
   border-color: #167450;
   background: #fff;
@@ -689,17 +1081,19 @@ function reviewForm() {
 }
 .access-page [role='button']:focus-visible {
   outline: 2px solid #167450;
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 @media screen and (max-width: 360px) {
-  .access-page {
+  .access-page:not(.onsite) {
     padding: 14px 12px calc(24px + env(safe-area-inset-bottom));
   }
   .content {
     padding: 16px;
   }
+  .venue-more .hint {
+    font-size: 12px;
+  }
   .copy,
-  .access-recover,
   .note,
   .hint,
   .venue-kind,

@@ -55,11 +55,15 @@ async function capture(p, label) {
       '.admission-desk',
       '.venue-display',
       '.venue-form',
+      '.venue-caption',
+      '.venue-more',
       '.venue-qr',
       '.application',
       '.access-page',
       '.access-page .content',
       '.venue-kind',
+      '.venue-modes',
+      '.access-back',
       '.access-recover',
       '.venue-submit',
       '.venue-pending',
@@ -211,12 +215,91 @@ async function directJoin(url) {
   return { phone, id: me.id }
 }
 
+// Do not let a visitor start an application while an earlier login may still succeed.
+async function submitSlowLogin(guest, fail = false) {
+  const release = Promise.withResolvers()
+  await guest.route(
+    '**/api/login',
+    async (route) => {
+      await release.promise
+      if (fail) await route.fulfill({ status: 400, json: { error: '测试登录失败' } })
+      else await route.continue()
+    },
+    { times: 1 },
+  )
+  try {
+    await Promise.all([guest.waitForRequest('**/api/login'), guest.locator('.gate-submit').click()])
+    await show(guest, '.access-back[disabled]')
+    await guest.locator('.access-back').dispatchEvent('click')
+    assert.equal(await guest.locator('.venue-submit').count(), 0)
+  } finally {
+    release.resolve()
+  }
+}
+
+async function checkAdmissionViewport(guest, width, height) {
+  await guest.setViewportSize({ width, height })
+  // uni-app recalculates rpx after the resize event. The first layout may still
+  // use the preceding viewport's font size, especially on a busy test machine.
+  await guest.waitForFunction(
+    ([w, h]) => {
+      const rect = document.querySelector('.venue-submit')?.getBoundingClientRect()
+      return innerWidth === w && innerHeight === h && rect?.height > 0 && rect.top >= 0 && rect.bottom <= h
+    },
+    [width, height],
+  )
+  const button = await guest.locator('.venue-submit').boundingBox()
+  assert.ok(button && button.y >= 0 && button.y + button.height <= height)
+}
+
 async function reviewJoin(admin, url) {
   const guest = await open(url, true, undefined, true)
   await guest.locator('.venue-submit').filter({ hasText: '提交入驻申请' }).waitFor()
+  assert.equal(await guest.locator('.gate-code,.venue-bio,.venue-tags').count(), 0)
   await capture(guest, 'join-mobile')
+  await checkAdmissionViewport(guest, 320, 568)
+  await capture(guest, 'join-compact')
+  await guest.setViewportSize({ width: 1360, height: 880 })
+  const art = await guest.locator('.venue-banner').boundingBox()
+  const form = await guest.locator('.venue-form').boundingBox()
+  assert.ok(
+    art && form && art.x + art.width <= form.x,
+    'Desktop admission should sit beside the illustration',
+  )
+  await capture(guest, 'join-desktop')
+  await guest.setViewportSize({ width: 375, height: 812 })
+  // A previous visitor on this device must not divert a paper scan into login.
+  for (const marker of ['dn-had-member', 'dn-choose-identity']) {
+    await guest.evaluate((key) => {
+      localStorage.removeItem('dn-had-member')
+      localStorage.setItem(key, 'true')
+    }, marker)
+    await guest.reload()
+    await show(guest, '.venue-name')
+    assert.equal(await guest.locator('.gate-code').count(), 0)
+    assert.equal(await guest.locator('.access-back').getAttribute('aria-pressed'), 'true')
+  }
+  await checkAdmissionViewport(guest, 360, 690)
   await guest.locator('.venue-name input').fill(applicant)
   await tap(guest, '日常办公')
+  await guest.locator('.access-recover').click()
+  await show(guest, '.gate-code')
+  await capture(guest, 'member-login')
+  const back = await guest.locator('.access-back').boundingBox()
+  assert.ok(back && back.y < (await guest.locator('.gate-code').boundingBox()).y)
+  await guest.locator('.gate-code input').fill('1'.repeat(12))
+  await submitSlowLogin(guest, true)
+  await show(guest, '.gate-error')
+  await guest.locator('.access-back').click()
+  assert.equal(await guest.locator('.venue-name input').inputValue(), applicant)
+  assert.equal(await guest.locator('.venue-kind.chosen').count(), 1)
+  await guest.locator('.venue-more').click()
+  await guest.locator('.venue-tags input').fill('一，二，三，四，五，六，七')
+  await guest.locator('.venue-more').click()
+  await guest.locator('.venue-submit').click()
+  await guest.locator('.access-error').filter({ hasText: '最多添加' }).waitFor()
+  await guest.locator('.venue-tags input').fill('独立开发，骑行')
+  await guest.locator('.venue-more').click()
   await guest.locator('.venue-submit').click()
   await guest.locator('.access-error').filter({ hasText: '请先阅读' }).waitFor()
   await guest.locator('.policy-consent').click()
@@ -238,7 +321,8 @@ async function reviewJoin(admin, url) {
   await row.waitFor({ state: 'detached' })
   await guest.locator('.venue-joined').filter({ hasText: '入驻成功' }).waitFor()
   await guest.locator('.access-home').click()
-  await profile(guest, applicant)
+  const me = await profile(guest, applicant)
+  assert.deepEqual(me.tags, ['独立开发', '骑行'])
   await admin.locator('.venue-stop').click()
   await admin.locator('.uni-modal__btn_primary').click()
   await show(admin, '.venue-create')
@@ -262,8 +346,9 @@ async function recoverAfterVenueExpiry(url, { phone, id }) {
   await guest.clock.fastForward('03:00:00')
   assert.equal(await input.inputValue(), code.slice(0, 6))
   await input.fill(code)
-  await guest.locator('.gate-submit').click()
+  await submitSlowLogin(guest)
   await guest.locator('.venue-joined').filter({ hasText: name }).waitFor()
+  assert.equal(await guest.locator('.venue-pending,.venue-submit,.venue-modes').count(), 0)
   await guest.locator('.access-home').click()
   assert.equal((await profile(guest, name)).id, id)
   await guest.context().close()
@@ -279,6 +364,7 @@ async function recoverAfterVenueExpiry(url, { phone, id }) {
 
 async function clearDraftAfterSync(url, { phone }) {
   const guest = await open(url)
+  await guest.locator('.venue-more').click()
   const draft = [
     ['.venue-name input', '前一位申请人'],
     ['.venue-bio textarea', '本次填写的简介'],
@@ -305,7 +391,9 @@ async function clearDraftAfterSync(url, { phone }) {
   await account(sibling)
   await sibling.locator('.sign-out').click()
   await sibling.locator('.uni-modal__btn_primary').click()
-  await guest.locator('.access-back').click()
+  await show(guest, '.venue-form')
+  assert.equal(await guest.locator('.venue-bio,.venue-tags').count(), 0)
+  await guest.locator('.venue-more').click()
   for (const [selector] of draft) assert.equal(await guest.locator(selector).inputValue(), '')
   assert.equal(await guest.locator('.venue-kind.chosen').count(), 0)
   await guest.context().close()
