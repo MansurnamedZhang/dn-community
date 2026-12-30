@@ -3,10 +3,18 @@ import type { ChatKind, ChatMessage } from './model'
 import { chatRequest, chatSession, phase, refresh, state, toast } from './store'
 
 type Delivery = 'queued' | 'sending' | 'failed' | 'accepted'
-export type ChatRow = ChatMessage & { delivery?: Delivery; failure?: string }
-type Outgoing = ChatRow & { clientId: string; delivery: Delivery; serverId?: number; failedAfter?: number }
+export type ChatRow = ChatMessage & { delivery?: Delivery; failure?: string; verifying?: boolean }
+type Outgoing = ChatRow & {
+  clientId: string
+  delivery: Delivery
+  serverId?: number
+  failedAfter?: number
+  sentAfter?: number
+  uncertain?: boolean
+  legacyCandidate?: number
+}
 type Observer = {
-  tail?: () => number
+  tail?: () => number | undefined
   accepted: (message: ChatMessage | undefined, id: number) => void
   uncertain: () => void
   denied: (reason: unknown) => void
@@ -24,7 +32,48 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
   const listeners = new Set<Observer>()
   let writing = false
   let closed = false
+  let knownTail = 0
   const key = kind + ':' + targetId
+
+  // No page listening is different from a visible, genuinely empty conversation.
+  function visibleTail() {
+    const tail = Math.max(-1, ...Array.from(listeners, (o) => o.tail?.() ?? -1))
+    return tail < 0 ? undefined : tail
+  }
+  function anchorDetachedFailures(tail: number) {
+    for (const job of rows.value) {
+      if (job.delivery === 'failed' && job.failedAfter === undefined) job.failedAfter = tail
+    }
+  }
+
+  // A legacy match is a display hint only. Preserve it even when the
+  // original history row is later replaced with an anonymous placeholder.
+  function noteLegacyMessages(messages: ChatMessage[]) {
+    if (!rows.value.length || !messages.length) return
+    const used = new Set(rows.value.map((job) => job.legacyCandidate))
+    for (const message of messages) {
+      if (
+        message.clientId ||
+        message.removed ||
+        message.type !== 'text' ||
+        message.senderId !== senderId ||
+        used.has(message.id)
+      )
+        continue
+      const match = rows.value.find(
+        (job) =>
+          !job.legacyCandidate &&
+          job.sentAfter !== undefined &&
+          message.id > job.sentAfter &&
+          (job.delivery === 'sending' || job.uncertain) &&
+          message.body === job.body,
+      )
+      if (match) {
+        match.legacyCandidate = message.id
+        used.add(message.id)
+      }
+    }
+  }
 
   function valid() {
     if (
@@ -66,6 +115,7 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
     messages: Pick<ChatMessage, 'id' | 'clientId' | 'removed' | 'senderId'>[],
     matchedIds: string[] = [],
   ) {
+    if (messages.length) knownTail = Math.max(knownTail, messages[messages.length - 1].id)
     if ((!messages.length && !matchedIds.length) || !rows.value.length) return
     const byClient = new Set(
       messages.filter((m) => m.senderId === senderId || m.removed).map((m) => m.clientId),
@@ -85,6 +135,8 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
         const item = rows.value.find((row) => row.delivery === 'queued')
         if (!item) break
         item.delivery = 'sending'
+        // Keep the original boundary across manual retries of the same intent.
+        item.sentAfter ??= Math.max(knownTail, visibleTail() ?? 0)
         try {
           const response = await chatRequest({
             kind,
@@ -98,6 +150,7 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
           if (!valid()) break
           // A push may already have confirmed this message while the HTTP
           // response was still in transit. Never resurrect a removed message.
+          if (response.id) knownTail = Math.max(knownTail, response.id)
           if (!rows.value.includes(item)) continue
           if (!response.id) throw new Error('未收到发送确认')
           item.delivery = 'accepted'
@@ -121,13 +174,15 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
             return
           }
           if (!rows.value.includes(item)) continue
-          item.failedAfter = Math.max(0, ...Array.from(listeners, (o) => o.tail?.() ?? 0))
+          item.failedAfter = visibleTail()
+          // A 2xx response without a usable receipt is also ambiguous.
+          const uncertain = !status || (status >= 200 && status < 300) || status === 408 || status >= 500
+          if (uncertain) item.uncertain = true
           item.delivery = 'failed'
           item.failure = status === 429 ? '发送频繁，稍后重试' : '发送失败，点此重试'
           // The write may have succeeded even when the acknowledgement was
           // lost. Retry only on user action, using exactly the same clientId.
-          if (!status || status === 409 || status >= 500)
-            for (const observer of listeners) observer.uncertain()
+          if (uncertain || status === 409) for (const observer of listeners) observer.uncertain()
         }
       }
     } finally {
@@ -162,6 +217,10 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
     void drain()
     return true
   }
+  function dismiss(id: number) {
+    if (!valid()) return
+    rows.value = rows.value.filter((row) => row.id !== id || row.delivery !== 'failed' || !row.uncertain)
+  }
   function listen(observer: Observer) {
     listeners.add(observer)
     return () => {
@@ -172,7 +231,19 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
   // A queued retry can already exist on the server after a lost reply.
   // Include it even when another request is currently ahead of it.
   const pendingIds = () => rows.value.map((row) => row.clientId)
-  return { rows, valid, close, listen, enqueue, reconcile, retry, pendingIds }
+  return {
+    rows,
+    valid,
+    close,
+    listen,
+    enqueue,
+    reconcile,
+    retry,
+    dismiss,
+    pendingIds,
+    anchorDetachedFailures,
+    noteLegacyMessages,
+  }
 }
 
 export function roomOutbox(kind: ChatKind, targetId: string, joinVersion?: number) {

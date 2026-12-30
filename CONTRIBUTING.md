@@ -71,7 +71,7 @@ npm start
 | --- | --- |
 | 基础检查 | `npm run check`、`npm test` |
 | 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`，用临时数据测试两端和二维码 |
-| 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
+| 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs tests/chat-delivery.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
 | [独立测试社区](docs/trial-access.md) | 构建共享网页和微信小程序后，运行下方两项独立测试。测试会在本机生成临时凭据，无需配置线上审核账号。 |
 | 账号与隐私 | `node --test tests/account-closure.test.mjs tests/policy-consent.test.mjs`。共享版构建后运行 `npm run test:prelaunch` |
 | 社区话题 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。先运行 `npm run build:web` 和下方双端构建，再运行 `npm run test:topics` |

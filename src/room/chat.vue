@@ -23,6 +23,7 @@ const {
   mayRead,
   kind,
   targetId,
+  summary,
   event,
   peer,
   participants,
@@ -36,6 +37,9 @@ const {
   denied,
   error,
   retrySend,
+  verifying,
+  pendingChecks,
+  dismissCheck,
   draft,
   send,
   loadOlder,
@@ -59,6 +63,14 @@ const canSend = computed(
 const counting = computed(() => draftLength.value >= 900)
 const expanded = ref(false)
 const showStickers = ref(false)
+const checkItem = computed(() => pendingChecks.value[0])
+const checking = ref(false)
+watch(
+  () => checkItem.value?.id,
+  () => {
+    checking.value = false
+  },
+)
 const failedStickers = ref(new Set<string>())
 function closeStickers() {
   showStickers.value = false
@@ -223,6 +235,15 @@ onResize(resizeLog)
 // On narrow screens the counter takes a new line even after the textarea
 // reaches its maximum height. Only follow the end if the reader was there.
 watch([available, keyboard, expanded, lines, counting, error, reporting, showStickers], resizeLog)
+watch([checking, () => checkItem.value?.id], resizeLog)
+// A late summary can reveal an unread message on an earlier page. Measure
+// the visible end again without moving someone who is browsing history.
+watch(
+  () => summary.value?.unread,
+  (unread) => {
+    if (unread && following && initialized.value && hasMore.value) void resizeLog()
+  },
+)
 watch(serverTail, (id, previous) => {
   if (!id) {
     anchor.value = ''
@@ -266,7 +287,8 @@ function sendSticker(code: string) {
   if (send(code)) void latest()
 }
 function retry(id: number) {
-  const row = messages.value.find((item) => item.id === id)
+  const row =
+    messages.value.find((item) => item.id === id) ?? pendingChecks.value.find((item) => item.id === id)
   if (!row || !retrySend(id)) return
   failedStickers.value.delete(row.clientId || String(id))
   void latest()
@@ -413,6 +435,33 @@ onUnmounted(() => {
           <text>{{ error }}</text>
           <button class="retry" role="button" tabindex="0" :disabled="loading" @tap="reload()">重试</button>
         </view>
+        <view v-if="checkItem" class="delivery-check" @keydown="press">
+          <button class="row check-heading" role="button" tabindex="0" @tap="checking = !checking">
+            <text>{{ pendingChecks.length }} 条消息待核对</text>
+            <text class="retry">{{ checking ? '收起' : '查看' }}</text>
+          </button>
+          <view v-if="checking" class="check-detail">
+            <text>未收到发送确认，请先核对聊天记录。</text>
+            <scroll-view class="check-preview" scroll-y>
+              <text selectable user-select>{{ checkItem.body }}</text>
+            </scroll-view>
+            <view class="row check-actions">
+              <button role="button" tabindex="0" @tap="dismissCheck(checkItem.id)">
+                {{ checkItem.removed ? '清除提示' : '已发出，清除提示' }}
+              </button>
+              <button
+                v-if="!checkItem.removed"
+                class="check-retry"
+                role="button"
+                tabindex="0"
+                :disabled="verifying"
+                @tap="retry(checkItem.id)"
+              >
+                {{ verifying ? '核对中' : '重试发送' }}
+              </button>
+            </view>
+          </view>
+        </view>
         <view class="chat-stream" @keydown="press" @tap="closeStickers">
           <scroll-view
             v-if="messages.length"
@@ -503,7 +552,7 @@ onUnmounted(() => {
                   <view
                     v-else-if="row.pending"
                     class="delivery-clock"
-                    :aria-label="row.delivery === 'queued' ? '排队中' : '发送中'"
+                    :aria-label="row.verifying ? '核对中' : row.delivery === 'queued' ? '排队中' : '发送中'"
                   />
                 </view>
               </view>
@@ -759,6 +808,45 @@ onUnmounted(() => {
 .retry {
   flex-shrink: 0;
   font-weight: 600;
+}
+.delivery-check {
+  flex-shrink: 0;
+  padding: 0 14px;
+  background: #fff6e6;
+  color: #805018;
+  font-size: 13px;
+}
+.check-heading {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 42px;
+}
+.check-preview {
+  display: block;
+  margin: 8px 0;
+  padding: 6px 10px;
+  max-height: 64px;
+  box-sizing: border-box;
+  background: #fff;
+  border-radius: 8px;
+  word-break: break-all;
+  white-space: pre-wrap;
+  color: #273b33;
+}
+.check-actions {
+  justify-content: flex-end;
+  gap: 16px;
+  padding-bottom: 10px;
+}
+.check-actions button {
+  min-height: 36px;
+  font-size: 13px;
+}
+.check-retry {
+  background: #146d51;
+  color: white;
+  border-radius: 18px;
+  padding: 0 14px;
 }
 .chat-stream {
   position: relative;

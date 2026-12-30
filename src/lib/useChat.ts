@@ -34,6 +34,30 @@ export function useChat() {
   const history = ref<ChatMessage[]>([])
   const outbox = shallowRef<ReturnType<typeof roomOutbox>>()
   let detach: (() => void) | undefined
+  const legacyList = ref(false)
+  const verifying = ref(false)
+  // Older servers do not identify individual writes. A possible match is a
+  // reason to ask, never proof of delivery. Preserve the original retry key.
+  const possibleEchoes = computed(() => {
+    if (!legacyList.value || !initialized.value || !mayRead.value) return []
+    const first = history.value[0]?.id ?? 0
+    return (outbox.value?.rows.value ?? []).filter((job) => {
+      if (job.sentAfter === undefined || (!job.uncertain && job.delivery !== 'sending')) return false
+      const after = job.sentAfter
+      return !!job.legacyCandidate || (job.uncertain && hasMore.value && first > after + 1)
+    })
+  })
+  const pendingChecks = computed(() =>
+    possibleEchoes.value
+      .filter((job) => job.delivery === 'failed' && job.uncertain)
+      .map((job) => {
+        const hidden =
+          job.legacyCandidate &&
+          (removed.value.has(job.legacyCandidate) ||
+            history.value.some((row) => row.id === job.legacyCandidate && row.removed))
+        return hidden ? { ...job, removed: true, body: '该消息已移除' } : job
+      }),
+  )
   const messages = computed<ChatRow[]>(() => {
     const jobs = outbox.value?.rows.value
     if (!jobs?.length || !initialized.value) return history.value
@@ -41,11 +65,18 @@ export function useChat() {
     // Keep failed messages by the row they followed, not permanently below
     // subsequent incoming messages. A retry joins the back of the queue.
     for (const job of jobs) {
+      if (possibleEchoes.value.includes(job)) continue
       if (job.serverId && removed.value.has(job.serverId)) continue
       const anchor = job.failedAfter
       const before = anchor === undefined ? -1 : rows.findIndex((row) => row.id > anchor)
-      if (before < 0) rows.push(job)
-      else rows.splice(before, 0, job)
+      // Keep the retry button unavailable until the in-flight history check
+      // finishes. A failed history check has its own reload action.
+      const row: ChatRow =
+        verifying.value && job.uncertain && job.delivery === 'failed'
+          ? { ...job, delivery: 'sending', verifying: true }
+          : job
+      if (before < 0) rows.push(row)
+      else rows.splice(before, 0, row)
     }
     return rows
   })
@@ -134,6 +165,7 @@ export function useChat() {
     visiblePage++
     clearTimeout(delayedDelta)
     requestedThrough = loadedSince = 0
+    legacyList.value = verifying.value = false
     rosterLoaded = ''
     detach?.()
     detach = undefined
@@ -179,7 +211,7 @@ export function useChat() {
           op: 'list',
           echo: true,
           ...(!initial && { after }),
-          ...(pendingIds?.length && { pendingIds }),
+          ...((initial || pendingIds?.length) && { pendingIds }),
         })
         if (!current(generation)) return
         if (kind.value === 'event' && item.joinVersion !== summary.value?.joinVersion) {
@@ -189,9 +221,12 @@ export function useChat() {
         attempts = 0
         clearTimeout(retryList)
         loadedSince = item.since
+        if (initial || pendingIds?.length) legacyList.value = !Array.isArray(item.matchedIds)
+        if (legacyList.value) outbox.value?.noteLegacyMessages(item.messages)
         if (initial) {
           history.value = redact(item.messages)
           hasMore.value = item.hasMore
+          outbox.value?.anchorDetachedFailures(last())
           initialized.value = true
         } else if (item.messages.length) {
           // A direct send receipt may already have advanced the contiguous tail.
@@ -200,6 +235,7 @@ export function useChat() {
           if (fresh.length) history.value = history.value.concat(redact(fresh))
         }
         outbox.value?.reconcile(item.messages, initial || !item.hasMore ? item.matchedIds : undefined)
+        if (!recheckOutbox && (initial || !item.hasMore)) verifying.value = false
         if (roster === rosterKey.value) {
           recipients.value = item.memberIds
           rosterLoaded = roster
@@ -272,6 +308,7 @@ export function useChat() {
         failed({ status: 403, message: '入群状态已更新，请重新进入' })
         return
       }
+      if (legacyList.value) outbox.value?.noteLegacyMessages(page.messages)
       history.value = redact(page.messages).concat(history.value)
       outbox.value?.reconcile(page.messages)
       hasMore.value = page.hasMore
@@ -325,7 +362,13 @@ export function useChat() {
   }
 
   function retrySend(id: number) {
+    if (pendingChecks.value.some((job) => job.id === id && job.removed)) return false
+    if (verifying.value && outbox.value?.rows.value.some((job) => job.id === id && job.uncertain))
+      return false
     return !!(mayRead.value && !denied.value && outbox.value?.retry(id))
+  }
+  function dismissCheck(id: number) {
+    if (pendingChecks.value.some((job) => job.id === id)) outbox.value?.dismiss(id)
   }
 
   function markVisible(through = last(), attempt = 0) {
@@ -333,9 +376,13 @@ export function useChat() {
     // #ifdef H5
     if (document.hidden) return
     // #endif
-    // Own outgoing bubbles are never unread and local IDs are not read cursors.
+    // An incoming unread message can precede a full page of our own replies
+    // from another device. Only acknowledge the tail actually reached here.
+    const olderUnread =
+      hasMore.value && !acknowledged && through === last() && (summary.value?.unread ?? 0) > 0
     if (
       !attempt &&
+      !olderUnread &&
       !history.value.some(
         (row) => row.id > acknowledged && row.id <= through && row.senderId !== state.me.id && !row.removed,
       )
@@ -387,9 +434,10 @@ export function useChat() {
     )
     outbox.value = box
     detach = box.listen({
-      tail: last,
+      tail: () => (initialized.value ? last() : undefined),
       accepted,
       uncertain: () => {
+        verifying.value = true
         recheckOutbox = true
         void fetchMessages()
       },
@@ -469,6 +517,9 @@ export function useChat() {
     denied,
     error,
     retrySend,
+    verifying,
+    pendingChecks,
+    dismissCheck,
     draft,
     send,
     loadOlder,
