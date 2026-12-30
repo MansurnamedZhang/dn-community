@@ -76,6 +76,7 @@ async function fixtures() {
           '恢复码：\n“TESTRECOVER”\r\n邀请码\r\n\r\n【TESTJOIN TESTGROUP】\n' +
           '登录码：\n• DEMO-FIELD\n设备码：\n▪️ 「DEMO-KEY」\n入驻码：\n“🔹【AB12\nCD34\nEF56】”\n' +
           '邀请码：\n1、▶️ AB12CD34EF56\n' +
+          '登录码：\n- [ ] AB12 CD34 EF56\n' +
           fields.body +
           '\n' +
           privateEmail +

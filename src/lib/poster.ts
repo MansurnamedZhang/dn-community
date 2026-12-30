@@ -35,34 +35,49 @@ function removePrivateFields(text: string) {
   // Split before removing any values so an empty field can't consume the next label.
   const parts = text
     .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/[^\S\r\n]+/g, ' ')
     .split(
       /(微信号?|电话|手机号?|入群码|邀请码|入驻码|登[录陆](?:码|凭证)|恢复码|设备码|激活码|验证码|门禁码|口令|密码|配对码|令牌)/,
     )
   const dateOrDuration =
     /^(?:(?:\d{4}[-./])?\d{1,2}[-./]\d{1,2}(?![\dA-Za-z-])|\d{1,2}:\d{2}\b|\d{1,4}\s*(?:年|月|日|天|小时|分钟|位))/
-  const opening = /^[\s"'“‘「『【《（(\[<`]+/u
+  const opening = /^[\s"'“‘「『【《（(<`]+/u
+  // Consume a Markdown checkbox before treating "[" as a plain opening bracket.
   const listMarker =
-    /^(?:[>*·•‣⁃–—\u2190-\u2bff\u{1f000}-\u{1faff}]|[-+](?=\s)|\d{1,3}[、)）]|\d{1,3}[.．](?=\s))[\ufe0e\ufe0f]?/u
+    /^(?:\[[ \t]*(?:[xX-][ \t]*)?\]|\[|[>*·•‣⁃–—\u2190-\u2bff\u{1f000}-\u{1faff}]|[-+](?=\s)|\d{1,3}[、)）]|\d{1,3}[.．](?=\s))[\ufe0e\ufe0f]?/u
   for (let i = 1; i < parts.length; i += 2) {
     const tail = parts[i + 1]
     const separator = /^(?:\s*[是为])?(?:\s*[:：=])?\s*/.exec(tail)![0]
     // Quotes and list markers can be nested in either order.
-    const field = tail.slice(separator.length).replace(opening, '')
-    let value = field
-    while (listMarker.test(value)) value = value.replace(listMarker, '').replace(opening, '')
+    let value = tail.slice(separator.length).replace(opening, '')
+    let listed = false
+    let bracketed = false
+    for (let marker; (marker = listMarker.exec(value)); ) {
+      if (marker[0] === '[') bracketed = true
+      else listed = true
+      value = value.slice(marker[0].length).replace(opening, '')
+    }
+    // A labelled value in square brackets can contain spaces. Treat it as one field.
+    const enclosed = bracketed && /^[^\]\r\n]+\]/.exec(value)
     // Community codes are 12 hex digits, sometimes pasted in groups across lines.
     const code =
-      /^(?:[\da-f]{12}|[\da-f]{4}[\s-]+[\da-f]{4}[\s-]+[\da-f]{4}|[\da-f]{6}[\s-]+[\da-f]{6})(?![a-z0-9])/i.exec(value)
+      /^(?:[\da-f]{12}|[\da-f]{4}[\s-]+[\da-f]{4}[\s-]+[\da-f]{4}|[\da-f]{6}[\s-]+[\da-f]{6})(?![a-z0-9])/i.exec(
+        value,
+      )
     let rest = value
-    if (code) rest = value.slice(code[0].length)
+    if (enclosed && !dateOrDuration.test(value)) rest = value.slice(enclosed[0].length)
+    else if (code) rest = value.slice(code[0].length)
     else {
-      // A list of instructions can also follow a mention of a code.
-      if (field !== value && /^[A-Za-z][a-z]+[ \t]+[A-Za-z][a-z]/.test(value)) continue
+      // Keep instructions after a question or negation, not labelled passphrases.
+      const guidance = /(?:无[需须]|不用|不需要|(?:如何|怎么)(?:领取|获取|申请))\s*$/.test(parts[i - 1])
+      if (listed && !bracketed && guidance && /^[A-Za-z]+(?:-[a-z]+)* [A-Za-z\u4e00-\u9fff]/.test(value))
+        continue
+      const phrase = listed && /^[A-Za-z]+(?:-[a-z]+)* [A-Za-z]/.test(value)
       while (!dateOrDuration.test(rest)) {
         const group = /^([a-z0-9+#_-][\x21-\x7e]*)[ \t　]*/i.exec(rest)
         if (!group) break
         // Don't swallow a following English sentence as part of a grouped code.
-        if (rest !== value && !/^[A-Z0-9_+-]+$/.test(group[1]) && !/\d/.test(group[1])) break
+        if (rest !== value && !phrase && !/^[A-Z0-9_+-]+$/.test(group[1]) && !/\d/.test(group[1])) break
         rest = rest.slice(group[0].length)
       }
     }

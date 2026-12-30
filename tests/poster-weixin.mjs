@@ -125,6 +125,13 @@ for (const item of [event, topic, note, listing]) {
       '设备码：\n> DEMO DEVICE 0000',
       '邀请码：\n“🔹「AB12\nCD34\nEF56」”',
       '恢复码：\n1、▶️ 【DEMO-KEY】',
+      '邀请码：\n- [ ] AB12 CD34 EF56',
+      '设备码：\n[ ] “DEMO-DEVICE”',
+      '登录码：\n- [x] 【AB12CD34EF56】',
+      '口令：[demo sample]',
+      '邀请码：\n- [x] demo sample',
+      '邀请码：\n- [x] demo\u3000sample',
+      '密码：\n- [ ] [demo sample42]',
       '邀\u200b请码：\nDEMO-VALUE',
       '登录码 \r\n \t\r\n DEMO LOGIN 0000',
       '恢复码：\n\nDEMO-RECALL',
@@ -147,6 +154,9 @@ for (const item of [event, topic, note, listing]) {
     assert.equal(auto({ body: '恢复码：“DEMO-AB12” 19:30 见' }).intro, '19:30 见')
     assert.equal(auto({ body: '恢复码 DEMO CODE 2099-01-07 开放。' }).intro, '2099-01-07 开放。')
     assert.equal(auto({ body: '登录码：\n• DEMO-FIELD 19:30 见' }).intro, '19:30 见')
+    assert.equal(auto({ body: '入驻码：\n- [x] DEMO 请签到。' }).intro, '请签到。')
+    assert.equal(auto({ body: '请保管门禁码：\n- [ ] DEMO 请签到。' }).intro, '请保管 请签到。')
+    assert.equal(auto({ body: '口令：[demo sample] Welcome back!' }).intro, 'Welcome back!')
     assert.equal(auto({ body: '登录码：\n• abcdefabcdef Welcome back!' }).intro, 'Welcome back!')
     for (const prose of [
       '无需邀请码，欢迎参加。如何申请恢复码？',
@@ -163,6 +173,13 @@ for (const item of [event, topic, note, listing]) {
       '无需邀请码\n1、2099-01-07 签到。\n2、带书参加。',
       '无需登录码\n▪️ 19:30 集合。',
       '如何领取邀请码：\n🔹 请联系管理员。',
+      '如何领取邀请码：\n- [ ] 联系前台。\n- [x] 核实身份。',
+      '无需登录码\n[ ] 19:30 集合。',
+      '无需登录码\n- [x] AI 分享会。',
+      '无需口令\n- [ ] Welcome back!',
+      '无须口令\n- [x] Welcome back!',
+      '无需口令\n- [ ] Check-in at noon.',
+      '如何领取邀请码：\n- [ ] Open 交流日签到。',
     ]) {
       assert.equal(auto({ body: prose }).intro, prose.replaceAll('\n', ' '))
     }
