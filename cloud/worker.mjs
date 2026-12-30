@@ -14,6 +14,7 @@ import { handleAgent } from './agent.mjs'
 import { chatRequest, chatAudience } from '../server/chat.mjs'
 import { identityAction } from '../server/identity.mjs'
 import { enabled as wechatEnabled, wechatIdentity } from './wechat-login.mjs'
+import { trialConfig, trialRoute, trialLogin, requireTrial } from './trial-access.mjs'
 
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -85,6 +86,8 @@ export default {
     }
     try {
       checkSource(request, url, env.DN_MP_APPID)
+      const trial = await trialRoute(request, url, env.DN_REVIEW_ACCESS, inputBody)
+      if (trial) return await ctx.exports.CommunityHub.getByName(trial.name).fetch(trial.request)
       const hub = ctx.exports.CommunityHub.getByName('community-v1')
       return await hub.fetch(request)
     } catch (error) {
@@ -96,8 +99,19 @@ export default {
 export class CommunityHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
-    this.sql = database(ctx.storage, env.DN_BOOTSTRAP_CODE)
-    this.delivery = deliveryConfig(env.DN_IMAGE_COS)
+    // Alarm/websocket wakes need not have a name. Only the exact community
+    // object may initialize production bindings or enqueue CDN work.
+    const namespace = ctx.exports.CommunityHub
+    this.isTrial = !ctx.id.equals(namespace.idFromName('community-v1'))
+    if (this.isTrial) {
+      const config = trialConfig(env.DN_REVIEW_ACCESS)
+      this.trial = config && ctx.id.equals(namespace.idFromName(config.name)) ? config : null
+      if (this.trial) this.sql = database(ctx.storage, null, { isolated: true })
+      this.delivery = null
+    } else {
+      this.sql = database(ctx.storage, env.DN_BOOTSTRAP_CODE)
+      this.delivery = deliveryConfig(env.DN_IMAGE_COS)
+    }
     this.nextSweep = 0
     this.alarmTail = Promise.resolve()
     this.limits = new Map()
@@ -128,6 +142,10 @@ export class CommunityHub extends DurableObject {
       const path = url.pathname
       const auth = request.headers.get('Authorization')
       const sql = this.sql
+      if (this.isTrial) {
+        requireTrial(this.trial)
+        check(path !== '/api/live' && !path.startsWith('/api/agent/'), '测试身份不支持此入口', 403)
+      }
       if (path.startsWith('/api/agent/'))
         return await handleAgent(request, url, this, inputBody, json, headers)
       if (path === '/api/changes') {
@@ -192,6 +210,21 @@ export class CommunityHub extends DurableObject {
         this.limit(request, 'action-body', 1500, actor.id)
       } else this.limit(request, 'login-body', 2400)
       const data = await inputBody(request, path === '/api/login' ? 4096 : imageBodyLimit)
+      if (this.isTrial) {
+        requireTrial(this.trial)
+        if (!actor) {
+          this.limit(request, 'login', 60)
+          const result = sql.transaction(() => trialLogin(sql, this.trial, data))
+          return this.snapshot(result, request)
+        }
+        // Do not link personal credentials or mint other ways into this shared test account.
+        check(
+          !['deviceCode', 'invite'].includes(data.type) &&
+            (data.type !== 'identity' || data.op === 'profile'),
+          '测试账号仅支持在小程序使用专用登录码，不可绑定个人身份或签发其他凭证',
+          403,
+        )
+      }
       if (data.type === 'identity') {
         const { op } = data
         const polling = op === 'pairPoll' || op === 'venuePoll'
@@ -203,7 +236,7 @@ export class CommunityHub extends DurableObject {
           actor?.id,
         )
         const mp = request.headers.get('X-DN-Client') === 'weixin'
-        const enabled = wechatEnabled(this.env)
+        const enabled = !this.isTrial && wechatEnabled(this.env)
         let identityHash = null
         if (
           ['wxLogin', 'wxBind', 'wxUnbind'].includes(op) ||
@@ -334,6 +367,7 @@ export class CommunityHub extends DurableObject {
     if (Number.isFinite(next)) await this.wakeAt(Math.max(now + 500, next))
   }
   async alarm() {
+    if (this.isTrial && (!this.trial || this.trial.expiresAt <= Date.now())) return
     await this.scheduleReminder()
     if (this.delivery) {
       if (this.delivery.resumeVersion)

@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 const runtime = createRequire(import.meta.url)('workerd')
-export async function runtimeSite({ imageCos, outboundService, wechatLogin = false, review = false } = {}) {
+export async function runtimeSite({
+  imageCos,
+  outboundService,
+  wechatLogin = false,
+  review = false,
+  trialAccess,
+} = {}) {
   const root = resolve(
     import.meta.dirname,
     '..',
@@ -28,6 +34,7 @@ export async function runtimeSite({ imageCos, outboundService, wechatLogin = fal
       ASSETS: built.env.ASSETS,
       DN_BOOTSTRAP_CODE: { type: 'text', value: code },
       DN_MP_APPID: { type: 'text', value: appid },
+      ...(trialAccess ? { DN_REVIEW_ACCESS: { type: 'text', value: trialAccess } } : {}),
       ...(wechatLogin
         ? { DN_MP_LOGIN_SECRET: { type: 'text', value: randomBytes(16).toString('hex') } }
         : {}),
