@@ -71,7 +71,9 @@ export function useChat() {
   let retryList: ReturnType<typeof setTimeout> | undefined
   let attempts = 0
   let exchangeAsOf = 0
-  let lastSend: { body: string; clientId: string } | undefined
+  // Keep a lost acknowledgement retryable even after sending another sticker
+  // or returning to the text draft. Cleared on identity/membership changes.
+  const pendingSends = new Map<string, { body: string; clientId: string }>()
   let poll: ReturnType<typeof setInterval> | undefined
   let pending: Promise<void> | undefined
   let again = false
@@ -113,7 +115,7 @@ export function useChat() {
     exchange.value = undefined
     if (resetDraft) {
       draft.value = ''
-      lastSend = undefined
+      pendingSends.clear()
     }
     error.value = ''
   }
@@ -222,8 +224,9 @@ export function useChat() {
       if (gen === visiblePage) loadingMore.value = false
     }
   }
-  async function send() {
-    const body = draft.value.trim()
+  // A sticker is a separate message, even if the user has a text draft open.
+  async function send(stickerCode?: string) {
+    const body = stickerCode ?? draft.value.trim()
     if (!body || sending.value || !mayRead.value || denied.value) return false
     if ([...body].length > 1000) {
       toast('每条消息最多 1000 字')
@@ -231,17 +234,20 @@ export function useChat() {
     }
     const gen = visiblePage
     sending.value = true
-    if (lastSend?.body !== body) lastSend = { body, clientId: requestId() }
+    const key = stickerCode ?? ''
+    const previous = pendingSends.get(key)
+    const request = previous?.body === body ? previous : { body, clientId: requestId() }
+    pendingSends.set(key, request)
     try {
       await chatRequest({
         ...target(),
         op: 'send',
-        ...lastSend,
+        ...request,
         ...(kind.value === 'event' && { joinVersion: summary.value?.joinVersion }),
       })
       if (!current(gen)) return false
-      if (draft.value.trim() === body) draft.value = ''
-      lastSend = undefined
+      if (stickerCode === undefined && draft.value.trim() === body) draft.value = ''
+      pendingSends.delete(key)
       await fetchMessages()
       return current(gen)
     } catch (e) {
@@ -250,7 +256,7 @@ export function useChat() {
         if (reason.status === 403 || reason.status === 404) failed(e)
         else {
           if (reason.status === 409) {
-            lastSend = undefined
+            pendingSends.delete(key)
             void refresh(true)
           }
           toast(reason.message || '发送失败，请重试')

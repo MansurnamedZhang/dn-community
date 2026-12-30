@@ -16,10 +16,22 @@ for (const page of ['index', 'detail', 'listing', 'person']) {
   assert.match(read('pages/' + page + '.js'), /onShareAppMessage\(/)
   assert.ok(JSON.parse(read('pages/' + page + '.json')).usingComponents['share-sheet'])
 }
-assert.ok(JSON.parse(read('app.json')).pages.includes('pages/share'))
+const app = JSON.parse(read('app.json'))
+assert.ok(app.pages.includes('pages/share'))
+assert.ok(app.pages.includes('pages/chat'))
+const room = (app.subPackages ?? app.subpackages ?? []).find((pkg) => /^room\/?$/.test(pkg.root))
+assert.ok(room?.pages.includes('chat') && !room.independent, 'Missing regular room/chat subpackage page')
 assert.match(read('components/ShareSheet.wxml'), /<button[^>]*open-type="share"[^>]*data-kind=[^>]*data-id=/)
 assert.match(read('components/ShareTrigger.wxml'), /catchtap=/)
-assert.doesNotMatch(read('pages/chat.js'), /onShareAppMessage\(/)
+// Cover both the legacy redirect and the conversation itself. Internal cards remain readable.
+assert.match(read('room/chat.wxml'), /\bchat-compose\b/)
+for (const path of ['pages/chat', 'room/chat']) {
+  assert.doesNotMatch(read(path + '.js'), /\bonShare(?:AppMessage|Timeline)\b/, path)
+  assert.doesNotMatch(read(path + '.wxml'), /open-type=["']share["']/, path)
+  const page = JSON.parse(read(path + '.json'))
+  assert.ok(!page.enableShareAppMessage && !page.enableShareTimeline, path)
+  assert.ok(!page.usingComponents?.['share-sheet'], path)
+}
 const scope = effectScope()
 let provided, hide
 const vendor = {

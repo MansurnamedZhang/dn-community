@@ -285,7 +285,10 @@ export function openChat(kind: ChatKind, targetId: string) {
     return toast('当前无法私聊')
   if (kind === 'event' && !state.chats.some((c) => c.kind === 'event' && c.targetId === targetId))
     return toast('报名后可进入活动群')
-  go('/pages/chat?kind=' + kind + '&id=' + encodeURIComponent(targetId))
+  go(chatPath(kind, targetId))
+}
+export function chatPath(kind: ChatKind, targetId: string) {
+  return '/room/chat?kind=' + kind + '&id=' + encodeURIComponent(targetId)
 }
 export function unreadCount() {
   return state.chats.reduce((total, c) => total + c.unread, 0) + state.notices.filter((n) => !n.read).length

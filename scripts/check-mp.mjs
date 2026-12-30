@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { resolve, dirname, join } from 'node:path'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { resolve, posix, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
@@ -15,16 +15,57 @@ const files = readdirSync(cwd, { recursive: true })
   .map((f) => './' + f.replaceAll('\\', '/'))
 const templates = files.filter((f) => f.endsWith('.wxml'))
 const styles = files.filter((f) => f.endsWith('.wxss') && f !== './app.wxss')
+const app = json('app.json')
+const subPackages = (app.subPackages ?? app.subpackages ?? []).map((pkg) => ({
+  ...pkg,
+  prefix: './' + pkg.root.replace(/\/$/, '') + '/',
+  bytes: 0,
+}))
+const main = { root: 'main', prefix: './', pages: app.pages, bytes: 0 }
+const packages = [main, ...subPackages]
+const room = subPackages.find((pkg) => pkg.prefix === './room/')
+assert.ok(room?.pages.includes('chat') && !room.independent, 'Expected room/chat in a regular subpackage')
+assert.ok(main.pages.includes('pages/chat'), 'Missing legacy chat route')
+const owner = (file) => subPackages.find((pkg) => file.startsWith(pkg.prefix)) ?? main
+const pageStyles = new Set()
+for (const pkg of packages) {
+  for (const page of pkg.pages) {
+    const base = pkg.prefix + page
+    assert.equal(owner(base), pkg, 'Incorrect package for ' + base)
+    assert.ok(templates.includes(base + '.wxml'), base)
+    pageStyles.add(base + '.wxss')
+  }
+}
+for (const file of files) owner(file).bytes += statSync(join(cwd, file)).size
+console.log('Local raw file sizes (before WeChat packaging):')
+for (const pkg of packages) console.log(' ', pkg.root, pkg.bytes, 'bytes')
+for (const pkg of packages) {
+  assert.ok(pkg.bytes <= 2 * 1024 * 1024, 'Raw files exceed 2 MiB in ' + pkg.root)
+}
+const stickers = ['a', 'b'].flatMap((group) =>
+  Array.from(
+    { length: 18 },
+    (_, i) => './room/static/stickers/' + group + String(i + 1).padStart(2, '0') + '.png',
+  ),
+)
+assert.deepEqual(files.filter((f) => f.includes('/static/stickers/') && f.endsWith('.png')).sort(), stickers)
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex')
+for (const file of stickers) {
+  assert.equal(owner(file), room, file)
+  assert.ok(readFileSync(join(cwd, file)).subarray(0, 8).equals(pngSignature), file)
+}
 for (const file of files.filter((f) => f.endsWith('.js'))) {
-  assert.doesNotMatch(
-    readFileSync(join(cwd, file), 'utf8'),
-    /[\x00-\x08\x0b\x0c\x0e-\x1f]/,
-    'Raw control character in WeChat module ' + file,
-  )
+  const code = readFileSync(join(cwd, file), 'utf8')
+  assert.doesNotMatch(code, /[\x00-\x08\x0b\x0c\x0e-\x1f]/, 'Raw control character in WeChat module ' + file)
+  if (file === './pages/chat.js' || file === './room/chat.js') {
+    assert.doesNotMatch(code, /\bonShare(?:AppMessage|Timeline)\b/, 'Unexpected chat sharing hook in ' + file)
+  }
 }
 assert.ok(templates.length > 0 && styles.length > 0)
 // wcsc accepts selectors that the simulator subsequently drops in custom components.
-for (const file of styles.filter((name) => name.startsWith('./components/'))) {
+for (const file of styles) {
+  const component = !pageStyles.has(file) && templates.includes(file.slice(0, -5) + '.wxml')
+  if (!component && !file.includes('/components/')) continue
   const css = readFileSync(join(cwd, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
   for (const [, selector] of css.matchAll(/([^{}]+)\{/g)) {
     if (selector.trimStart().startsWith('@')) continue
@@ -64,7 +105,6 @@ if (shared) {
 } else if (files.includes('./project.private.config.json'))
   assert.match(appid, /^(touristappid|wx[a-f0-9]{16})$/)
 else assert.equal(appid, 'touristappid')
-for (const page of json('app.json').pages) assert.ok(templates.includes('./' + page + '.wxml'), page)
 for (const template of templates) {
   const base = template.slice(0, -5)
   const markup = readFileSync(join(cwd, template), 'utf8')
@@ -85,8 +125,9 @@ for (const template of templates) {
   const config = json(base + '.json')
   for (const [name, source] of Object.entries(config.usingComponents || {})) {
     assert.notEqual(name, 'icon', 'Cannot shadow the native icon component')
-    const component = resolve(cwd, dirname(base), source + '.wxml')
-    assert.ok(existsSync(component), component)
+    const component = '.' + posix.resolve('/', posix.dirname(base), source + '.wxml')
+    assert.ok(templates.includes(component), component)
+    assert.ok(owner(component) === main || owner(component) === owner(base), base + ' imports ' + component)
   }
 }
 function compile(name, args) {
@@ -106,6 +147,6 @@ console.log(
   'templates,',
   styles.length + 1,
   'styles,',
-  files.reduce((sum, f) => sum + statSync(join(cwd, f)).size, 0),
-  'bytes',
+  packages.reduce((sum, pkg) => sum + pkg.bytes, 0),
+  'raw bytes total',
 )

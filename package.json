@@ -1,6 +1,6 @@
 {
   "name": "dn-hangzhou-community",
-  "version": "0.7.8",
+  "version": "0.7.9",
   "private": true,
   "engines": {
     "node": ">=24.0.0"
@@ -18,6 +18,7 @@
     "test:identity": "node tests/identity-login.mjs && node tests/identity-qr.mjs && node tests/admission-entry-weixin.mjs && node tests/identity-ui.mjs",
     "test:cross": "node tests/cross-platform.mjs && node tests/calendar-weixin.mjs",
     "test:chat": "node tests/chat-cross.mjs",
+    "test:stickers": "node tests/stickers-cross.mjs",
     "test:share": "node tests/share-ui.mjs && node tests/share-weixin.mjs",
     "test:topics": "node tests/topics-ui.mjs && node tests/topics-cross.mjs",
     "test:poster": "node tests/poster-ui.mjs && node tests/poster-weixin.mjs",
@@ -28,7 +29,7 @@
     "test:agent": "node tests/agent-ui.mjs && node tests/agent-integration.mjs",
     "test:photos": "node tests/photo-ui.mjs && node tests/photo-weixin.mjs && node tests/cover-ui.mjs && node tests/cover-weixin.mjs && node tests/cdn-weixin.mjs && node tests/cdn-runtime.mjs --browser",
     "test:commerce": "node tests/commerce-ui.mjs && node tests/commerce-cross.mjs",
-    "build:mp": "uni build -p mp-weixin",
+    "build:mp": "uni build -p mp-weixin && node scripts/pack-mp-covers.mjs",
     "build": "npm run build:web && npm run build:mp",
     "assets": "node scripts/art.mjs",
     "test:mp": "node scripts/check-mp.mjs",

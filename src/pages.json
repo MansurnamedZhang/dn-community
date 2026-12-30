@@ -17,6 +17,14 @@
     } },
     { "path": "pages/admin", "style": { "navigationBarTitleText": "社区管理" } }
   ],
+  "subPackages": [
+    {
+      "root": "room",
+      "pages": [
+        { "path": "chat", "style": { "navigationBarTitleText": "聊天", "disableScroll": true } }
+      ]
+    }
+  ],
   "globalStyle": {
     "navigationBarTextStyle": "black",
     "navigationBarBackgroundColor": "#f6f7f4",

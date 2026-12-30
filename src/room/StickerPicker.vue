@@ -1,0 +1,227 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { stickerPacks } from './stickers'
+
+defineProps<{ open: boolean; busy: boolean }>()
+defineEmits<{ send: [code: string] }>()
+const tab = ref(0)
+const pack = computed(() => stickerPacks[tab.value])
+const failed = ref(new Set<string>())
+</script>
+
+<template>
+  <view v-if="open" class="stickers-panel">
+    <view class="stickers-tabs">
+      <button
+        v-for="(option, index) in stickerPacks"
+        :key="option.name"
+        class="stickers-tab"
+        :class="{ active: index === tab }"
+        role="button"
+        tabindex="0"
+        :aria-pressed="index === tab"
+        @tap="tab = index"
+      >
+        <image
+          v-if="!failed.has(option.items[0].id)"
+          :src="option.items[0].src"
+          class="pack-icon"
+          :class="{ wide: index === 1 }"
+          mode="aspectFit"
+          @error="failed.add(option.items[0].id)"
+        />
+        <text>{{ option.name }}</text>
+      </button>
+    </view>
+    <scroll-view class="stickers-scroll" scroll-y :scroll-into-view="'top-' + pack.items[0].id">
+      <view :id="'top-' + pack.items[0].id" class="stickers-grid" :class="{ wide: tab === 1 }">
+        <button
+          v-for="item in pack.items"
+          :key="item.id"
+          class="sticker-choice"
+          role="button"
+          tabindex="0"
+          :data-code="item.code"
+          :aria-label="'发送' + item.code"
+          :disabled="busy"
+          @tap="$emit('send', item.code)"
+        >
+          <image
+            v-if="!failed.has(item.id)"
+            class="sticker-thumb"
+            :src="item.src"
+            mode="aspectFit"
+            @error="failed.add(item.id)"
+          />
+          <view v-else class="sticker-thumb missing">表情</view>
+          <text class="sticker-label">{{ item.label }}</text>
+        </button>
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<style scoped>
+.stickers-panel {
+  margin-top: 10px;
+  border-top: 1px solid #edf2ed;
+}
+.stickers-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 6px;
+}
+.stickers-tab {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  line-height: 40px;
+  font-size: 13px;
+  color: #536c62;
+  border-radius: 12px;
+  white-space: nowrap;
+}
+.stickers-tab.active {
+  color: #106844;
+  background: #e5f4eb;
+  font-weight: 600;
+}
+.pack-icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.pack-icon.wide {
+  width: 36px;
+  height: 18px;
+  border-radius: 4px;
+}
+.stickers-scroll {
+  height: 28vh;
+  max-height: 264px;
+}
+.stickers-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 2px 0 8px;
+}
+.stickers-grid.wide {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sticker-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 2px;
+  color: #4a6257;
+  border-radius: 12px;
+  line-height: 18px;
+  font-size: 12px;
+}
+.sticker-choice:active {
+  background: #ecf5ef;
+}
+.sticker-thumb {
+  width: 100%;
+  max-width: 72px;
+  height: 64px;
+}
+.wide .sticker-thumb {
+  max-width: 120px;
+  height: 54px;
+  border-radius: 8px;
+  background: #faf8f1;
+}
+.missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #72867c;
+}
+@media (max-width: 359px) {
+  .stickers-tab {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .sticker-thumb {
+    height: 56px;
+  }
+  .wide .sticker-thumb {
+    height: 44px;
+  }
+}
+@media (min-width: 550px) {
+  .stickers-tabs {
+    gap: 12px;
+  }
+  .stickers-tab {
+    flex: none;
+    padding: 0 16px;
+    font-size: 14px;
+  }
+  .stickers-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .stickers-grid.wide {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1100px) {
+  .stickers-scroll {
+    height: 32vh;
+  }
+  .wide .sticker-choice {
+    padding: 4px 2px;
+    gap: 2px;
+  }
+  .stickers-grid {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+  .stickers-grid.wide {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-height: 500px) {
+  .stickers-panel {
+    margin-top: 3px;
+  }
+  .stickers-tabs {
+    padding: 3px 0;
+  }
+  .stickers-tab {
+    line-height: 32px;
+  }
+  .stickers-scroll {
+    height: 86px;
+  }
+  .stickers-grid .sticker-choice {
+    padding: 3px 2px;
+    gap: 2px;
+  }
+  .stickers-grid .sticker-thumb {
+    height: 52px;
+  }
+}
+/* #ifdef H5 */
+.stickers-panel uni-button:focus-visible {
+  outline: 2px solid #6ea78b;
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .sticker-choice:not([disabled]):hover,
+  .stickers-tab:not(.active):hover {
+    background: #f1f7f3;
+  }
+  .sticker-choice:hover .sticker-thumb {
+    transform: translateY(-2px);
+  }
+}
+/* #endif */
+</style>
