@@ -1,14 +1,9 @@
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { onLoad, onShow, onHide } from '@dcloudio/uni-app'
 import type { ChatExchange, ChatKind, ChatMessage } from './model'
-import { chatRequest, isShared, member, phase, refresh, state, toast } from './store'
+import { chatRequest, chatSession, isShared, member, phase, refresh, state, toast } from './store'
 
-function requestId() {
-  // Idempotency only. Access is checked separately against the current session.
-  return (
-    Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
-  )
-}
+import { roomOutbox, type ChatRow } from './chatOutbox'
 
 export function useChat() {
   const kind = ref<ChatKind>('direct')
@@ -36,10 +31,29 @@ export function useChat() {
     const activeIds = new Set(state.members.filter((u) => u.active).map((u) => u.id))
     return [item.authorId, ...item.attendees].filter((id) => activeIds.has(id)).join(',')
   })
-  const messages = ref<ChatMessage[]>([])
+  const history = ref<ChatMessage[]>([])
+  const outbox = shallowRef<ReturnType<typeof roomOutbox>>()
+  let detach: (() => void) | undefined
+  const messages = computed<ChatRow[]>(() => {
+    const jobs = outbox.value?.rows.value
+    if (!jobs?.length || !initialized.value) return history.value
+    const rows: ChatRow[] = history.value.slice()
+    // Keep failed messages by the row they followed, not permanently below
+    // subsequent incoming messages. A retry joins the back of the queue.
+    for (const job of jobs) {
+      if (job.serverId && removed.value.has(job.serverId)) continue
+      const anchor = job.failedAfter
+      const before = anchor === undefined ? -1 : rows.findIndex((row) => row.id > anchor)
+      if (before < 0) rows.push(job)
+      else rows.splice(before, 0, job)
+    }
+    return rows
+  })
   const removed = computed(() => new Set(summary.value?.removedIds))
   const unavailable = computed(
-    () => kind.value === 'direct' && state.unavailableDirectIds.includes(targetId.value),
+    () =>
+      kind.value === 'direct' &&
+      (state.unavailableDirectIds.includes(targetId.value) || state.blockedIds.includes(targetId.value)),
   )
   // A page can arrive after a newer snapshot, including while paging backwards.
   // Redact in the retained history as well as the current viewport.
@@ -50,20 +64,27 @@ export function useChat() {
       ids.has(row.id) && !row.removed ? { ...row, removed: true, senderId: '', body: '该消息已移除' } : row,
     )
   }
-  watch(removed, () => {
-    if (messages.value.some((row) => !row.removed && removed.value.has(row.id)))
-      messages.value = redact(messages.value)
+  watch(removed, (ids, previous) => {
+    if (history.value.some((row) => !row.removed && removed.value.has(row.id)))
+      history.value = redact(history.value)
+    // Removals do not advance the server's lastId. Resolve outstanding
+    // receipts even if a moderated message is outside the current page.
+    if (outbox.value?.rows.value.length && [...ids].some((id) => !previous.has(id))) {
+      recheckOutbox = true
+      void fetchMessages()
+    }
   })
   const exchange = ref<ChatExchange>()
+  const initialized = ref(false)
   const loading = ref(false),
     loadingMore = ref(false),
-    hasMore = ref(false),
-    sending = ref(false)
+    hasMore = ref(false)
   const draft = ref(''),
     error = ref(''),
     denied = ref('')
   const target = () => ({ kind: kind.value, targetId: targetId.value })
-  const last = () => messages.value[messages.value.length - 1]?.id ?? 0
+  const last = () => history.value[history.value.length - 1]?.id ?? 0
+  const serverTail = computed(last)
   let visiblePage = 0
   let acknowledged = 0
   let pendingRead = 0
@@ -71,15 +92,23 @@ export function useChat() {
   let retryList: ReturnType<typeof setTimeout> | undefined
   let attempts = 0
   let exchangeAsOf = 0
-  // Keep a lost acknowledgement retryable even after sending another sticker
-  // or returning to the text draft. Cleared on identity/membership changes.
-  const pendingSends = new Map<string, { body: string; clientId: string }>()
+  let delayedDelta: ReturnType<typeof setTimeout> | undefined
+  let requestedThrough = 0
+  let loadedSince = 0
+  let rosterLoaded = ''
   let poll: ReturnType<typeof setInterval> | undefined
   let pending: Promise<void> | undefined
   let again = false
+  let recheckOutbox = false
   let owner = ''
   const membership = computed(
     () =>
+      chatSession() +
+      ':' +
+      kind.value +
+      ':' +
+      targetId.value +
+      ':' +
       state.me.id +
       ':' +
       (kind.value === 'event'
@@ -103,19 +132,24 @@ export function useChat() {
 
   function clearPage(resetDraft: boolean) {
     visiblePage++
+    clearTimeout(delayedDelta)
+    requestedThrough = loadedSince = 0
+    rosterLoaded = ''
+    detach?.()
+    detach = undefined
+    outbox.value = undefined
     clearTimeout(retryRead)
     clearTimeout(retryList)
     attempts = exchangeAsOf = 0
     pending = undefined
     pendingRead = acknowledged = 0
-    again = false
-    sending.value = loading.value = loadingMore.value = hasMore.value = false
+    again = recheckOutbox = initialized.value = false
+    loading.value = loadingMore.value = hasMore.value = false
     recipients.value = []
-    messages.value = []
+    history.value = []
     exchange.value = undefined
     if (resetDraft) {
       draft.value = ''
-      pendingSends.clear()
     }
     error.value = ''
   }
@@ -123,6 +157,7 @@ export function useChat() {
   function failed(reason: unknown) {
     const { status, message } = reason as { status?: number; message?: string }
     if (status === 401 || status === 403 || status === 404) {
+      outbox.value?.close()
       clearPage(true)
       denied.value = message || '当前无法进入此会话'
       void refresh(true)
@@ -131,14 +166,21 @@ export function useChat() {
 
   // Coalesce pushes, and fetch every missing page after a reconnect.
   async function readPage(generation: number) {
-    const start = last()
-    if (!start) loading.value = true
+    const initial = !initialized.value
+    if (initial) loading.value = true
     error.value = ''
-    let after = start
+    let after = last() || loadedSince
     try {
       do {
         const roster = rosterKey.value
-        const item = await chatRequest({ ...target(), op: 'list', ...(after ? { after } : {}) })
+        const pendingIds = outbox.value?.pendingIds()
+        const item = await chatRequest({
+          ...target(),
+          op: 'list',
+          echo: true,
+          ...(!initial && { after }),
+          ...(pendingIds?.length && { pendingIds }),
+        })
         if (!current(generation)) return
         if (kind.value === 'event' && item.joinVersion !== summary.value?.joinVersion) {
           failed({ status: 403, message: '入群状态已更新，请重新进入' })
@@ -146,19 +188,28 @@ export function useChat() {
         }
         attempts = 0
         clearTimeout(retryList)
-        if (!after) {
-          messages.value = redact(item.messages)
+        loadedSince = item.since
+        if (initial) {
+          history.value = redact(item.messages)
           hasMore.value = item.hasMore
+          initialized.value = true
         } else if (item.messages.length) {
-          messages.value = messages.value.concat(redact(item.messages))
+          // A direct send receipt may already have advanced the contiguous tail.
+          const through = last()
+          const fresh = item.messages.filter((message) => message.id > through)
+          if (fresh.length) history.value = history.value.concat(redact(fresh))
         }
-        if (roster === rosterKey.value) recipients.value = item.memberIds
+        outbox.value?.reconcile(item.messages, initial || !item.hasMore ? item.matchedIds : undefined)
+        if (roster === rosterKey.value) {
+          recipients.value = item.memberIds
+          rosterLoaded = roster
+        }
         if (item.lastId >= (summary.value?.exchangeVersion ?? 0)) {
           exchangeAsOf = item.lastId
           exchange.value = item.exchange
         }
         denied.value = ''
-        if (!after || !item.hasMore || !item.messages.length) break
+        if (initial || !item.hasMore || !item.messages.length) break
         after = last()
       } while (current(generation))
     } catch (e) {
@@ -184,9 +235,17 @@ export function useChat() {
     const generation = visiblePage
     const work = async () => {
       do {
-        again = false
+        again = recheckOutbox = false
         await readPage(generation)
-      } while (current(generation) && again && !error.value)
+      } while (
+        current(generation) &&
+        again &&
+        !error.value &&
+        (recheckOutbox ||
+          requestedThrough > last() ||
+          rosterLoaded !== rosterKey.value ||
+          (summary.value?.exchangeVersion ?? 0) > exchangeAsOf)
+      )
     }
     const task = work().finally(() => {
       if (pending === task) pending = undefined
@@ -202,18 +261,19 @@ export function useChat() {
     } else await fetchMessages()
   }
   async function loadOlder() {
-    if (!mayRead.value || !hasMore.value || loadingMore.value || !messages.value[0]) return
+    if (!mayRead.value || !hasMore.value || loadingMore.value || !history.value[0]) return
     const gen = visiblePage
     loadingMore.value = true
     try {
-      const before = messages.value[0].id
-      const page = await chatRequest({ ...target(), op: 'list', before })
+      const before = history.value[0].id
+      const page = await chatRequest({ ...target(), op: 'list', echo: true, before })
       if (!current(gen)) return
       if (kind.value === 'event' && page.joinVersion !== summary.value?.joinVersion) {
         failed({ status: 403, message: '入群状态已更新，请重新进入' })
         return
       }
-      messages.value = redact(page.messages).concat(messages.value)
+      history.value = redact(page.messages).concat(history.value)
+      outbox.value?.reconcile(page.messages)
       hasMore.value = page.hasMore
     } catch (e) {
       if (current(gen)) {
@@ -224,58 +284,67 @@ export function useChat() {
       if (gen === visiblePage) loadingMore.value = false
     }
   }
-  // A sticker is a separate message, even if the user has a text draft open.
-  async function send(stickerCode?: string) {
+  function requestDelta(through: number, defer = false) {
+    requestedThrough = Math.max(requestedThrough, through)
+    clearTimeout(delayedDelta)
+    // A sender also receives a push for their own write. Give the receipt a
+    // short head start; never skip an intervening message from someone else.
+    const gen = visiblePage
+    const read = () => {
+      if (current(gen) && requestedThrough > last()) void fetchMessages()
+    }
+    if (defer) delayedDelta = setTimeout(read, 150)
+    else read()
+  }
+
+  function accepted(message: ChatMessage | undefined, id: number) {
+    if (!mayRead.value || denied.value) return
+    const box = outbox.value
+    if (!box) return
+    if (initialized.value && message && message.id === id && id === (last() || loadedSince) + 1) {
+      history.value.push(...redact([message]))
+      box.reconcile([message])
+    } else if (id <= last()) {
+      // Covers a notification that beat the receipt, or a retry of an older
+      // write. No history rows should be appended out of sequence.
+      box.reconcile([{ id, senderId: state.me.id }])
+    } else requestDelta(id)
+  }
+
+  // Accept synchronously. Only text submission consumes the current draft.
+  function send(stickerCode?: string) {
     const body = stickerCode ?? draft.value.trim()
-    if (!body || sending.value || !mayRead.value || denied.value) return false
+    if (!body || !mayRead.value || !initialized.value || loading.value || denied.value) return false
     if ([...body].length > 1000) {
       toast('每条消息最多 1000 字')
       return false
     }
-    const gen = visiblePage
-    sending.value = true
-    const key = stickerCode ?? ''
-    const previous = pendingSends.get(key)
-    const request = previous?.body === body ? previous : { body, clientId: requestId() }
-    pendingSends.set(key, request)
-    try {
-      await chatRequest({
-        ...target(),
-        op: 'send',
-        ...request,
-        ...(kind.value === 'event' && { joinVersion: summary.value?.joinVersion }),
-      })
-      if (!current(gen)) return false
-      if (stickerCode === undefined && draft.value.trim() === body) draft.value = ''
-      pendingSends.delete(key)
-      await fetchMessages()
-      return current(gen)
-    } catch (e) {
-      if (current(gen)) {
-        const reason = e as { status?: number; message?: string }
-        if (reason.status === 403 || reason.status === 404) failed(e)
-        else {
-          if (reason.status === 409) {
-            pendingSends.delete(key)
-            void refresh(true)
-          }
-          toast(reason.message || '发送失败，请重试')
-        }
-      }
-      return false
-    } finally {
-      if (gen === visiblePage) sending.value = false
-    }
+    if (!outbox.value?.enqueue(body)) return false
+    if (stickerCode === undefined) draft.value = ''
+    return true
   }
+
+  function retrySend(id: number) {
+    return !!(mayRead.value && !denied.value && outbox.value?.retry(id))
+  }
+
   function markVisible(through = last(), attempt = 0) {
     if (!mayRead.value || denied.value || !through || through <= Math.max(acknowledged, pendingRead)) return
     // #ifdef H5
     if (document.hidden) return
     // #endif
+    // Own outgoing bubbles are never unread and local IDs are not read cursors.
+    if (
+      !attempt &&
+      !history.value.some(
+        (row) => row.id > acknowledged && row.id <= through && row.senderId !== state.me.id && !row.removed,
+      )
+    )
+      return
     const gen = visiblePage
     clearTimeout(retryRead)
     pendingRead = through
-    void chatRequest({ ...target(), op: 'read', through })
+    void chatRequest({ ...target(), op: 'read', through, echo: true })
       .then(() => {
         if (current(gen)) acknowledged = Math.max(acknowledged, through)
       })
@@ -311,6 +380,26 @@ export function useChat() {
       return
     }
     denied.value = ''
+    const box = roomOutbox(
+      kind.value,
+      targetId.value,
+      kind.value === 'event' ? summary.value?.joinVersion : undefined,
+    )
+    outbox.value = box
+    detach = box.listen({
+      tail: last,
+      accepted,
+      uncertain: () => {
+        recheckOutbox = true
+        void fetchMessages()
+      },
+      denied: (reason) =>
+        failed(
+          (reason as { status?: number })?.status === 409
+            ? { status: 403, message: '入群状态已更新，请重新进入' }
+            : reason,
+        ),
+    })
     uni.setNavigationBarTitle({ title: event.value?.title || peer.value?.name || '聊天' })
     void fetchMessages()
   }
@@ -328,13 +417,13 @@ export function useChat() {
     ([latest, count, roster, version], [, , previousRoster]) => {
       // A delayed or failed list request must not keep a revoked number on screen.
       if ((version ?? 0) > exchangeAsOf) exchange.value = undefined
-      if (
-        mayRead.value &&
-        !denied.value &&
-        ((latest ?? 0) > last() ||
-          (kind.value === 'event' && (roster !== previousRoster || count !== recipients.value.length)))
-      )
+      if (!mayRead.value || denied.value) return
+      requestedThrough = Math.max(requestedThrough, latest ?? 0)
+      if (kind.value === 'event' && (roster !== previousRoster || count !== recipients.value.length)) {
         void fetchMessages()
+      } else if ((latest ?? 0) > last()) {
+        requestDelta(latest ?? 0, !!outbox.value?.rows.value.some((row) => row.delivery === 'sending'))
+      }
     },
   )
   onLoad((query) => {
@@ -371,13 +460,15 @@ export function useChat() {
     peer,
     participants,
     messages,
+    serverTail,
+    initialized,
     exchange,
     loading,
     loadingMore,
     hasMore,
     denied,
     error,
-    sending,
+    retrySend,
     draft,
     send,
     loadOlder,

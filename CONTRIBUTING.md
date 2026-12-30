@@ -55,7 +55,8 @@ npm start
 | 活动编辑与下架 | `src/pages/write.vue`、`src/components/AdminEvents.vue`、`server/event-management.mjs`、`server/event-access.mjs` | 发起人编辑，管理员下架或恢复。同步检查报名版本、费用锁、图片权限以及群聊和结算 |
 | 现场入驻与登录 | `src/components/Gate.vue`、`AdmissionDesk.vue`、`src/pages/access.vue`、`src/lib/identity.ts`、`server/identity.mjs`、`cloud/wechat-login.mjs` | 现场入驻码、申请审核、微信绑定和电脑登录，详见[身份指南](docs/identity.md) |
 | 成员与消息 | `src/components/Inbox.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
-| 会话与交换 | `src/pages/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
+| 会话与交换 | `src/room/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
+| 文字与表情发送 | `src/room/ChatComposer.ts`、`src/room/StickerPicker.vue`、`src/lib/chatOutbox.ts`、`server/chat.mjs` | 排队、回执、重试去重、换账号和重新入群时清理待发消息 |
 | 分享和登录回跳 | `src/components/ShareSheet.vue`、`src/components/ShareCard.vue`、`src/lib/shareTarget.ts`、`src/pages/share.vue` | 外部预览只用通用信息，站内卡片按接收者权限显示 |
 | 分享海报 | `src/components/SharePoster.vue`、`src/lib/poster.ts`、`posterPhoto.ts`、`posterDraw.ts` | 活动和话题默认展示摘要，简介和活动地点可编辑或隐藏。动态和橱窗仅原作者可选摘要。配图在本机处理 |
 | 状态和同步 | `src/lib/model.ts`、`store.ts`、`live.ts` | 凭据切换、并发响应和前台恢复 |
@@ -70,7 +71,7 @@ npm start
 | --- | --- |
 | 基础检查 | `npm run check`、`npm test` |
 | 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`，用临时数据测试两端和二维码 |
-| 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs` |
+| 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
 | [独立测试社区](docs/trial-access.md) | 构建共享网页和微信小程序后，运行下方两项独立测试。测试会在本机生成临时凭据，无需配置线上审核账号。 |
 | 账号与隐私 | `node --test tests/account-closure.test.mjs tests/policy-consent.test.mjs`。共享版构建后运行 `npm run test:prelaunch` |
 | 社区话题 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。先运行 `npm run build:web` 和下方双端构建，再运行 `npm run test:topics` |
@@ -103,6 +104,7 @@ node tests/trial-access.mjs
 node tests/trial-client.mjs
 npm run test:share
 npm run test:chat
+npm run test:stickers
 npm run test:cross
 ```
 

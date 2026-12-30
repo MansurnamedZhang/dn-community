@@ -94,18 +94,20 @@ export function beginAttendance(sql, entryId, userId) {
 
 function appendMessage(sql, room, senderId, body, clientId = null) {
   const id = room.lastId + 1
+  const createdAt = Date.now()
+  const type = clientId ? 'text' : 'system'
   sql.run(
     'INSERT INTO chat_messages(roomId,id,senderId,body,createdAt,clientId,type) VALUES(?,?,?,?,?,?,?)',
     room.id,
     id,
     senderId,
     body,
-    Date.now(),
+    createdAt,
     clientId,
-    clientId ? 'text' : 'system',
+    type,
   )
   sql.run('UPDATE chat_rooms SET lastId=? WHERE id=?', id, room.id)
-  return id
+  return { id, senderId, body, createdAt, type, clientId }
 }
 
 export function membershipChanged(sql, userId, active) {
@@ -328,6 +330,47 @@ export function safetyAction(sql, me, input, notify, now) {
   return resolveChatReport(sql, me, input, notify, admins)
 }
 
+// Match the original sender before anonymizing removed rows. Only that
+// sender can reconcile a queued message with its server-side placeholder.
+const selectMessage = `SELECT m.id,CASE WHEN d.messageId IS NULL THEN m.senderId ELSE '' END AS senderId,
+  CASE WHEN d.messageId IS NULL THEN m.body ELSE '该消息已移除' END AS body,
+  m.createdAt,m.type,d.messageId IS NOT NULL AS removed,
+  CASE WHEN m.senderId=? AND m.type='text' THEN m.clientId END AS clientId
+  FROM chat_messages m LEFT JOIN chat_removed d ON d.roomId=m.roomId AND d.messageId=m.id`
+
+function formatMessage(message) {
+  if (message.removed) message.removed = true
+  else delete message.removed
+  if (message.clientId == null) delete message.clientId
+  return message
+}
+
+function receipt(message, echo) {
+  return echo === true && message.type === 'text' ? { id: message.id, message } : { id: message.id }
+}
+
+const clientIdPattern = /^[\w-]{8,80}$/
+
+// A committed message can be outside this history page or already removed.
+// Match only the caller's receipts within the current membership.
+function matchedIds(sql, room, me, since, pendingIds) {
+  check(Array.isArray(pendingIds) && pendingIds.length <= 50, '待确认消息列表无效')
+  for (const id of pendingIds) check(typeof id === 'string' && clientIdPattern.test(id), '无效的消息标识')
+  if (!room || !pendingIds.length) return []
+  // Probe the unique (roomId, senderId, clientId) index once per pending ID.
+  const matches = sql.all(
+    `SELECT p.value AS clientId FROM json_each(?) p WHERE EXISTS (
+      SELECT 1 FROM chat_messages m WHERE m.roomId=? AND m.senderId=? AND m.clientId=p.value
+        AND m.id>? AND m.type='text'
+    ) ORDER BY p.key`,
+    JSON.stringify([...new Set(pendingIds)]),
+    room.id,
+    me.id,
+    since,
+  )
+  return matches.map((row) => row.clientId)
+}
+
 function list(sql, room, me, reader, input, memberIds, exchange) {
   const since = reader?.since ?? 0
   const { before, after } = input
@@ -337,10 +380,9 @@ function list(sql, room, me, reader, input, memberIds, exchange) {
   const forward = after !== undefined
   const messages = room
     ? sql.all(
-        `SELECT m.id,CASE WHEN d.messageId IS NULL THEN m.senderId ELSE '' END AS senderId,
-          m.body,m.createdAt,m.type,d.messageId IS NOT NULL AS removed
-        FROM chat_messages m LEFT JOIN chat_removed d ON d.roomId=m.roomId AND d.messageId=m.id
+        `${selectMessage}
         WHERE m.roomId=? AND m.id>? AND m.id<? ORDER BY m.id ${forward ? 'ASC' : 'DESC'} LIMIT 31`,
+        input.echo === true ? me.id : null,
         room.id,
         Math.max(since, after ?? 0),
         before ?? Number.MAX_SAFE_INTEGER,
@@ -349,10 +391,7 @@ function list(sql, room, me, reader, input, memberIds, exchange) {
   const hasMore = messages.length > 30
   if (hasMore) messages.pop()
   if (!forward) messages.reverse()
-  for (const message of messages) {
-    if (message.removed) message.removed = true
-    else delete message.removed
-  }
+  for (const message of messages) formatMessage(message)
   const chat = {
     messages,
     hasMore,
@@ -361,6 +400,8 @@ function list(sql, room, me, reader, input, memberIds, exchange) {
     joinVersion: reader?.joinVersion ?? 0,
     lastId: room?.lastId ?? 0,
   }
+  if (input.echo === true && input.pendingIds !== undefined)
+    chat.matchedIds = matchedIds(sql, room, me, since, input.pendingIds)
   if (exchange)
     chat.exchange = {
       requestId: exchange.requestId,
@@ -460,18 +501,19 @@ export function chatRequest(sql, authorization, input) {
       check(input.joinVersion === (reader?.joinVersion ?? 0), '入群状态已更新，请重新发送', 409)
     body = text(input.body, '消息', 1000)
     clientId = text(input.clientId, '消息标识', 80)
-    check(clientId === input.clientId && /^[\w-]{8,80}$/.test(clientId), '无效的消息标识')
+    check(clientId === input.clientId && clientIdPattern.test(clientId), '无效的消息标识')
     const existing = sql.get(
-      'SELECT id,body FROM chat_messages WHERE roomId=? AND senderId=? AND clientId=?',
+      `${selectMessage} WHERE m.roomId=? AND m.senderId=? AND m.clientId=?`,
+      me.id,
       room.id,
       me.id,
       clientId,
     )
     if (existing) {
       check(existing.id > since && existing.body === body, '消息标识已使用，请重新发送', 409)
-      return { chat: { id: existing.id } }
+      return { chat: receipt(formatMessage(existing), input.echo) }
     }
   } else body = exchangeAction(sql, room, me, input, exchange)
-  const id = appendMessage(sql, room, me.id, body, clientId)
-  return { chat: { id }, recipients: memberIds }
+  const message = appendMessage(sql, room, me.id, body, clientId)
+  return { chat: receipt(message, input.echo), recipients: memberIds }
 }

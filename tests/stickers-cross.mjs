@@ -29,6 +29,7 @@ async function api(path, data, user) {
   return result
 }
 const act = (user, type, data) => api('action', { type, ...data }, user)
+const confirmed = '.message.mine:not(.pending):not(.failed)'
 
 async function open(user, mobile) {
   const page = await browser.newPage({
@@ -53,6 +54,147 @@ async function open(user, mobile) {
   await page.locator('.gate-submit').click()
   await page.locator('.sync-state.live').waitFor()
   return page
+}
+
+async function checkDelivery(page, history, before, pack, codes, draft) {
+  const room = page.locator('.chat-room')
+  const input = room.locator('.chat-compose textarea')
+  const send = room.locator('.chat-send:not([disabled])')
+  const toggle = room.locator('.stickers-toggle')
+  const panel = room.locator('.stickers-panel:visible')
+  const choices = panel.locator('.sticker-choice:visible:not([disabled])')
+  const lastCode = codes.at(-1)
+  const sticker = (state, code) => room.locator(`${state} .chat-sticker[data-code="${code}"]`)
+  const bubble = (state, body) => room.locator(state + ' .chat-bubble').filter({ hasText: body })
+  const openPack = async () => {
+    if (!(await panel.isVisible())) await toggle.click()
+    await panel.locator('.stickers-tab').nth(pack).click()
+    await choices.last().waitFor()
+    assert.equal(await choices.last().getAttribute('data-code'), lastCode)
+  }
+  const closePack = async () => {
+    if (await panel.isVisible()) await toggle.click()
+    await panel.waitFor({ state: 'hidden' })
+  }
+  const received = async () => Array.from((await history()).slice(before), (row) => row.body)
+  const url = site.origin + '/api/action'
+  const attempts = []
+  const firstPair = Promise.withResolvers()
+  const repeat = Promise.withResolvers()
+  const lost = ['这条消息的回执在途中丢失', codes.at(-2)]
+  const dropped = new Set()
+  await page.route(url, async (route) => {
+    const data = route.request().postDataJSON()
+    if (data.type !== 'chat' || data.op !== 'send') return route.fallback()
+    attempts.push(data)
+    if (attempts.length <= 2) {
+      await firstPair.promise
+      return route.fulfill({ status: 502, json: { error: '测试发送前断网' } })
+    }
+    if (lost.includes(data.body) && !dropped.has(data.body)) {
+      const response = await route.fetch({ maxRedirects: 0 })
+      if (response.status() !== 200) return route.fulfill({ response })
+      dropped.add(data.body)
+      return route.fulfill({ status: 502, json: { error: '测试回执丢失' } })
+    }
+    if (attempts.length > 4) await repeat.promise
+    return route.fallback()
+  })
+
+  // Keep the first request in flight so a disabled composer or a missing local row cannot pass.
+  const nextDraft = '还有一条没写完的草稿'
+  try {
+    await input.fill(draft)
+    await send.click()
+    await bubble('.message.mine.pending', draft).waitFor()
+    assert.equal(await input.inputValue(), '')
+    await input.fill(nextDraft)
+    await send.waitFor()
+    await openPack()
+    await choices.last().click()
+    await sticker('.message.mine.pending', lastCode).waitFor()
+    assert.equal(await room.locator('.message.mine.pending').count(), 2)
+    assert.equal(await input.inputValue(), nextDraft)
+  } finally {
+    firstPair.resolve()
+  }
+  await closePack()
+  const failed = room.locator('.message.mine.failed')
+  const retryText = failed.filter({ hasText: draft }).locator('.retry-send')
+  const retrySticker = failed
+    .filter({ has: page.locator(`.chat-sticker[data-code="${lastCode}"]`) })
+    .locator('.retry-send')
+  await retryText.waitFor()
+  await retrySticker.waitFor()
+  await page.screenshot({
+    path: '.qa/stickers-' + (pack ? 'desktop' : 'mobile') + '-retry.png',
+    animations: 'disabled',
+  })
+  assert.deepEqual(await received(), [])
+  await retryText.click()
+  await bubble(confirmed, draft).waitFor()
+  await retrySticker.click()
+  await sticker(confirmed, lastCode).waitFor()
+  assert.equal(await failed.count(), 0)
+  assert.equal(await input.inputValue(), nextDraft)
+  assert.deepEqual(
+    attempts.map((a) => a.body),
+    [draft, lastCode, draft, lastCode],
+  )
+  assert.equal(attempts[0].clientId, attempts[2].clientId)
+  assert.equal(attempts[1].clientId, attempts[3].clientId)
+  assert.notEqual(attempts[0].clientId, attempts[1].clientId)
+  assert.deepEqual(await received(), [draft, lastCode])
+
+  // Two intentional repeats before the first confirmation must get independent keys.
+  try {
+    await openPack()
+    await choices.last().click()
+    await choices.last().click()
+    await sticker('.message.mine.pending', lastCode).nth(1).waitFor()
+    assert.equal(await input.inputValue(), nextDraft)
+    await closePack()
+    await send.click()
+    await bubble('.message.mine.pending', nextDraft).waitFor()
+    assert.equal(await input.inputValue(), '')
+  } finally {
+    repeat.resolve()
+  }
+  await sticker(confirmed, lastCode).nth(2).waitFor()
+  await bubble(confirmed, nextDraft).waitFor()
+  const expected = [draft, lastCode, lastCode, lastCode, nextDraft]
+  assert.deepEqual(
+    attempts.slice(4).map((a) => a.body),
+    expected.slice(2),
+  )
+  assert.equal(new Set(attempts.map((a) => a.clientId)).size, expected.length)
+  assert.deepEqual(await received(), expected)
+
+  // Both writes commit before the synthetic 502. Live history must reconcile each local row once.
+  for (const body of lost) {
+    const response = page.waitForResponse(
+      (res) => res.url() === url && res.request().postDataJSON()?.body === body,
+    )
+    if (body === lost[0]) {
+      await input.fill(body)
+      await send.click()
+    } else {
+      await input.fill(nextDraft)
+      await openPack()
+      await choices.nth(codes.indexOf(body)).click()
+      await closePack()
+    }
+    assert.equal((await response).status(), 502)
+    const message = body === lost[0] ? bubble(confirmed, body) : sticker(confirmed, body)
+    await message.waitFor()
+    assert.equal(await message.count(), 1)
+    assert.equal(await input.inputValue(), body === lost[0] ? '' : nextDraft)
+    expected.push(body)
+    assert.deepEqual(await received(), expected)
+    assert.equal(new Set(attempts.filter((a) => a.body === body).map((a) => a.clientId)).size, 1)
+  }
+  assert.equal(await room.locator('.message.mine.pending, .message.mine.failed').count(), 0)
+  await page.unroute(url)
 }
 
 async function exercise(admin, user, entryId) {
@@ -80,7 +222,8 @@ async function exercise(admin, user, entryId) {
   await page.waitForURL('**/#/room/chat?**')
   miniRoom = await weixinRoom(store, kind, peer.targetId)
   const room = page.locator('.chat-room')
-  const panel = room.locator('.stickers-panel')
+  const panel = room.locator('.stickers-panel:visible')
+  const choices = panel.locator('.sticker-choice:visible')
   const toggle = room.locator('.stickers-toggle:not([disabled])')
   const input = room.locator('.chat-compose textarea')
   const stickers = room.locator('.chat-log .chat-sticker')
@@ -94,26 +237,25 @@ async function exercise(admin, user, entryId) {
     const tabs = panel.locator('.stickers-tab')
     assert.equal(await tabs.count(), 2)
     await tabs.nth(index).click()
-    const choices = panel.locator('.sticker-choice')
     await choices.first().waitFor()
     const pack = await choices.evaluateAll((items) => items.map((item) => item.dataset.code))
     assert.equal(pack.length, 18)
     for (const code of pack) assert.match(code, /^\[表情·.+\]$/)
     packs.push(pack)
     assert.equal(new Set(packs.flat()).size, packs.length * 18)
-    await panel.locator('.sticker-choice:not([disabled])').first().click()
-    await room.locator(`.mine .chat-sticker[data-code="${pack[0]}"]`).waitFor()
-    await room.locator('.chat-send:not([disabled])').waitFor()
+    await choices.first().click()
+    await room.locator(`${confirmed} .chat-sticker[data-code="${pack[0]}"]`).waitFor()
     assert.equal(await input.inputValue(), draft)
     sent.push(pack[0])
     assert.deepEqual(
       Array.from(await history(), (row) => row.body),
       sent,
     )
+    await miniRoom.check(sent)
     await miniRoom.send(index, pack, 1)
     await room.locator(`.message:not(.mine) .chat-sticker[data-code="${pack[1]}"]`).waitFor()
     sent.push(pack[1])
-    miniRoom.check(sent)
+    await miniRoom.check(sent)
   }
   if (!(await panel.isVisible())) await toggle.click()
   await panel
@@ -121,11 +263,34 @@ async function exercise(admin, user, entryId) {
     .nth(direct ? 0 : 1)
     .click()
   await page.waitForFunction(() => {
-    const choices = document.querySelectorAll('.sticker-choice')
-    return choices.length === 18 && [...choices].every((el) => el.querySelector('img')?.naturalWidth)
+    const choices = [...document.querySelectorAll('.sticker-choice')].filter(
+      (el) => el.getClientRects().length,
+    )
+    return choices.length === 18 && choices.every((el) => el.querySelector('img')?.naturalWidth)
   })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label)
   await page.screenshot({ path: '.qa/stickers-' + label + '-panel.png', animations: 'disabled' })
+  // Switch tabs and reopen without replacing the decoded thumbnail elements.
+  const thumb = await choices.first().locator('img').elementHandle()
+  assert.ok(thumb)
+  await panel
+    .locator('.stickers-tab')
+    .nth(direct ? 1 : 0)
+    .click()
+  await toggle.click()
+  await panel.waitFor({ state: 'hidden' })
+  await toggle.click()
+  await panel
+    .locator('.stickers-tab')
+    .nth(direct ? 0 : 1)
+    .click()
+  assert.ok(
+    await choices
+      .first()
+      .locator('img')
+      .evaluate((img, old) => img === old && img.naturalWidth > 0, thumb),
+  )
+  await thumb.dispose()
   await toggle.click()
   await panel.waitFor({ state: 'hidden' })
   assert.equal(await room.locator('.chat-bubble').count(), 0)
@@ -143,10 +308,15 @@ async function exercise(admin, user, entryId) {
   await page.reload()
   await room.locator('.chat-bubble').filter({ hasText: sent[0] }).waitFor()
   await toggle.click()
-  await panel.locator('.sticker-choice').first().locator('.missing').waitFor()
-  await panel.locator('.sticker-choice').first().filter({ hasText: '今晚谁来' }).waitFor()
+  await choices.first().locator('.missing').waitFor()
+  await choices.first().filter({ hasText: '今晚谁来' }).waitFor()
   await toggle.click()
   await page.unroute(missing)
+  await toggle.click()
+  await choices.first().locator('.sticker-thumb img').waitFor({ state: 'attached' })
+  await page.waitForFunction(() => document.querySelector('.sticker-choice .sticker-thumb img')?.naturalWidth)
+  assert.equal(await choices.first().locator('.missing').count(), 0)
+  await toggle.click()
   const unknown = '[表情·未来伙伴·未知款]'
   await reply(unknown, 'unknown')
   const text = room.locator('.chat-bubble').filter({ hasText: unknown })
@@ -170,31 +340,14 @@ async function exercise(admin, user, entryId) {
   const rows = await history()
   assert.equal(rows[1].removed, true)
   assert.ok(!JSON.stringify(rows).includes(sent[1]))
-  // Drop the responses for a committed text and a sticker. Retrying either
-  // must not change the other message's key or invalidate the text draft.
-  const attempts = []
-  await page.route(site.origin + '/api/action', async (route) => {
-    const data = route.request().postDataJSON()
-    if (data.type !== 'chat' || data.op !== 'send') return route.fallback()
-    attempts.push(data)
-    if (attempts.length > 2) return route.fallback()
-    const response = await route.fetch()
-    assert.equal(response.status(), 200)
-    await route.fulfill({ status: 502, json: { error: '测试回执丢失' } })
-  })
-  const sendText = room.locator('.chat-send:not([disabled])')
+  const viewport = page.viewportSize()
+  const pack = direct ? 0 : 1
+  const lastCode = packs[pack].at(-1)
   await input.fill(draft)
-  await sendText.click()
-  await room.locator('.mine .chat-bubble').filter({ hasText: draft }).waitFor()
-  await sendText.waitFor()
-  assert.equal(await input.inputValue(), draft)
   await page.setViewportSize(direct ? { width: 320, height: 568 } : { width: 1024, height: 320 })
   await toggle.click()
-  await panel
-    .locator('.stickers-tab')
-    .nth(direct ? 0 : 1)
-    .click()
-  const last = panel.locator('.sticker-choice').last()
+  await panel.locator('.stickers-tab').nth(pack).click()
+  const last = choices.last()
   await last.scrollIntoViewIfNeeded()
   const bounds = await last.boundingBox()
   assert.ok(
@@ -202,36 +355,22 @@ async function exercise(admin, user, entryId) {
     'Last sticker reachable ' + label,
   )
   await page.screenshot({ path: '.qa/stickers-' + label + '-compact.png', animations: 'disabled' })
-  await last.click()
-  const lastCode = packs[direct ? 0 : 1][17]
-  await room.locator('.mine .chat-sticker[data-code="' + lastCode + '"]').waitFor()
-  await sendText.waitFor()
-  assert.equal(await input.inputValue(), draft)
   await toggle.click()
-  await sendText.click()
-  await page.waitForFunction(() => document.querySelector('.chat-compose textarea').value === '')
-  await toggle.click()
-  for (const n of [4, 5]) {
-    const response = page.waitForResponse(
-      (r) => r.url() === site.origin + '/api/action' && r.request().postDataJSON()?.op === 'send',
-    )
-    await last.click()
-    assert.equal((await response).status(), 200)
-    await panel.locator('.sticker-choice:not([disabled])').last().waitFor()
-    assert.equal(attempts.length, n)
-  }
+  await panel.waitFor({ state: 'hidden' })
+  await page.setViewportSize(viewport)
+  await checkDelivery(page, history, rows.length, pack, packs[pack], draft)
+  const beforeBurst = (await history()).length
+  miniRoom = await weixinRoom(store, kind, peer.targetId)
+  const code = packs[0][2]
+  const expected = await miniRoom.burst(code, beforeBurst)
+  await room.locator(`.message:not(.mine) .chat-sticker[data-code="${code}"]`).nth(1).waitFor()
+  await room.locator('.message:not(.mine) .chat-bubble').filter({ hasText: expected[1] }).waitFor()
   assert.deepEqual(
-    attempts.map((a) => a.body),
-    [draft, lastCode, draft, lastCode, lastCode],
+    Array.from((await history()).slice(beforeBurst), (row) => row.body),
+    expected,
   )
-  assert.equal(attempts[0].clientId, attempts[2].clientId)
-  assert.equal(attempts[1].clientId, attempts[3].clientId)
-  assert.notEqual(attempts[3].clientId, attempts[4].clientId)
-  assert.notEqual(attempts[0].clientId, attempts[1].clientId)
-  assert.deepEqual(
-    Array.from((await history()).slice(rows.length), (row) => row.body),
-    [draft, lastCode, lastCode],
-  )
+  miniRoom.close()
+  miniRoom = undefined
   if (!direct) {
     const joinVersion = store.state.chats.find(
       (c) => c.kind === 'event' && c.targetId === entryId,
@@ -256,7 +395,7 @@ async function exercise(admin, user, entryId) {
   console.log(
     'PASS',
     label,
-    'both compiled pickers, cross-client replies, both image fallbacks, reload, removal, compact layout, lost-ack retries and intentional repeat',
+    'both compiled pickers, cross-client replies, image fallbacks, reload, removal, compact layout, H5 and WeChat queues, retries, intentional repeats and lost-ack reconciliation',
   )
 }
 

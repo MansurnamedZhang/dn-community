@@ -243,6 +243,8 @@ export interface ChatSummary {
 }
 export interface ChatMessage {
   removed?: boolean
+  // Explicit opt-in, returned to the sender only for outbox reconciliation.
+  clientId?: string
   id: number
   senderId: string
   body: string
@@ -254,6 +256,7 @@ export interface ChatExchange {
   status: 'incoming' | 'outgoing' | 'accepted'
 }
 export interface ChatPage {
+  matchedIds?: string[]
   messages: ChatMessage[]
   joinVersion: number
   exchange?: ChatExchange
@@ -264,6 +267,8 @@ export interface ChatPage {
 }
 export interface ChatCommand {
   kind: ChatKind
+  echo?: boolean
+  pendingIds?: string[]
   targetId: string
   op: 'list' | 'send' | 'read' | 'request' | 'accept' | 'decline' | 'withdraw' | 'reveal'
   before?: number

@@ -15,6 +15,7 @@ import { readSticker } from './stickers'
 // #ifdef H5
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
 import PageBar from '@/components/web/PageBar.vue'
+import ChatComposer from './ChatComposer'
 const desktop = useDesktop()
 // #endif
 
@@ -26,13 +27,15 @@ const {
   peer,
   participants,
   messages,
+  serverTail,
+  initialized,
   exchange,
   loading,
   loadingMore,
   hasMore,
   denied,
   error,
-  sending,
+  retrySend,
   draft,
   send,
   loadOlder,
@@ -47,7 +50,11 @@ const available = computed(() => mayRead.value && !denied.value)
 const draftLength = computed(() => [...draft.value.trim()].length)
 const canSend = computed(
   () =>
-    available.value && draftLength.value > 0 && draftLength.value <= 1000 && !sending.value && !loading.value,
+    available.value &&
+    initialized.value &&
+    draftLength.value > 0 &&
+    draftLength.value <= 1000 &&
+    !loading.value,
 )
 const counting = computed(() => draftLength.value >= 900)
 const expanded = ref(false)
@@ -98,18 +105,24 @@ function timestamp(ms: number) {
   const prefix = year === new Date(today * 86400000).getUTCFullYear() ? '' : year + '年'
   return prefix + (date.getUTCMonth() + 1) + '月' + date.getUTCDate() + '日 ' + clock(ms)
 }
+const authors = computed(() => new Map(state.members.map((user) => [user.id, user])))
 const rows = computed(() =>
   messages.value.map((message, index, all) => {
     const time = message.createdAt
     const previous = all[index - 1]?.createdAt
     return {
       ...message,
+      // Keep the same DOM/image node when a local bubble gets its server ID.
+      key: message.clientId ? 'out-' + message.clientId : 'in-' + message.id,
+      pending: message.delivery === 'queued' || message.delivery === 'sending',
       share: message.type === 'text' ? readCard(message.body) : undefined,
       sticker:
-        message.type === 'text' && !message.removed && !failedStickers.value.has(message.body)
+        message.type === 'text' &&
+        !message.removed &&
+        !failedStickers.value.has(message.clientId || String(message.id))
           ? readSticker(message.body)
           : undefined,
-      user: member(message.senderId),
+      user: authors.value.get(message.senderId) ?? member(message.senderId),
       mine: message.senderId === state.me.id,
       host: message.senderId === event.value?.authorId,
       stamp:
@@ -202,25 +215,25 @@ function latest() {
   following = true
   return resizeLog()
 }
-onShow(resizeLog)
+onShow(() => {
+  failedStickers.value.clear()
+  void resizeLog()
+})
 onResize(resizeLog)
 // On narrow screens the counter takes a new line even after the textarea
 // reaches its maximum height. Only follow the end if the reader was there.
 watch([available, keyboard, expanded, lines, counting, error, reporting, showStickers], resizeLog)
-watch(
-  () => messages.value[messages.value.length - 1]?.id,
-  (id, previous) => {
-    if (!id) {
-      anchor.value = ''
-      unseen.value = false
-      following = true
-      height = lastTop = scrollTop.value = 0
-      return
-    }
-    if (!previous || following) void latest()
-    else unseen.value = true
-  },
-)
+watch(serverTail, (id, previous) => {
+  if (!id) {
+    anchor.value = ''
+    unseen.value = false
+    following = true
+    height = lastTop = scrollTop.value = 0
+    return
+  }
+  if (!previous || following) void latest()
+  else unseen.value = true
+})
 
 function rowOffset(id: number) {
   return new Promise<number | undefined>((resolve) => {
@@ -242,12 +255,21 @@ async function older() {
   const after = await rowOffset(first)
   if (before !== undefined && after !== undefined) scrollTop.value = lastTop + after - before
 }
-async function submit() {
-  if (canSend.value && (await send())) await latest()
+function submit() {
+  if (canSend.value && send()) {
+    lines.value = 1
+    void latest()
+  }
 }
-async function sendSticker(code: string) {
-  if (!showStickers.value || !available.value || loading.value || sending.value || !readSticker(code)) return
-  if (await send(code)) await latest()
+function sendSticker(code: string) {
+  if (!showStickers.value || !available.value || loading.value || !readSticker(code)) return
+  if (send(code)) void latest()
+}
+function retry(id: number) {
+  const row = messages.value.find((item) => item.id === id)
+  if (!row || !retrySend(id)) return
+  failedStickers.value.delete(row.clientId || String(id))
+  void latest()
 }
 function press(e: KeyboardEvent) {
   // #ifdef H5
@@ -260,14 +282,6 @@ function shortcut(e: KeyboardEvent) {
   if (!desktop.value || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return
   e.preventDefault()
   if (!e.repeat) void submit()
-}
-const vChatShortcut = {
-  mounted(el: HTMLElement) {
-    el.addEventListener('keydown', shortcut)
-  },
-  unmounted(el: HTMLElement) {
-    el.removeEventListener('keydown', shortcut)
-  },
 }
 const viewport = window.visualViewport
 function fitViewport() {
@@ -421,7 +435,7 @@ onUnmounted(() => {
               </button>
             </view>
             <view class="chat-items">
-              <view v-for="row in rows" :key="row.id" class="chat-item">
+              <view v-for="row in rows" :key="row.key" class="chat-item">
                 <view v-if="row.stamp" class="chat-time">{{ row.stamp }}</view>
                 <view
                   v-if="row.type === 'system' || row.removed"
@@ -430,7 +444,12 @@ onUnmounted(() => {
                 >
                   <text selectable user-select>{{ row.body }}</text>
                 </view>
-                <view v-else :id="'chat-row-' + row.id" class="message" :class="{ mine: row.mine }">
+                <view
+                  v-else
+                  :id="'chat-row-' + row.id"
+                  class="message"
+                  :class="{ mine: row.mine, pending: row.pending, failed: row.delivery === 'failed' }"
+                >
                   <button
                     class="chat-avatar"
                     role="button"
@@ -455,7 +474,7 @@ onUnmounted(() => {
                       :aria-label="row.sticker.code"
                       :data-code="row.sticker.code"
                       mode="aspectFit"
-                      @error="failedStickers.add(row.body)"
+                      @error="failedStickers.add(row.clientId || String(row.id))"
                     />
                     <text v-else class="chat-bubble" selectable user-select>{{ row.body }}</text>
                     <button
@@ -470,6 +489,22 @@ onUnmounted(() => {
                       举报
                     </button>
                   </view>
+                  <button
+                    v-if="row.delivery === 'failed'"
+                    class="retry-send"
+                    role="button"
+                    tabindex="0"
+                    :aria-label="row.failure"
+                    @tap.stop="retry(row.id)"
+                  >
+                    <text class="failure-icon">!</text>
+                    <text>重试</text>
+                  </button>
+                  <view
+                    v-else-if="row.pending"
+                    class="delivery-clock"
+                    :aria-label="row.delivery === 'queued' ? '排队中' : '发送中'"
+                  />
                 </view>
               </view>
             </view>
@@ -534,25 +569,30 @@ onUnmounted(() => {
           <view class="compose-row">
             <view class="compose-box">
               <!-- #ifdef H5 -->
-              <view v-chat-shortcut>
-                <!-- #endif -->
-                <textarea
-                  v-model="draft"
-                  class="compose-input"
-                  :style="{ height: lines * 24 + 'px' }"
-                  :maxlength="2000"
-                  placeholder="输入消息…"
-                  aria-label="输入消息"
-                  fixed
-                  :adjust-position="false"
-                  :show-confirm-bar="false"
-                  :hold-keyboard="true"
-                  @focus="focusComposer"
-                  @keyboardheightchange="keyboard = $event.detail.height"
-                  @linechange="lines = Math.max(1, Math.min(4, $event.detail.lineCount))"
-                />
-                <!-- #ifdef H5 -->
-              </view>
+              <ChatComposer
+                class="compose-input"
+                v-model="draft"
+                @keydown="shortcut"
+                @focus="focusComposer"
+                @lines="lines = $event"
+              />
+              <!-- #endif -->
+              <!-- #ifdef MP-WEIXIN -->
+              <textarea
+                v-model="draft"
+                class="compose-input"
+                :style="{ height: lines * 24 + 'px' }"
+                :maxlength="2000"
+                placeholder="输入消息…"
+                aria-label="输入消息"
+                fixed
+                :adjust-position="false"
+                :show-confirm-bar="false"
+                :hold-keyboard="true"
+                @focus="focusComposer"
+                @keyboardheightchange="keyboard = $event.detail.height"
+                @linechange="lines = Math.max(1, Math.min(4, $event.detail.lineCount))"
+              />
               <!-- #endif -->
             </view>
             <button
@@ -567,7 +607,7 @@ onUnmounted(() => {
               <view class="smile" />
             </button>
             <button class="chat-send" role="button" tabindex="0" :disabled="!canSend" @tap="submit">
-              {{ sending ? '发送中' : '发送' }}
+              发送
             </button>
           </view>
           <view class="compose-help" :class="{ counting }">
@@ -578,7 +618,7 @@ onUnmounted(() => {
               {{ draftLength > 1000 ? '请删减 ' + (draftLength - 1000) + ' 字' : draftLength + ' / 1000' }}
             </text>
           </view>
-          <StickerPicker :open="showStickers" :busy="sending || loading" @send="sendSticker" />
+          <StickerPicker :open="showStickers" :busy="!initialized || loading" @send="sendSticker" />
         </view>
       </view>
     </template>
@@ -851,6 +891,55 @@ onUnmounted(() => {
 .mine {
   flex-direction: row-reverse;
 }
+.delivery-clock,
+.retry-send {
+  flex-shrink: 0;
+  align-self: center;
+}
+.delivery-clock {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid #728a7f;
+  border-radius: 50%;
+}
+.delivery-clock::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  width: 3px;
+  height: 4px;
+  border-left: 1.5px solid #728a7f;
+  border-bottom: 1.5px solid #728a7f;
+}
+.retry-send {
+  width: 40px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: #ae392f;
+  border-radius: 10px;
+}
+.failure-icon {
+  width: 20px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 15px;
+  background: #ca4038;
+  border-radius: 50%;
+  color: white;
+  text-align: center;
+}
+.retry-send:active {
+  background: #fbdfdb;
+}
 .mine .message-body {
   align-items: flex-end;
 }
@@ -896,6 +985,16 @@ onUnmounted(() => {
   box-shadow: inset 0 0 0 1px #dbe5df;
 }
 .compose-input {
+  /* #ifdef H5 */
+  display: block;
+  background: transparent;
+  resize: none;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  font-family: inherit;
+  color: inherit;
+  /* #endif */
   width: 100%;
   line-height: 24px;
   font-size: 16px;

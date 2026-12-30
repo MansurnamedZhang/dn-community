@@ -1,16 +1,33 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { stickerPacks } from './stickers'
 
-defineProps<{ open: boolean; busy: boolean }>()
+const props = defineProps<{ open: boolean; busy: boolean }>()
 defineEmits<{ send: [code: string] }>()
 const tab = ref(0)
-const pack = computed(() => stickerPacks[tab.value])
+const opened = ref<number[]>([])
+const grids = computed(() => opened.value.map((index) => ({ index, ...stickerPacks[index] })))
 const failed = ref(new Set<string>())
+const failedIcons = ref(new Set<number>())
+
+// Keep visited grids mounted for this picker only. Retry just the failed images
+// when their pack becomes visible again, leaving all working image nodes intact.
+watch(
+  [() => props.open, tab],
+  ([open, index]) => {
+    if (!open) return
+    if (!opened.value.includes(index)) opened.value.push(index)
+    if (failed.value.size) {
+      for (const item of stickerPacks[index].items) failed.value.delete(item.id)
+    }
+    failedIcons.value.clear()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
-  <view v-if="open" class="stickers-panel">
+  <view v-if="opened.length" class="stickers-panel" :class="{ 'stickers-hidden': !open }">
     <view class="stickers-tabs">
       <button
         v-for="(option, index) in stickerPacks"
@@ -23,18 +40,24 @@ const failed = ref(new Set<string>())
         @tap="tab = index"
       >
         <image
-          v-if="!failed.has(option.items[0].id)"
+          v-if="!failedIcons.has(index)"
           :src="option.items[0].src"
           class="pack-icon"
           :class="{ wide: index === 1 }"
           mode="aspectFit"
-          @error="failed.add(option.items[0].id)"
+          @error="failedIcons.add(index)"
         />
         <text>{{ option.name }}</text>
       </button>
     </view>
-    <scroll-view class="stickers-scroll" scroll-y :scroll-into-view="'top-' + pack.items[0].id">
-      <view :id="'top-' + pack.items[0].id" class="stickers-grid" :class="{ wide: tab === 1 }">
+    <scroll-view class="stickers-scroll" scroll-y :scroll-into-view="'top-' + tab">
+      <view
+        v-for="pack in grids"
+        :id="'top-' + pack.index"
+        :key="pack.name"
+        class="stickers-grid"
+        :class="{ wide: pack.index === 1, 'stickers-hidden': pack.index !== tab }"
+      >
         <button
           v-for="item in pack.items"
           :key="item.id"
@@ -111,6 +134,10 @@ const failed = ref(new Set<string>())
 }
 .stickers-grid.wide {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.stickers-panel.stickers-hidden,
+.stickers-grid.stickers-hidden {
+  display: none;
 }
 .sticker-choice {
   display: flex;

@@ -44,6 +44,8 @@ if (process.argv.slice(2).some((arg) => arg !== (review ? '--review-local' : '--
 /sw.js
   Cache-Control: no-cache
   Service-Worker-Allowed: /
+/room/static/stickers/*
+  Cache-Control: public, max-age=604800, immutable
 /index.html
   Cache-Control: public, no-cache, no-transform
 /version.json

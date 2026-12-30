@@ -1,5 +1,15 @@
 import { reactive, ref } from 'vue'
-import type { ChatCommand, ChatKind, ChatPage, Entry, Listing, Member, Result, Snapshot } from './model'
+import type {
+  ChatCommand,
+  ChatKind,
+  ChatMessage,
+  ChatPage,
+  Entry,
+  Listing,
+  Member,
+  Result,
+  Snapshot,
+} from './model'
 import { dateBadge } from './presentation'
 import { createLiveSync } from './live'
 import { resumeShare } from './shareTarget'
@@ -90,6 +100,8 @@ export const phase = ref<'init' | 'ready' | 'offline' | 'login'>('init')
 export const now = ref(Date.now())
 let token = String(uni.getStorageSync(SESSION) || '')
 let epoch = 0
+// Non-secret generation used to fence in-memory chat jobs across account switches.
+export const chatSession = () => epoch
 let sequence = 0
 let applied = 0
 let refreshing: Promise<boolean> | undefined
@@ -753,16 +765,15 @@ export function refresh(quiet = false): Promise<boolean> {
 }
 // Chat payloads never pass through snapshot merging or persistent storage.
 // Use the existing action endpoint so WeChat's registered gateway also works.
+type ChatReply = { id?: number; read?: boolean; wechat?: string; message?: ChatMessage }
 export function chatRequest(input: ChatCommand & { op: 'list' }): Promise<ChatPage>
-export function chatRequest(input: ChatCommand): Promise<{ id?: number; read?: boolean; wechat?: string }>
-export async function chatRequest(
-  input: ChatCommand,
-): Promise<ChatPage | { id?: number; read?: boolean; wechat?: string }> {
+export function chatRequest(input: ChatCommand): Promise<ChatReply>
+export async function chatRequest(input: ChatCommand): Promise<ChatPage | ChatReply> {
   if (!state.me.active || !token) throw new Error('请先登录社区')
   const generation = epoch
   const owner = state.me.id
   const data = await new Promise<{
-    chat?: ChatPage | { id?: number; read?: boolean; wechat?: string }
+    chat?: ChatPage | ChatReply
     error?: string
     status: number
   }>((resolve, reject) => {
@@ -787,7 +798,14 @@ export async function chatRequest(
   }
   if (data.status !== 200 || !data.chat)
     throw Object.assign(new Error(data.error || '暂时无法加载聊天'), { status: data.status })
-  if (!['list', 'reveal'].includes(input.op)) {
+  // The shared transport already invalidates the sender on send/read. A local
+  // echo reconciles in the room, so avoid a second whole-community snapshot.
+  const pushed =
+    input.echo === true &&
+    (input.op === 'send' || input.op === 'read') &&
+    isShared.value &&
+    syncStatus.value === 'live'
+  if (!pushed && !['list', 'reveal'].includes(input.op)) {
     // A state read started before the write may still carry the old unread count.
     // The shared transport schedules its own refresh as well, coalesced by refresh().
     const pending = refreshing
