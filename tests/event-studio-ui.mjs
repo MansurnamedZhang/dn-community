@@ -182,6 +182,21 @@ try {
   await g.locator('.poster').filter({ hasText: title }).click()
   await g.locator('.event-story .agenda-item').last().waitFor()
   assert.equal(await g.locator('.agenda-item').count(), 3)
+  await g.setViewportSize({ width: 360, height: 802 })
+  const header = g.locator('.story .header')
+  await header.locator('.member-badge').waitFor()
+  await header.locator('.share-trigger').waitFor()
+  const nickname = header.locator('.nickname-text')
+  assert.equal(await nickname.innerText(), '创营主理人')
+  assert.ok(
+    await nickname.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth + 1 &&
+        el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1,
+    ),
+    'Author name should fit on one line with badge and sharing present',
+  )
+  await g.setViewportSize({ width: 390, height: 844 })
   await screenshot(g, 'mobile-detail')
   await g.locator('.checklist-item').first().click()
   await g.locator('.faq-question').click()
@@ -250,6 +265,40 @@ try {
   assert.equal(await h.locator('.role-name input').count(), 2)
   await h.setViewportSize({ width: 320, height: 800 })
   await screenshot(h, 'small-editor')
+  stage = 'mobile preview and return to editor'
+  await h.setViewportSize({ width: 360, height: 802 })
+  await h.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+  const dateHeights = await h
+    .locator('.settings .dates')
+    .evaluateAll((rows) => rows.map((row) => row.offsetHeight))
+  assert.ok(
+    dateHeights.length >= 2 && dateHeights.every((height) => height > 0 && height < 80),
+    'Closed date pickers should occupy one row after resizing',
+  )
+  const before = await h.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    return window.scrollY
+  })
+  assert.ok(before > 802)
+  await h.locator('.show-preview').click()
+  await h.locator('.preview-name').waitFor()
+  await h.waitForFunction(() => window.scrollY === 0)
+  assert.equal(await h.locator('.event-preview [role="button"]').count(), 1)
+  const deadlineText = h.locator('.preview-deadline')
+  assert.match(await deadlineText.innerText(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+  assert.ok(
+    await deadlineText.evaluate(
+      (el) =>
+        el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1 &&
+        el.getBoundingClientRect().right <= innerWidth,
+    ),
+  )
+  await h.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await h.locator('.close-preview').click()
+  await h.locator('.show-preview').waitFor()
+  await h.waitForFunction((offset) => Math.abs(window.scrollY - offset) <= 2, before)
   await h.setViewportSize({ width: 390, height: 844 })
   await screenshot(h, 'mobile-editor')
   stage = 'live deadline alarm'

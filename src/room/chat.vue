@@ -79,7 +79,14 @@ function toggleRoster() {
   closeStickers()
   expanded.value = !expanded.value
 }
-function focusComposer() {
+function focusComposer(event?: FocusEvent | { detail: { height?: number } }) {
+  // #ifdef MP-WEIXIN
+  if (exchangeOpen.value) return
+  composerFocused = true
+  const height = typeof event?.detail === 'object' && event.detail.height
+  if (height || Date.now() < pendingUntil) keyboard.value = height || pendingHeight
+  pendingUntil = 0
+  // #endif
   expanded.value = false
   closeStickers()
 }
@@ -89,13 +96,53 @@ function toggleStickers() {
   showStickers.value = true
   // #ifdef MP-WEIXIN
   uni.hideKeyboard()
-  keyboard.value = 0
+  blurComposer()
   // #endif
 }
 watch([() => state.me.id, kind, targetId, available], closeStickers)
 onHide(closeStickers)
 const lines = ref(1)
 const keyboard = ref(0)
+const exchangeOpen = ref(false)
+let composerFocused = false
+let pendingHeight = 0
+let pendingUntil = 0
+function blurComposer() {
+  // #ifdef MP-WEIXIN
+  composerFocused = false
+  pendingUntil = 0
+  keyboard.value = 0
+  // #endif
+}
+function exchangeDialog(open: boolean) {
+  exchangeOpen.value = open
+  blurComposer()
+  if (open) {
+    closeStickers()
+    uni.hideKeyboard()
+  }
+}
+function composerKeyboard(event: { detail: { height: number } }) {
+  // Native textareas may receive the dialog input's keyboard events too.
+  // #ifdef MP-WEIXIN
+  if (exchangeOpen.value) return
+  if (!composerFocused) {
+    // A keyboard event may precede focus. Never move the room on that event alone.
+    pendingHeight = event.detail.height
+    pendingUntil = pendingHeight ? Date.now() + 300 : 0
+    return
+  }
+  // #endif
+  keyboard.value = event.detail.height
+}
+// #ifdef MP-WEIXIN
+onHide(blurComposer)
+watch([available, group, error, loading], () => {
+  // A refresh can remove the child before its close event reaches this page.
+  if (exchangeOpen.value && (!available.value || group.value || error.value || loading.value))
+    exchangeDialog(false)
+})
+// #endif
 const eventInfo = computed(() => {
   const item = event.value
   return [
@@ -429,6 +476,8 @@ onUnmounted(() => {
           v-if="!group && !error && !loading"
           :exchange="exchange"
           :target-id="targetId"
+          :composer-keyboard="keyboard"
+          @dialog="exchangeDialog"
           @changed="reload"
         />
         <view v-if="error" class="row room-error" @keydown="press">
@@ -592,14 +641,16 @@ onUnmounted(() => {
             class="field report-reason"
             v-model="reason"
             :maxlength="200"
-            :disabled="submitting"
+            :disabled="submitting || exchangeOpen"
             placeholder="请输入举报原因（最多 200 字）"
             aria-label="举报原因"
             focus
             fixed
             :adjust-position="false"
             :show-confirm-bar="false"
-            @keyboardheightchange="keyboard = $event.detail.height"
+            @focus="focusComposer"
+            @blur="blurComposer"
+            @keyboardheightchange="composerKeyboard"
           />
           <view class="between report-confirm">
             <text class="hint">仅将这条消息和举报原因提交给管理员</text>
@@ -630,6 +681,7 @@ onUnmounted(() => {
               <textarea
                 v-model="draft"
                 class="compose-input"
+                :disabled="exchangeOpen"
                 :style="{ height: lines * 24 + 'px' }"
                 :maxlength="2000"
                 placeholder="输入消息…"
@@ -639,7 +691,8 @@ onUnmounted(() => {
                 :show-confirm-bar="false"
                 :hold-keyboard="true"
                 @focus="focusComposer"
-                @keyboardheightchange="keyboard = $event.detail.height"
+                @blur="blurComposer"
+                @keyboardheightchange="composerKeyboard"
                 @linechange="lines = Math.max(1, Math.min(4, $event.detail.lineCount))"
               />
               <!-- #endif -->

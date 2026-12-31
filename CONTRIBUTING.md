@@ -100,6 +100,8 @@ $env:DN_MP_HTTPS_ONLY = '1'
 npm run build:shared
 npm run build:mp:shared
 npm run test:mp:shared
+npm run test:event-studio
+npm run test:events
 npm run test:prelaunch
 npm run test:identity
 node tests/trial-access.mjs
@@ -111,6 +113,8 @@ npm run test:topics
 npm run test:media
 npm run test:cross
 ```
+
+`npm run test:mp:shared` 会检查编译后的小程序，并模拟私聊输入、分享选人和海报返回。修改这些交互后，请在安卓微信上再确认系统返回键、键盘弹出和收起时的实际效果。
 
 完成后关闭这个终端。测试将 Chrome 页面和编译后的小程序数据模块连接到本机临时 Worker。剪贴板和微信接口由测试模拟。微信身份测试会在临时 Worker 内生成模拟密钥，请勿填入真实 AppSecret。只运行 `npm test` 不会执行这些联调脚本。请勿将测试产物上传到正式环境。
 

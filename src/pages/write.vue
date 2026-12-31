@@ -13,7 +13,9 @@
       :category="category"
       :template-name="program.template"
       :location="location"
-      :period="period"
+      :starts="startDay + ' ' + startTime"
+      :ends="(finishDay === startDay ? '' : finishDay + ' ') + finishTime"
+      :deadline="beijingDay(deadlineMs) + ' ' + clock(deadlineMs)"
       :capacity="capacity"
       :fee="pricing.paid ? '¥' + (pricing.fee || '待填写') + ' / 人' : '免费'"
       :blocks="program.blocks"
@@ -439,10 +441,12 @@
           <DnIcon name="calendar-days" color="green" :size="32" />
           开始时间
         </view>
+        <!-- Explicit day precision keeps uni-h5 on the same picker when the viewport changes. -->
         <view class="row dates">
           <picker
             class="date"
             mode="date"
+            fields="day"
             :value="startDay"
             :start="today"
             @change="startDay = $event.detail.value"
@@ -467,6 +471,7 @@
           <picker
             class="finish-day"
             mode="date"
+            fields="day"
             :value="finishDay"
             :start="startDay"
             :end="lastDay"
@@ -501,6 +506,7 @@
           <picker
             class="date"
             mode="date"
+            fields="day"
             :value="endDay"
             :start="today"
             :end="startDay"
@@ -752,7 +758,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onHide, onLoad, onUnload } from '@dcloudio/uni-app'
 import Avatar from '@/components/Avatar.vue'
 import MemberName from '@/components/MemberName.vue'
@@ -1383,16 +1389,6 @@ const upgraded = computed(
     program.value.blocks.length > 0 ||
     JSON.stringify(program.value.rules) !== JSON.stringify(blankRules()),
 )
-const period = computed(
-  () =>
-    startDay.value +
-    ' ' +
-    startTime.value +
-    ' – ' +
-    (finishDay.value === startDay.value ? '' : finishDay.value + ' ') +
-    finishTime.value +
-    '（北京）',
-)
 const admissionSummary = computed(() => {
   const rules = program.value.rules
   const mode = { invite: '仅限受邀', review: '审核报名', direct: '直接报名' }[rules.mode]
@@ -1401,7 +1397,6 @@ const admissionSummary = computed(() => {
     rules.minimum + ' 人成团',
     rules.waitlist ? '可候补' : '',
     ...rules.roles.map((role) => role.name + ' ' + role.capacity + ' 人'),
-    '报名截止 ' + beijingDay(deadlineMs.value) + ' ' + clock(deadlineMs.value),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -1410,9 +1405,34 @@ const questionNames = computed(() =>
   program.value.rules.questions.map((q) => q.label + (q.required ? '（必填）' : '')),
 )
 const previewing = ref(false)
-function showPreview(open: boolean) {
-  previewing.value = open
-  uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+let editorScrollTop: number | undefined
+async function showPreview(open: boolean) {
+  if (open) {
+    // Read the native viewport before replacing the long form with the shorter preview.
+    uni
+      .createSelectorQuery()
+      .selectViewport()
+      .scrollOffset((viewport) => {
+        if (unloaded || previewing.value) return
+        editorScrollTop = Array.isArray(viewport) ? viewport[0]?.scrollTop : viewport?.scrollTop
+        previewing.value = true
+        uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+      })
+      .exec()
+    return
+  }
+  previewing.value = false
+  await nextTick()
+  // Wait for the mini-program view layer to lay out the editor before restoring the offset.
+  uni
+    .createSelectorQuery()
+    .select('.show-preview')
+    .boundingClientRect()
+    .exec(([button]) => {
+      if (unloaded || previewing.value || !button) return
+      if (editorScrollTop === undefined) uni.pageScrollTo({ selector: '.show-preview', duration: 0 })
+      else uni.pageScrollTo({ scrollTop: editorScrollTop, duration: 0 })
+    })
 }
 
 // A new login on the same device must never inherit a previous member's open form.

@@ -8,8 +8,12 @@ import MemberName from '@/components/MemberName.vue'
 import { badgeLabel } from '@/lib/memberBadges'
 import DnIcon from '@/components/Icon.vue'
 import ShareCard from '@/components/ShareCard.vue'
-import SharePoster from '@/components/SharePoster.vue'
+// #ifdef MP-WEIXIN
+import { usePosterPicker } from '@/lib/share'
+import { launchEditor, discardEditor, type PosterSession } from '@/lib/posterSession'
+// #endif
 // #ifdef H5
+import SharePoster from '@/components/SharePoster.vue'
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
 
@@ -38,6 +42,37 @@ const manual = ref(false)
 const sending = ref(false)
 const keyboard = ref(0)
 let closed = false
+// #ifdef MP-WEIXIN
+const hold = usePosterPicker()
+const editor: PosterSession = { owner, target: original, closed: false }
+onBeforeUnmount(() => discardEditor(editor))
+let inputFocused = false
+function keyboardChanged({ height }: { height: number }) {
+  if (channel.value && inputFocused) keyboard.value = Math.max(0, height)
+}
+onMounted(() => uni.onKeyboardHeightChange?.(keyboardChanged))
+onBeforeUnmount(() => uni.offKeyboardHeightChange?.(keyboardChanged))
+// #endif
+function focusSearch(focused: boolean) {
+  // #ifdef MP-WEIXIN
+  inputFocused = focused
+  if (!focused) keyboard.value = 0
+  // #endif
+}
+function searchKeyboard(height: number) {
+  // #ifdef MP-WEIXIN
+  keyboardChanged({ height })
+  // #endif
+}
+function openPoster() {
+  if (closed || !valid.value || !url.value) return
+  // #ifdef MP-WEIXIN
+  if (hold) launchEditor(editor, hold)
+  // #endif
+  // #ifdef H5
+  poster.value = true
+  // #endif
+}
 
 function close() {
   if (closed) return
@@ -153,25 +188,38 @@ interface Recipient {
   joinVersion?: number
 }
 
+const availableGroups = computed(() => {
+  if (!group.value || !valid.value) return []
+  const events = new Map(
+    state.entries
+      .filter(
+        (e) => e.kind === 'event' && !e.cancelled && (e.authorId === owner || e.attendees.includes(owner)),
+      )
+      .map((e) => [e.id, e]),
+  )
+  return state.chats
+    .filter((c) => c.kind === 'event' && Number.isInteger(c.joinVersion) && events.has(c.targetId))
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.lastId - a.lastId)
+    .map((chat) => ({ chat, item: events.get(chat.targetId)! }))
+})
+const noGroups = computed(() => {
+  // #ifdef MP-WEIXIN
+  return group.value && !availableGroups.value.length
+  // #endif
+  // #ifdef H5
+  return false
+  // #endif
+})
+watch(noGroups, (empty) => {
+  if (empty) focusSearch(false)
+})
 const recipients = computed(() => {
   const rows: Recipient[] = []
   if (!channel.value || !valid.value) return rows
-  const chats = state.chats
-    .filter((c) => c.kind === channel.value)
-    .sort((a, b) => b.updatedAt - a.updatedAt || b.lastId - a.lastId)
   const keyword = query.value.trim().toLowerCase()
   if (group.value) {
-    const events = new Map(
-      state.entries
-        .filter(
-          (e) => e.kind === 'event' && !e.cancelled && (e.authorId === owner || e.attendees.includes(owner)),
-        )
-        .map((e) => [e.id, e]),
-    )
-    for (const chat of chats) {
-      const item = events.get(chat.targetId)
-      if (!item || !item.title.toLowerCase().includes(keyword) || !Number.isInteger(chat.joinVersion))
-        continue
+    for (const { chat, item } of availableGroups.value) {
+      if (!item.title.toLowerCase().includes(keyword)) continue
       rows.push({
         id: item.id,
         name: item.title,
@@ -187,6 +235,9 @@ const recipients = computed(() => {
       })
     }
   } else {
+    const chats = state.chats
+      .filter((c) => c.kind === 'direct')
+      .sort((a, b) => b.updatedAt - a.updatedAt || b.lastId - a.lastId)
     const recent = new Map(chats.map((chat, index) => [chat.targetId, index]))
     const people = state.members.filter(
       (user) =>
@@ -231,11 +282,12 @@ const recipient = computed(() => {
 watch(recipient, (current) => {
   if (!current && selected.value) {
     selected.value = undefined
-    feedback.value = '会话已更新，请重新选择'
+    feedback.value = noGroups.value ? '' : '会话已更新，请重新选择'
   }
 })
 function choose(kind?: ChatKind) {
   if (sending.value || closed) return
+  focusSearch(false)
   channel.value = kind
   select()
   query.value = ''
@@ -292,7 +344,7 @@ async function send() {
     <view
       ref="sheet"
       class="share-sheet"
-      :class="{ picking: channel, 'poster-mode': poster }"
+      :class="{ picking: channel && !noGroups, 'poster-mode': poster }"
       role="dialog"
       aria-modal="true"
       :aria-label="heading"
@@ -322,9 +374,11 @@ async function send() {
         </button>
       </view>
       <ShareCard v-if="!poster && (!channel || !keyboard)" :target="target" />
+      <!-- #ifdef H5 -->
       <SharePoster v-if="poster" :target="target" :class="{ 'poster-typing': keyboard > 0 }" />
-      <template v-else-if="!channel">
-        <button v-if="url" class="row share-poster" role="button" tabindex="0" @tap="poster = true">
+      <!-- #endif -->
+      <template v-if="!poster && !channel">
+        <button v-if="url" class="row share-poster" role="button" tabindex="0" @tap="openPoster">
           <view class="poster-stack" aria-hidden="true">
             <view class="mini-card mini-night" />
             <view class="mini-card mini-day" />
@@ -394,7 +448,13 @@ async function send() {
         <text v-if="manual && url" class="share-url" selectable user-select>{{ url }}</text>
         <view class="share-note">仅限社区成员登录后查看，新成员需受邀加入。</view>
       </template>
-      <template v-else>
+      <view v-else-if="noGroups" class="no-groups">
+        <view v-if="feedback" class="share-error" role="alert">{{ feedback }}</view>
+        <view class="section-title">暂时没有可分享的活动群</view>
+        <view class="hint">发起活动或报名成功后，就能在这里选择活动群。</view>
+        <button class="secondary" @tap="choose()">返回选择其他方式</button>
+      </view>
+      <template v-else-if="channel">
         <view class="row share-search">
           <DnIcon name="search" color="muted" :size="32" />
           <input
@@ -406,7 +466,10 @@ async function send() {
             confirm-type="search"
             :adjust-position="false"
             @input="select()"
-            @keyboardheightchange="keyboard = $event.detail.height"
+            @focus="focusSearch(true)"
+            @blur="focusSearch(false)"
+            @confirm="focusSearch(false)"
+            @keyboardheightchange="searchKeyboard($event.detail.height)"
           />
         </view>
         <scroll-view class="share-list" scroll-y>
@@ -606,6 +669,13 @@ async function send() {
 .picking {
   height: 600px;
   padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
+}
+.no-groups {
+  padding: 40rpx 12rpx 12rpx;
+  text-align: center;
+}
+.no-groups .hint {
+  margin: 16rpx 0 32rpx;
 }
 .share-search {
   flex: none;

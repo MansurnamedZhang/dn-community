@@ -8,7 +8,7 @@
       </button>
     </view>
     <view class="panel calendar">
-      <Schedule :selected="day" :mode="mode" @select="selectDay" @month-change="showMonth" />
+      <Schedule ref="schedule" :selected="day" :mode="mode" @select="selectDay" @month-change="showMonth" />
     </view>
     <view class="row filters">
       <view
@@ -54,22 +54,13 @@
       </view>
     </view>
     <view v-if="!visible.length" class="panel empty">
-      <view>
-        {{
-          day !== undefined
-            ? mode === '我参与的'
-              ? '这一天没有我参与的活动'
-              : '这一天还没有活动'
-            : mode === '我参与的'
-              ? '暂时没有报名或发起的活动'
-              : mode === '往期'
-                ? '暂无往期活动'
-                : '还没有近期活动'
-        }}
-      </view>
-      <button class="link" @tap="day !== undefined ? changeMode(mode) : go('/pages/write?kind=event')">
-        {{ day !== undefined ? '全部日期' : '发起一场活动' }}
+      <view>{{ emptyMessage }}</view>
+      <view v-if="nextMonthHint" class="hint">{{ nextMonthHint }}</view>
+      <button v-if="day !== undefined" class="link" @tap="changeMode(mode)">全部日期</button>
+      <button v-else-if="month !== undefined" class="link" @tap="showAllDates">
+        {{ mode === '我参与的' ? '查看我参与的全部活动' : '查看全部' + mode + '活动' }}
       </button>
+      <button v-else class="link" @tap="go('/pages/write?kind=event')">发起一场活动</button>
     </view>
   </view>
 </template>
@@ -91,16 +82,20 @@ import {
   cover,
   status,
 } from '@/lib/events'
-import { monthStart } from '@/lib/calendar'
+import { calendarTitle, monthStart } from '@/lib/calendar'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import MemberName from '@/components/MemberName.vue'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 import SmartCover from './SmartCover.vue'
 const props = defineProps<{ initialDay?: number }>()
+const schedule = ref<{ collapse: () => void }>()
 const day = ref(props.initialDay)
 const month = ref<number>()
 const mode = ref<EventFilter>(day.value !== undefined && day.value < dayKey(now.value) ? '往期' : '近期')
+function showAllDates() {
+  schedule.value?.collapse()
+}
 function showMonth(firstDay?: number) {
   month.value = firstDay
   if (firstDay === undefined || mode.value === '我参与的' || day.value !== undefined) return
@@ -132,6 +127,23 @@ const visible = computed(() => {
   if (start === undefined) return list
   const end = monthStart(start, 1)
   return list.filter((e) => lastEventDay(e) >= start && dayKey(e.startsAt!) < end)
+})
+const emptyMessage = computed(() => {
+  if (day.value !== undefined) {
+    if (mode.value === '我参与的') return '这一天没有我参与的活动'
+    if (day.value === dayKey(now.value))
+      return mode.value === '近期' ? '今天暂无进行中或即将开始的活动' : '今天暂无往期活动'
+    return '这一天还没有活动'
+  }
+  const period = month.value === undefined ? '' : calendarTitle(month.value, true) + ' '
+  if (mode.value === '我参与的') return period + '暂无我报名或发起的活动'
+  return period + '暂无' + mode.value + '活动'
+})
+const nextMonthHint = computed(() => {
+  if (mode.value !== '近期' || day.value !== undefined || month.value === undefined) return ''
+  const first = upcoming.value[0]?.startsAt
+  if (first === undefined || dayKey(first) < monthStart(month.value, 1)) return ''
+  return '下一场在 ' + calendarTitle(dayKey(first), true)
 })
 </script>
 <style scoped>

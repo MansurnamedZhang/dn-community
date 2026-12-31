@@ -65,6 +65,7 @@ async function home(mobile, scenario) {
             event('下午活动', 15, 18, { admission: { mine: { status: 'waiting', needsReconfirm: true } } }),
           )
         }
+        if (scenario === 'next-month') state.entries.push(event('二月活动', 31 * 24 + 9, 31 * 24 + 12))
         await route.fulfill({ response, json })
       },
     )
@@ -232,6 +233,28 @@ async function checkToday(mobile, scenario) {
   await page.context().close()
 }
 
+async function checkEmptyMonth() {
+  const page = await home(true, 'next-month')
+  try {
+    await page.locator('.nav-item').filter({ hasText: '活动' }).tap()
+    const board = page.locator('.board')
+    const toggle = board.locator('.calendar-toggle')
+    await toggle.tap()
+    const empty = board.locator('.empty')
+    await empty.getByText('2027年1月 暂无近期活动', { exact: true }).waitFor()
+    await empty.getByText('下一场在 2027年2月', { exact: true }).waitFor()
+    await empty.getByText('查看全部近期活动').tap()
+    await board.locator('.event').filter({ hasText: '二月活动' }).waitFor()
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+    await toggle.tap()
+    await board.locator('.arrow.next').tap()
+    await board.locator('.event').filter({ hasText: '二月活动' }).waitFor()
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  } finally {
+    await page.context().close()
+  }
+}
+
 async function checkMobile(page) {
   const cdp = await page.context().newCDPSession(page)
   const calendar = page.locator('.board .calendar')
@@ -396,6 +419,8 @@ try {
     await checkToday(mobile, 'ended')
   }
   console.log('PASS mobile and desktop today filters, calendar markers, midnight and reconfirmation')
+  await checkEmptyMonth()
+  console.log('PASS empty month, next event hint, restore all upcoming events and navigate to next month')
   page = await home(true)
   await checkMobile(page)
   assert.deepEqual(errors, [])

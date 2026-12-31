@@ -111,6 +111,7 @@ async function exercise(kind, scope) {
     },
     '../lib/commentAnchor.js': { useCommentAnchor: () => () => {} },
     '../lib/topics.js': topics,
+    '../lib/presentation.js': load('lib/presentation'),
     '../lib/events.js': { advancedSignup: () => false, attendeeCount: () => 0, eventRange: String },
     '../lib/money.js': {},
     '../lib/share.js': { usePageShare: () => ({ sharing: ref(false), closeShare() {} }) },

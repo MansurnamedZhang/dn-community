@@ -10,12 +10,16 @@ import {
   watch,
 } from 'vue'
 import { shareItem, shareUrl, usePosterPicker, type ShareTarget } from '@/lib/share'
-import { state } from '@/lib/store'
+import { now, state } from '@/lib/store'
 import { makePoster, introLimit, posterText, type PosterTheme } from '@/lib/poster'
 import { createPosterImage, type PosterImage } from '@/lib/posterExport'
 import { gallery, illustration, type PosterArtwork, type PosterStyle } from '@/lib/posterArt'
 import { pickPosterPhoto, type PosterPhoto, type PosterPicker } from '@/lib/posterPhoto'
 import DnIcon from './Icon.vue'
+// #ifdef MP-WEIXIN
+import { inject } from 'vue'
+import { posterKey } from '@/lib/posterSession'
+// #endif
 
 const props = defineProps<{ target: ShareTarget }>()
 const host = getCurrentInstance()!.proxy!
@@ -30,7 +34,9 @@ const theme = computed<PosterTheme>(() =>
 const item = computed(() => (owner === state.me.id ? shareItem(props.target) : undefined))
 const url = computed(() => shareUrl(props.target))
 const localOnly = computed(() => /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url.value))
-const offered = computed(() => makePoster(props.target, item.value, owner, url.value, theme.value, true))
+const offered = computed(() =>
+  makePoster(props.target, item.value, owner, url.value, theme.value, true, now.value),
+)
 const summary = computed(() => offered.value?.summary)
 const story = computed(() => {
   const s = summary.value
@@ -54,6 +60,25 @@ function defaults() {
   }
 }
 const draft = ref(defaults())
+// #ifdef MP-WEIXIN
+const session = inject(posterKey, undefined)
+if (session?.saved && session.owner === owner && !session.closed) {
+  const previous = session.saved
+  session.saved = undefined
+  if (previous.source === JSON.stringify(summary.value ?? null)) {
+    updated.value = previous.updated
+    style.value = previous.style
+    fit.value = previous.fit
+    photo.value = previous.photo
+    include.value = previous.include && !!summary.value
+    draft.value = { ...previous.fields }
+  } else {
+    previous.photo?.dispose()
+    include.value = false
+    updated.value = true
+  }
+}
+// #endif
 const content = computed(() => {
   if (!include.value) return makePoster(props.target, item.value, owner, url.value, theme.value, false)
   const s = story.value
@@ -233,6 +258,20 @@ onBeforeUnmount(() => {
   picker?.closed()
   picker = undefined
   discard()
+  // #ifdef MP-WEIXIN
+  if (session && !session.closed && session.owner === owner && item.value) {
+    session.saved = {
+      source: JSON.stringify(summary.value ?? null),
+      fields: { ...draft.value },
+      updated: updated.value,
+      style: style.value,
+      fit: fit.value,
+      include: include.value,
+      photo: photo.value,
+    }
+    return
+  }
+  // #endif
   photo.value?.dispose()
 })
 
@@ -523,6 +562,22 @@ async function useImage(action: 'save' | 'share') {
   padding-top: 9px;
   border-top: 1px solid #edf1eb;
 }
+/* #ifdef MP-WEIXIN */
+/* On the standalone editor page the native page owns scrolling and Back. */
+.poster-pane {
+  max-height: none;
+}
+.poster-body {
+  overflow: visible;
+}
+.poster-export {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: #fff;
+  padding-bottom: calc(12rpx + env(safe-area-inset-bottom));
+}
+/* #endif */
 .poster-canvas {
   position: fixed;
   left: -1200px;

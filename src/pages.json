@@ -30,6 +30,9 @@
     {
       "root": "room",
       "pages": [
+        // #ifdef MP-WEIXIN
+        { "path": "poster", "style": { "navigationBarTitleText": "分享海报", "navigationBarBackgroundColor": "#ffffff" } },
+        // #endif
         { "path": "chat", "style": { "navigationBarTitleText": "聊天", "disableScroll": true } }
       ]
     }

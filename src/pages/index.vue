@@ -12,7 +12,7 @@
   <!-- #endif -->
   <view v-else class="root">
     <!-- #ifdef MP-WEIXIN -->
-    <view class="mp-header" :class="{ 'search-header': searching }">
+    <view class="mp-header">
       <!-- #endif -->
       <view class="top" :style="{ paddingTop: barHeight + 'px' }">
         <view class="header between" :style="{ paddingRight: menuInset }">
@@ -77,6 +77,7 @@
               小橱窗
             </button>
             <button
+              v-if="!isWeixinClient || !inShowcase"
               class="icon-button"
               aria-label="搜索社区"
               role="button"
@@ -158,6 +159,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { isWeixinClient } from '@/lib/identity'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { detail, go, phase, refresh, state, isShared, syncStatus, unreadCount } from '@/lib/store'
 import { searchContent } from '@/lib/search'
@@ -429,7 +431,7 @@ onShow(() => {
   }
 }
 /* #ifdef MP-WEIXIN */
-.search-header {
+.mp-header {
   position: sticky;
   top: 0;
   z-index: 12;

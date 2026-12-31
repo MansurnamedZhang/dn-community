@@ -28,6 +28,8 @@ const renderHelpers = {
 }
 const stickers = {}
 runInNewContext(read('lib/stickers.js'), { exports: stickers })
+const presentation = {}
+runInNewContext(read('lib/presentation.js'), { exports: presentation })
 const money = {}
 runInNewContext(read('lib/money.js'), { exports: money })
 
@@ -64,6 +66,7 @@ function checkPaidDetail(store, entry, hostActive) {
     ['./memberBadges.js', {}],
     ['../lib/store.js', session],
     ['../lib/events.js', events],
+    ['../lib/presentation.js', presentation],
     ['../lib/money.js', money],
     ['../lib/stickers.js', stickers],
     ['../lib/commentAnchor.js', { useCommentAnchor: () => () => {} }],
@@ -125,6 +128,7 @@ function componentTap(name, button, props, store, emit, available = true) {
     const tree = render(props, {})
     assert.equal(typeof tree[key] === 'function', available, button + ' availability')
     if (available) return tree[key]()
+    return { markup, tree }
   } finally {
     scope.stop()
   }
@@ -258,6 +262,17 @@ try {
   assert.deepEqual(requested.attendees, [me])
   await web('confirmRefund', payment('refund_requested'))
   await until(() => event().payments[0].status === 'refunded', 'MP sees confirmed refund')
+  // A past refund must not bring the payment prompt back once registration closes.
+  const closed = await componentTap(
+    'PaidEvent',
+    'join',
+    { entry: event(), canJoin: false, started: true },
+    { ...store, now: ref(event().startsAt + 1) },
+    () => assert.fail('a closed registration must not emit an action'),
+    false,
+  )
+  const closedKey = closed.markup.match(/<view wx:elif="{{(\w+)}}"[^>]*>\s*报名已截止\s*<\/view>/)?.[1]
+  assert.ok(closedKey && closed.tree[closedKey], 'closed signup notice after refund')
   assert.equal(event().attendees.length, 0)
   assert.ok(!('payNote' in event()))
   await tapPayment('join', 'join')

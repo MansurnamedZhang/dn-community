@@ -86,7 +86,7 @@ async function submit() {
     <view class="panel document">
       <view class="between">
         <view class="title">{{ policy.title }}</view>
-        <text class="tag">发布前草案</text>
+        <text class="tag">网页与小程序</text>
       </view>
       <view class="intro">{{ policy.intro }}</view>
       <view v-for="(section, index) in policy.sections" :key="index" class="section">
@@ -96,8 +96,8 @@ async function submit() {
       <view class="section">
         <view class="section-title">联系我们</view>
         <view class="paragraph">
-          杭州创营 OPC
-          社区运营团队通过社区前台和站内管理员受理咨询、投诉与个人信息请求。
+          如需咨询、投诉或申请处理个人信息，请联系杭州创营 OPC
+          社区前台，或在「消息」中发起私聊，选择带有「管理员」标识的成员。
         </view>
       </view>
       <view v-if="doc === 'account'" class="actions">

@@ -19,6 +19,7 @@ const vendor = {
   f: (items, callback) => items.map(callback),
   o: identity,
   p: identity,
+  sr: identity,
   t: String,
   e: (...parts) => Object.assign({}, ...parts),
 }
@@ -53,6 +54,8 @@ runInNewContext(read('lib/events.js'), {
       './memberBadges.js': {},
     })[name],
 })
+const calendar = {}
+runInNewContext(read('lib/calendar.js'), { exports: calendar })
 let board
 runInNewContext(read('components/EventBoard.js'), {
   wx: { createComponent: (component) => (board = component) },
@@ -61,13 +64,14 @@ runInNewContext(read('components/EventBoard.js'), {
       '../common/vendor.js': vendor,
       '../lib/store.js': shared,
       '../lib/events.js': events,
-      '../lib/calendar.js': {},
+      '../lib/calendar.js': calendar,
       '../lib/money.js': {},
     })[name],
 })
 
 const xml = read('components/EventBoard.wxml')
 const select = xml.match(/bindselect="{{(\w+)}}"/)[1]
+const showMonth = xml.match(/bindmonthChange="{{(\w+)}}"/)[1]
 const rows = xml.match(/wx:for="{{(\w+)}}" wx:for-item="item"/)[1]
 const filters = xml.match(/wx:for="{{(\w+)}}" wx:for-item="tab"/)[1]
 const choose = xml.match(/bindtap="{{tab\.(\w+)}}"/)[1]
@@ -87,3 +91,20 @@ render()
 render()[select](today)
 check('早场')
 console.log('PASS compiled WeChat calendar: recent and past are disjoint today')
+
+render()[select](undefined)
+render()[showMonth](calendar.monthStart(today, -1))
+render()
+  [filters].find((row) => Object.values(row).includes('近期'))
+  [choose]()
+const empty = render()
+assert.equal(empty[rows].length, 0)
+for (const text of ['2026年12月 暂无近期活动', '下一场在 2027年1月', '查看全部近期活动']) {
+  assert.ok(Object.values(empty).includes(text), text)
+}
+render()[showMonth](undefined)
+check('晚场')
+console.log('PASS compiled WeChat calendar: December empty state, January hint and unfiltered week')
+store.now.value = hour(22)
+render()[select](today)
+assert.ok(Object.values(render()).includes('今天暂无进行中或即将开始的活动'))

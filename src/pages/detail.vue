@@ -39,7 +39,7 @@
         <view class="row author" @tap="person(entry.authorId)">
           <Avatar :user="member(entry.authorId)" :size="78" />
           <view class="identity">
-            <view class="name"><MemberName :user="member(entry.authorId)" /></view>
+            <view class="name"><MemberName :user="author" wrap /></view>
             <view class="hint entry-time">
               <text>{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
               <text v-if="isEvent && entry.editedAt" class="updated">
@@ -111,7 +111,7 @@
         <DnIcon name="chevron-right" color="green" :size="26" />
       </button>
       <view v-if="entry.body" class="copy">
-        <text user-select>{{ entry.body }}</text>
+        <text user-select>{{ displayBody }}</text>
       </view>
       <PhotoGallery v-if="gallery.length" :urls="gallery" detail :event="isEvent && !entry.program" />
       <PostVideo
@@ -677,6 +677,7 @@ import EventStory from '@/components/EventStory.vue'
 import EventEnrollment from '@/components/EventEnrollment.vue'
 import { advancedSignup, attendeeCount, cover, eventRange, status } from '@/lib/events'
 import { priceLabel } from '@/lib/money'
+import { displayEntryBody } from '@/lib/presentation'
 import PaidEvent from '@/components/PaidEvent.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
 import PostVideo from '@/components/PostVideo.vue'
@@ -857,6 +858,7 @@ const closedLabel = computed(() => {
   if (entry.value?.deadline && now.value >= entry.value.deadline) return '报名已截止'
   return ''
 })
+const displayBody = computed(() => entry.value && displayEntryBody(entry.value, now.value))
 
 const busy = ref(false)
 async function submit(type: string, params: Record<string, unknown>, success?: string) {
@@ -1212,6 +1214,7 @@ async function submitReport() {
 .share-tools {
   gap: 20rpx;
   flex-shrink: 0;
+  margin-left: auto;
 }
 .share-home {
   gap: 10rpx;
@@ -1249,6 +1252,12 @@ async function submitReport() {
 .content {
   min-width: 0;
   flex: 1;
+}
+.header {
+  flex-wrap: wrap;
+}
+.header .author {
+  flex: 1 1 10em;
 }
 .identity {
   margin-left: 6rpx;
@@ -2017,15 +2026,7 @@ async function submitReport() {
   }
 }
 @media screen and (max-width: 374px) {
-  .header {
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-  .header .author {
-    flex: 1 1 112px;
-  }
   .share-tools {
-    margin-left: auto;
     gap: 6px;
   }
   .fact {

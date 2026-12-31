@@ -202,6 +202,16 @@ function update(action: PaymentAction, payment?: EventPayment) {
       <text v-else-if="refundUntil">退款申请已于北京时间 {{ eventTime(refundUntil) }} 截止。</text>
     </view>
     <view v-else-if="joined" class="explain">名额已保留。请转账或线下付款，发起人核实后确认收款。</view>
+    <view
+      v-else-if="
+        (!mine || mine.status === 'refunded') &&
+        !entry.hidden &&
+        (started || (entry.deadline && now >= entry.deadline))
+      "
+      class="explain"
+    >
+      报名已截止
+    </view>
     <view v-else-if="!entry.hidden && advancedSignup(entry)" class="explain">
       报名成功后再向发起人转账或线下付款，平台不会扣款。
     </view>

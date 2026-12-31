@@ -1,6 +1,6 @@
 import type { Entry, Listing } from './model'
 import { priceLabel } from './money'
-import { dateBadge } from './presentation'
+import { dateBadge, displayEntryBody, signupClosed } from './presentation'
 import { topicStatusLabels, topicTypeLabels, topicTypeOf } from './topics'
 import { sharePath, type ShareTarget } from './shareTarget'
 
@@ -132,7 +132,7 @@ function schedule(item: Entry) {
   )
 }
 
-function describe(item: Item, viewer: string): PosterSummary | undefined {
+function describe(item: Item, viewer: string, now: number): PosterSummary | undefined {
   const title = extract(item.title, 60)
   const { category } = item
   if (!('kind' in item) || item.kind === 'note') {
@@ -154,7 +154,9 @@ function describe(item: Item, viewer: string): PosterSummary | undefined {
   }
   const mode = item.program?.rules.mode
   const deadline = item.deadline && localTime(item.deadline)
-  const body = item.body.trim() || item.program?.blocks.find((b) => b.type === 'text' && b.text?.trim())?.text
+  const body =
+    displayEntryBody(item, now).trim() ||
+    item.program?.blocks.find((b) => b.type === 'text' && b.text?.trim())?.text
   return {
     kind: 'event',
     title: title || '社区活动',
@@ -164,7 +166,13 @@ function describe(item: Item, viewer: string): PosterSummary | undefined {
     detail: schedule(item),
     price: item.feeFen ? priceLabel(item.feeFen) + '/人' : '免费',
     limit: item.capacity ? '限 ' + item.capacity + ' 人' : '',
-    mode: mode === 'invite' ? '仅限受邀' : mode === 'review' ? '报名需审核' : '直接报名',
+    mode: signupClosed(item, now)
+      ? '报名已截止'
+      : mode === 'invite'
+        ? '仅限受邀'
+        : mode === 'review'
+          ? '报名需审核'
+          : '直接报名',
     deadline: deadline ? deadline.day + ' ' + deadline.clock + ' 截止报名' : '',
   }
 }
@@ -177,6 +185,7 @@ export function makePoster(
   url: string,
   theme: PosterTheme,
   includeSummary: boolean,
+  now = Date.now(),
 ): PosterContent | undefined {
   if (!viewer || !item || item.id !== target.id || ('kind' in item ? item.kind : 'listing') !== target.kind)
     return
@@ -189,7 +198,7 @@ export function makePoster(
     return
   const result: PosterContent = { theme, url }
   if (includeSummary) {
-    const summary = describe(item, viewer)
+    const summary = describe(item, viewer, now)
     if (summary) result.summary = summary
   }
   return result

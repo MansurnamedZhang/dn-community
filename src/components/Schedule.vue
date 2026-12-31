@@ -159,10 +159,12 @@ const heightClass = computed(() =>
 )
 
 function toggle() {
-  if (month.value === undefined) {
-    month.value = monthStart(props.selected ?? first.value)
-    return
-  }
+  if (expanded.value) collapse()
+  else month.value = monthStart(props.selected ?? first.value)
+}
+
+function collapse() {
+  if (month.value === undefined) return
   const previous = week.value ?? today.value
   if (props.selected !== undefined) {
     if (props.selected < previous || props.selected >= previous + 7) {
@@ -174,6 +176,7 @@ function toggle() {
   }
   month.value = undefined
 }
+defineExpose({ collapse })
 
 function move(step: number) {
   if (expanded.value) month.value = startAt(step)

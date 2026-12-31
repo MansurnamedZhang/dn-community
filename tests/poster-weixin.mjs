@@ -209,6 +209,20 @@ for (const item of [event, topic, note, listing]) {
     }
   }
   if (kind === 'event') {
+    const demo = {
+      ...event,
+      title: '【示例】活动报名演练',
+      body: '请勿转账。\n想试试报名流程，可以点「立即报名」查看示例收款说明，体验后直接退出即可。',
+    }
+    const expired = poster({ ...demo, deadline: 1 }).summary
+    assert.equal(expired.mode, '报名已截止')
+    assert.doesNotMatch(expired.intro, /立即报名/)
+    assert.match(expired.intro, /报名已截止/)
+    const variant = poster({ ...demo, body: demo.body.replace('可以点', '可点'), deadline: 1 }).summary
+    assert.match(variant.intro, /报名已截止/)
+    assert.match(poster(demo).summary.intro, /立即报名/)
+    assert.match(poster({ ...demo, body: demo.body.split('\n')[1], deadline: 1 }).summary.intro, /立即报名/)
+    assert.match(poster({ ...demo, title: '自写的活动', deadline: 1 }).summary.intro, /立即报名/)
     assert.equal(poster({ ...event, body: ' ' }).summary.intro, '交流读书心得。')
     const blocks = event.program.blocks.filter((block) => block.type !== 'text')
     const noText = poster({ ...event, body: '', program: { ...event.program, blocks } })

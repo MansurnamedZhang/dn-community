@@ -9,8 +9,8 @@ import MemberName from '@/components/MemberName.vue'
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
 
-const props = defineProps<{ targetId: string; exchange?: ChatExchange }>()
-const emit = defineEmits<{ changed: [] }>()
+const props = defineProps<{ targetId: string; exchange?: ChatExchange; composerKeyboard?: number }>()
+const emit = defineEmits<{ changed: []; dialog: [open: boolean] }>()
 const status = computed(() => props.exchange?.status)
 const peer = computed(() => member(props.targetId))
 const unavailable = computed(() => state.unavailableDirectIds.includes(props.targetId))
@@ -25,14 +25,82 @@ const error = ref('')
 const format = /^[A-Za-z0-9_-]{2,32}$/
 const valid = computed(() => format.test(mine.value))
 
+// Keep the pre-keyboard window as the reference even if Android resizes
+// the webview. CSS caps the fixed mask at the smaller of the two heights.
+const windowHeight = ref(0)
+let focused = false
+let pendingHeight = 0
+let pendingUntil = 0
+// #ifdef MP-WEIXIN
+windowHeight.value = uni.getWindowInfo().windowHeight
+let beforeResize = 0
+function resize({ size }: UniNamespace.WindowResizeResult) {
+  if (!open.value || keyboard.value || props.composerKeyboard || size.windowHeight === windowHeight.value)
+    return
+  beforeResize = windowHeight.value
+  windowHeight.value = size.windowHeight
+}
+if (uni.onWindowResize && uni.offWindowResize) {
+  uni.onWindowResize(resize)
+  onBeforeUnmount(() => uni.offWindowResize(resize))
+}
+function applyHeight(height: number) {
+  // An IME resize may arrive before both the focus and keyboard events.
+  if (height && Math.abs(beforeResize - windowHeight.value - height) <= 2) windowHeight.value = beforeResize
+  if (height) beforeResize = 0
+  keyboard.value = height
+}
+// #endif
+const visibleHeight = computed(() => Math.max(150, windowHeight.value - keyboard.value))
+const maskStyle = computed(() => {
+  // #ifdef MP-WEIXIN
+  return { maxHeight: keyboard.value ? visibleHeight.value + 'px' : '100%' }
+  // #endif
+  // #ifdef H5
+  return { bottom: keyboard.value + 'px' }
+  // #endif
+})
+const cramped = computed(() => keyboard.value > 0 && visibleHeight.value < 280)
+function focus(event: FocusEvent | { detail: { height?: number } }) {
+  // #ifdef MP-WEIXIN
+  if (!open.value) return
+  focused = true
+  const height = typeof event.detail === 'object' && event.detail.height
+  if (height || Date.now() < pendingUntil) applyHeight(height || pendingHeight)
+  pendingUntil = 0
+  // #endif
+}
+function blur() {
+  focused = false
+  pendingUntil = 0
+  keyboard.value = 0
+}
+function keyboardChange(event: { detail: { height: number } }) {
+  // #ifdef MP-WEIXIN
+  if (!open.value) return
+  if (!focused) {
+    pendingHeight = event.detail.height
+    pendingUntil = pendingHeight ? Date.now() + 300 : 0
+    return
+  }
+  applyHeight(event.detail.height)
+  // #endif
+  // #ifdef H5
+  keyboard.value = event.detail.height
+  // #endif
+}
+
 // A reveal from an earlier dialog must never populate a reopened one, even for the same request.
 let generation = 0
 function close() {
   generation++
+  // #ifdef MP-WEIXIN
+  if (open.value) emit('dialog', false)
+  // #endif
   open.value = false
   mine.value = ''
   theirs.value = ''
-  keyboard.value = 0
+  blur()
   busy.value = false
   error.value = ''
 }
@@ -73,6 +141,11 @@ function edit(event: Event | { detail: { value: string } }) {
 function show() {
   if (unavailable.value || busy.value || open.value || status.value === 'outgoing') return
   uni.hideToast()
+  // #ifdef MP-WEIXIN
+  beforeResize = 0
+  if (!props.composerKeyboard) windowHeight.value = uni.getWindowInfo().windowHeight
+  emit('dialog', true)
+  // #endif
   open.value = true
   if (accepted.value) void submit('reveal')
 }
@@ -166,7 +239,13 @@ function copy() {
         {{ accepted ? '查看微信号' : incoming ? '查看邀请' : '交换微信' }}
       </button>
     </view>
-    <view v-if="open" class="exchange-mask" :style="{ bottom: keyboard + 'px' }" @tap="close">
+    <view
+      v-if="open"
+      class="exchange-mask"
+      :class="{ typing: keyboard > 0, cramped }"
+      :style="maskStyle"
+      @tap="close"
+    >
       <view class="exchange-dialog" role="dialog" aria-modal="true" aria-label="交换微信" @tap.stop>
         <view class="row exchange-heading">
           <view class="cut"><MemberName :user="peer" /></view>
@@ -205,7 +284,9 @@ function copy() {
             autocomplete="off"
             autocapitalize="off"
             @input="edit"
-            @keyboardheightchange="keyboard = $event.detail.height"
+            @focus="focus"
+            @blur="blur"
+            @keyboardheightchange="keyboardChange"
           />
           <view class="format" :class="{ invalid: error || (mine && !valid) }" aria-live="polite">
             {{ error || '请输入 2–32 位字母、数字、下划线或短横线' }}
@@ -323,6 +404,47 @@ function copy() {
 .exchange-actions {
   gap: 12px;
 }
+/* #ifdef MP-WEIXIN */
+.exchange-mask {
+  position: fixed;
+  height: 100%;
+}
+.exchange-mask.typing {
+  padding: 6px 12px;
+}
+.typing .exchange-dialog {
+  padding: 6px 16px 12px;
+}
+.typing .exchange-note {
+  margin: 2px 0 8px;
+}
+.typing .format {
+  margin: 4px 0 8px;
+}
+.exchange-mask.cramped {
+  padding: 4px 12px;
+}
+.cramped .exchange-dialog {
+  padding: 0 12px 6px;
+}
+.cramped .exchange-close {
+  height: 34px;
+}
+.cramped .exchange-note {
+  display: none;
+}
+.cramped .exchange-input {
+  height: 40px;
+}
+.cramped .format {
+  line-height: 16px;
+  margin: 2px 0 4px;
+}
+.cramped .exchange-actions .primary,
+.cramped .exchange-actions .secondary {
+  min-height: 40px;
+}
+/* #endif */
 .exchange-number {
   display: block;
   margin: 12px 0;

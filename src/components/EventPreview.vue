@@ -10,7 +10,9 @@ const props = defineProps<{
   category: string
   templateName: string
   location: string
-  period: string
+  starts: string
+  ends: string
+  deadline: string
   fee: string
   capacity: string
   blocks: EventBlock[]
@@ -27,7 +29,7 @@ const gallery = computed(() =>
 </script>
 <template>
   <view class="panel event-preview" @keydown="editorKey">
-    <view class="between">
+    <view class="between preview-bar">
       <text class="preview-caption">活动预览 · {{ templateName }}</text>
       <button role="button" tabindex="0" class="close-preview" @tap="emit('close')">返回编辑</button>
     </view>
@@ -35,7 +37,10 @@ const gallery = computed(() =>
     <view class="preview-name">{{ title.trim() || '活动名称' }}</view>
     <view class="facts">
       <text>{{ category }} · {{ capacity }} 人 · {{ fee }}</text>
-      <text>{{ period }}</text>
+      <view class="preview-time">
+        <text>{{ starts }}</text>
+        <text>至 {{ ends }}（北京）</text>
+      </view>
       <text>{{ location || '地点待填写' }}</text>
     </view>
     <view class="prose">{{ body }}</view>
@@ -83,9 +88,12 @@ const gallery = computed(() =>
     </view>
     <view class="facts">
       <text>{{ summary }}</text>
+      <view class="preview-time">
+        <text>报名截止</text>
+        <text class="preview-deadline">{{ deadline }}</text>
+      </view>
       <text v-for="(question, i) in questions" :key="i">{{ i + 1 }}. {{ question }}</text>
     </view>
-    <button role="button" tabindex="0" class="secondary" @tap="emit('close')">继续编辑</button>
   </view>
 </template>
 <style scoped>
@@ -97,6 +105,24 @@ const gallery = computed(() =>
   line-height: 1.8;
   font-size: 15px;
 }
+.preview-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
+  gap: 8px;
+  padding: 8px 0;
+}
+/* #ifdef H5 */
+.preview-bar {
+  top: var(--window-top, 0px);
+}
+@media (min-width: 960px) {
+  .preview-bar {
+    top: 72px;
+  }
+}
+/* #endif */
 .preview-caption,
 .close-preview,
 .address {
@@ -105,6 +131,7 @@ const gallery = computed(() =>
   font-size: 14px;
 }
 .close-preview {
+  flex: none;
   background: #eaf4ec;
   border-radius: 24px;
   padding: 7px 14px;
@@ -138,6 +165,12 @@ const gallery = computed(() =>
 .facts {
   display: flex;
   flex-direction: column;
+}
+.preview-time {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  white-space: nowrap;
 }
 .prose,
 .pair {
