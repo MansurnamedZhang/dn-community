@@ -9,8 +9,8 @@
         class="query"
         v-model="query"
         :focus="open"
-        aria-label="搜索活动、话题、橱窗或成员"
-        placeholder="搜索活动、话题、橱窗或成员"
+        aria-label="搜索活动、话题、评论、橱窗或成员"
+        placeholder="搜索活动、话题、评论、橱窗或成员"
         confirm-type="search"
         @focus="open = true"
         @confirm="pick()"
@@ -35,7 +35,7 @@
         </button>
       </view>
       <view class="matches">
-        <view v-if="!query.trim()" class="hint">按标题、地点、作者或成员技能查找</view>
+        <view v-if="!query.trim()" class="hint">按标题、评论、地点、作者或成员技能查找</view>
         <view v-else-if="!rows.length" class="hint">没有匹配结果，换个关键词试试</view>
         <button
           v-bind="keyboardButton"
@@ -48,6 +48,7 @@
           <text class="type">{{ item.type }}</text>
           <view class="copy">
             <view class="cut">{{ item.text }}</view>
+            <CommentMatch v-if="item.comment" :match="item.comment" />
             <view class="meta cut">{{ item.subtitle }}</view>
           </view>
           <WebIcon v-if="index === position" name="corner-down-left" color="#86958d" :size="16" />
@@ -60,42 +61,21 @@
 import { keyboardButton } from '@/lib/webLayout'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onHide } from '@dcloudio/uni-app'
-import { state, detail, person, member, eventTime } from '@/lib/store'
-import { matches } from '@/lib/events'
-import { priceLabel } from '@/lib/money'
+import { state, detail, person } from '@/lib/store'
+import { searchContent, type SearchHit } from '@/lib/search'
 import { memberMatches } from '@/lib/webPeople'
-import { badgeLabel, identityText } from '@/lib/memberBadges'
+import { badgeLabel } from '@/lib/memberBadges'
+import CommentMatch from '@/components/CommentMatch.vue'
 import WebIcon from './WebIcon.vue'
 const open = ref(false)
 const query = ref('')
 const scopes = ['全部', '活动', '话题', '动态', '橱窗', '成员']
-const labels = { event: '活动', topic: '话题', note: '动态' }
 const scope = ref('全部')
 const position = ref(0)
 const rows = computed(() => {
   const term = query.value.trim()
   if (!term) return []
-  const items = state.entries
-    .filter((e) => matches(e, term))
-    .map((e) => ({
-      id: e.id,
-      type: labels[e.kind],
-      text: e.title || e.body || '图片分享',
-      subtitle:
-        identityText(member(e.authorId)) +
-        ' · ' +
-        (e.kind === 'event' ? eventTime(e.startsAt!) + ' ' + e.location : e.category) +
-        (e.feeFen ? ' · ' + priceLabel(e.feeFen) + '/人' : ''),
-    }))
-  const listings = state.listings
-    .filter((e) => e.status === 'active' && matches(e, term))
-    .map((e) => ({
-      id: e.id,
-      type: '橱窗',
-      text: e.title,
-      subtitle: [identityText(member(e.authorId)), e.category, priceLabel(e.priceFen)].join(' · '),
-    }))
-  const people = state.members
+  const people: SearchHit[] = state.members
     .filter((m) => m.active && memberMatches(m, term))
     .map((m) => ({
       id: m.id,
@@ -103,7 +83,7 @@ const rows = computed(() => {
       text: m.name,
       subtitle: [badgeLabel(m), ...m.tags].filter(Boolean).join(' · ') || m.bio || '社区成员',
     }))
-  return [...items, ...listings, ...people].filter((r) => scope.value === '全部' || r.type === scope.value)
+  return searchContent(term, people).filter((r) => scope.value === '全部' || r.type === scope.value)
 })
 watch(rows, (items, previous) => {
   // Keep the highlighted hit stable when a live update changes the order.
@@ -134,7 +114,7 @@ function pick(i = position.value) {
   if (!row) return
   close()
   if (row.type === '成员') person(row.id)
-  else detail(row.id)
+  else detail(row.id, row.comment?.id)
 }
 function shortcut(e: KeyboardEvent) {
   const stack = getCurrentPages()

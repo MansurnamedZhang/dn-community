@@ -33,7 +33,7 @@
     "build:mp": "uni build -p mp-weixin && node scripts/pack-mp-covers.mjs",
     "build": "npm run build:web && npm run build:mp",
     "assets": "node scripts/art.mjs",
-    "test:mp": "node scripts/check-mp.mjs",
+    "test:mp": "node scripts/check-mp.mjs && node tests/search-weixin.mjs",
     "start": "node server/start.mjs",
     "test": "node --test tests/*.test.mjs",
     "check": "vue-tsc --noEmit",

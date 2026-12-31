@@ -103,7 +103,7 @@
         <input
           v-model="query"
           class="query"
-          placeholder="搜索活动、话题、橱窗或发起人"
+          placeholder="搜索活动、话题、评论、橱窗或发起人"
           focus
           confirm-type="search"
         />
@@ -111,16 +111,17 @@
       </view>
       <view v-if="query.trim()" class="search-results">
         <view v-if="!results.length" class="empty">没有找到相关内容，换个关键词试试</view>
-        <view v-for="result in results" :key="result.id" class="hit row tap" @tap="detail(result.id)">
-          <text class="tag">{{ kindLabels[result.kind] }}</text>
+        <view
+          v-for="result in results"
+          :key="result.id"
+          class="hit row tap"
+          @tap="detail(result.id, result.comment?.id)"
+        >
+          <text class="tag">{{ result.type }}</text>
           <view class="hit-text">
-            <view class="cut">{{ result.title || result.body || '图片分享' }}</view>
-            <view class="hint cut">
-              {{ identityText(member(result.authorId)) }} ·
-              {{ result.kind === 'event' ? eventTime(result.startsAt!) : result.category }}
-              <text v-if="result.kind === 'listing'">· {{ priceLabel(result.priceFen) }}</text>
-              <text v-else-if="result.feeFen">· {{ priceLabel(result.feeFen) }}/人</text>
-            </view>
+            <view class="cut">{{ result.text }}</view>
+            <CommentMatch v-if="result.comment" :match="result.comment" />
+            <view class="hint cut">{{ result.subtitle }}</view>
           </view>
           <DnIcon name="chevron-right" color="muted" :size="32" />
         </view>
@@ -150,21 +151,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
-import {
-  detail,
-  eventTime,
-  go,
-  member,
-  phase,
-  refresh,
-  state,
-  isShared,
-  syncStatus,
-  unreadCount,
-} from '@/lib/store'
-import { matches } from '@/lib/events'
-import { identityText } from '@/lib/memberBadges'
-import { priceLabel } from '@/lib/money'
+import { detail, go, phase, refresh, state, isShared, syncStatus, unreadCount } from '@/lib/store'
+import { searchContent } from '@/lib/search'
+import CommentMatch from '@/components/CommentMatch.vue'
 import Showcase from '@/components/Showcase.vue'
 import Gate from '@/components/Gate.vue'
 import DnIcon from '@/components/Icon.vue'
@@ -200,7 +189,6 @@ const tabs = [
   { key: 'inbox', name: '消息', icon: 'bell' },
   { key: 'account', name: '我的', icon: 'user-round' },
 ]
-const kindLabels = { event: '活动', topic: '话题', note: '动态', listing: '橱窗' }
 const page = ref('community')
 watch(
   () => state.me.id,
@@ -213,12 +201,7 @@ const unread = computed(() => unreadCount() > 0)
 const searching = ref(false)
 const query = ref('')
 const inShowcase = computed(() => page.value === 'showcase' || page.value === 'my-showcase')
-const results = computed(() => [
-  ...state.entries.filter((e) => matches(e, query.value)),
-  ...state.listings
-    .filter((e) => e.status === 'active' && matches(e, query.value))
-    .map((e) => ({ ...e, kind: 'listing' as const })),
-])
+const results = computed(() => searchContent(query.value))
 let barHeight = 0
 let menuInset = ''
 // #ifdef MP-WEIXIN

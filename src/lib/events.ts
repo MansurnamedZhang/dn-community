@@ -1,8 +1,7 @@
 import { computed } from 'vue'
-import { state, now, member, img, eventTime, dayKey, clock } from './store'
+import { state, now, img, eventTime, dayKey, clock } from './store'
 import { requiresApplication } from './model'
-import { identityText } from './memberBadges'
-import type { Entry, Listing } from './model'
+import type { Entry } from './model'
 
 // Personal records and group chats use state.entries directly, including unlisted events.
 export const events = computed(() => state.entries.filter((e) => e.kind === 'event' && !e.hidden))
@@ -62,27 +61,6 @@ export function status(e: Entry) {
     return rules?.waitlist ? '可候补' : '已满员'
   if (rules?.mode === 'review' && e.authorId !== state.me.id) return '可申请'
   return '报名中'
-}
-export function matches(e: Entry | Listing, query: string) {
-  if ('kind' in e && e.hidden) return false
-  if (!query.trim()) return true
-  const program = 'program' in e && e.program
-  const content = program
-    ? program.blocks
-        .map((b) => [b.title, b.text, ...(b.items || []).map((i) => i.label + ' ' + i.text)].join(' '))
-        .join(' ')
-    : ''
-  return [
-    e.title,
-    e.body,
-    e.category,
-    'location' in e ? e.location : '',
-    content,
-    identityText(member(e.authorId)),
-  ]
-    .join(' ')
-    .toLowerCase()
-    .includes(query.trim().toLowerCase())
 }
 export function cover(e: Entry) {
   if (e.images.length) return img(e.images[0])
