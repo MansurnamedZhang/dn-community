@@ -46,6 +46,7 @@ const modules = {
     now,
     member: (id) => state.members.find((user) => user.id === id),
     eventTime: (ms) => new Date(ms).toISOString(),
+    clock: (ts) => new Date(ts + 28800000).toISOString().slice(11, 16),
     async refresh() {
       return true
     },
@@ -131,6 +132,14 @@ try {
       rows('mode').find((row) => Object.values(row).includes('mode-' + name)),
       'mode',
     )
+  get('enable-opening', 'bindchange')({ detail: { value: true } })
+  const opening = get('opening-fields', 'u-p')
+  assert.equal(opening.end, new Date(deadline + 28800000).toISOString().slice(0, 10))
+  get('opening-fields', 'bindday')('2028-02-29')
+  get('opening-fields', 'bindtime')('16:23')
+  assert.equal(editor.rules.opensAt, Date.parse('2028-02-29T16:23:00+08:00'))
+  get('enable-opening', 'bindchange')({ detail: { value: false } })
+  assert.equal(editor.rules.opensAt, undefined)
   mode('invite')
   assert.ok(get('rule-error', 'wx:if'))
   input('invite-search', guest.name)

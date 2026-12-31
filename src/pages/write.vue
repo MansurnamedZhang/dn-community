@@ -441,6 +441,18 @@
           <DnIcon name="calendar-days" color="green" :size="32" />
           开始时间
         </view>
+        <!-- #ifdef MP-WEIXIN -->
+        <EventMomentFields
+          class="start-fields"
+          label="开始"
+          :day="startDay"
+          :time="startTime"
+          :start="today"
+          @day="startDay = $event"
+          @time="startTime = $event"
+        />
+        <!-- #endif -->
+        <!-- #ifdef H5 -->
         <!-- Explicit day precision keeps uni-h5 on the same picker when the viewport changes. -->
         <view class="row dates">
           <picker
@@ -463,10 +475,24 @@
             </view>
           </picker>
         </view>
+        <!-- #endif -->
         <view class="between finish-label">
           <text>结束时间</text>
           <text class="hint">{{ finishDay !== startDay ? '跨天 · ' : '' }}最长 31 天</text>
         </view>
+        <!-- #ifdef MP-WEIXIN -->
+        <EventMomentFields
+          class="finish-fields"
+          label="结束"
+          :day="finishDay"
+          :time="finishTime"
+          :start="startDay"
+          :end="lastDay"
+          @day="finish($event, finishTime)"
+          @time="finish(finishDay, $event)"
+        />
+        <!-- #endif -->
+        <!-- #ifdef H5 -->
         <view class="row dates">
           <picker
             class="finish-day"
@@ -494,6 +520,7 @@
             </view>
           </picker>
         </view>
+        <!-- #endif -->
         <view v-if="durationError" class="hint event-edit-hidden">{{ durationError }}</view>
         <view class="between deadline">
           <text>报名截止</text>
@@ -502,6 +529,20 @@
             <switch color="#167450" :checked="sameDeadline" @change="changeDeadline" />
           </view>
         </view>
+        <!-- #ifdef MP-WEIXIN -->
+        <EventMomentFields
+          v-if="!sameDeadline"
+          class="deadline-fields"
+          label="报名截止"
+          :day="endDay"
+          :time="endTime"
+          :start="today"
+          :end="startDay"
+          @day="endDay = $event"
+          @time="endTime = $event"
+        />
+        <!-- #endif -->
+        <!-- #ifdef H5 -->
         <view v-if="!sameDeadline" class="row dates">
           <picker
             class="date"
@@ -524,6 +565,7 @@
             </view>
           </picker>
         </view>
+        <!-- #endif -->
         <view
           v-if="editingEvent && !sameDeadline && editingEvent.deadline && editingEvent.deadline <= now"
           class="hint privacy"
@@ -753,6 +795,9 @@
         {{ isEdit ? '保存修改' : '发布' + labels[kind] }}
       </button>
     </view>
+    <!-- #ifdef MP-WEIXIN -->
+    <EventMomentSheet v-if="kind === 'event'" ref="momentSheet" />
+    <!-- #endif -->
   </view>
   <view v-else-if="phase !== 'init'" class="empty" @tap="back()">{{ unavailableMessage }}，点此返回</view>
 </template>
@@ -766,6 +811,12 @@ import DnIcon from '@/components/Icon.vue'
 import EventComposer from '@/components/EventComposer.vue'
 import EventRulesEditor from '@/components/EventRulesEditor.vue'
 import EventPreview from '@/components/EventPreview.vue'
+// #ifdef MP-WEIXIN
+import { provide } from 'vue'
+import EventMomentSheet from '@/components/EventMomentSheet.vue'
+import EventMomentFields from '@/components/EventMomentFields.vue'
+import { momentKey } from '@/lib/eventMoment'
+// #endif
 import {
   categories,
   listingCategories,
@@ -817,6 +868,12 @@ const topicIcons = {
   help: 'heart-handshake',
   recruit: 'users',
 }
+// #endif
+
+// #ifdef MP-WEIXIN
+// A single native sheet per page serves all four pairs, including the rules editor.
+const momentSheet = ref<InstanceType<typeof EventMomentSheet>>()
+provide(momentKey, (label, spec, save) => momentSheet.value?.open(label, spec, save))
 // #endif
 
 type WriteKind = Kind | 'listing'

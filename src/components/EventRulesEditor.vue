@@ -3,6 +3,9 @@ import { computed, ref } from 'vue'
 import type { EventRules } from '@/lib/model'
 import { clock, member, state, toast } from '@/lib/store'
 import { eventRulesError } from '@/lib/eventRules'
+// #ifdef MP-WEIXIN
+import EventMomentFields from './EventMomentFields.vue'
+// #endif
 // #ifdef H5
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
@@ -199,6 +202,19 @@ function option(i: number, j: number, value?: string) {
       </view>
     </view>
     <view v-if="rules.opensAt" class="r-row">
+      <!-- #ifdef MP-WEIXIN -->
+      <EventMomentFields
+        label="开放报名"
+        class="opening-fields"
+        compact
+        :day="openDay"
+        :time="openTime"
+        :end="latest ? day(latest) : undefined"
+        @day="setTime($event, openTime)"
+        @time="setTime(openDay, $event)"
+      />
+      <!-- #endif -->
+      <!-- #ifdef H5 -->
       <picker
         class="open-day"
         mode="date"
@@ -211,6 +227,7 @@ function option(i: number, j: number, value?: string) {
       <picker class="open-time" mode="time" :value="openTime" @change="setTime(openDay, $event.detail.value)">
         <view class="r-input">{{ openTime }}</view>
       </picker>
+      <!-- #endif -->
       <text class="tip">北京时间</text>
     </view>
     <view class="rule-pair">

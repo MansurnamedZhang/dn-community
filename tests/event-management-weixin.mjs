@@ -28,6 +28,8 @@ function binding(css, attribute, index = 0, source = tags) {
 const identity = (value) => value
 const vendor = {
   onHide() {},
+  provide() {},
+  sr: identity,
   computed,
   reactive,
   ref,
@@ -60,6 +62,7 @@ for (const name of [
   'photos',
   'postPlayback',
   'postMedia',
+  'eventMoment',
   'eventTemplates',
   'eventDrafts',
   'eventRules',
@@ -166,9 +169,9 @@ await withEditor(
     assert.equal(get('event-edit-hidden', 'wx:if'), true)
     assert.equal(get('headline'), event.title)
     assert.equal(get('body'), event.body)
-    assert.equal(get('date'), new Date(midnightUTC + 3 * day).toISOString().slice(0, 10))
-    assert.equal(get('time'), '02:00')
-    assert.equal(get('time', 'value', 1), '16:00')
+    assert.equal(get('start-fields', 'u-p').day, new Date(midnightUTC + 3 * day).toISOString().slice(0, 10))
+    assert.equal(get('start-fields', 'u-p').time, '02:00')
+    assert.equal(get('deadline-fields', 'u-p').time, '16:00')
     const tiles = get('tile', 'wx:for')
     assert.equal(tiles.length, 3)
     assert.equal(tiles[0][binding('preview', 'src')], 'https://example.invalid' + images[0])
@@ -219,11 +222,11 @@ await withEditor({ feeFen: 0, payNote: '' }, async ({ get, input, save, calls })
   get('fee-paid', 'bindtap')()
   input('fee-input', '9.80')
   input('pay-note', '活动结束后付款')
-  const changeDeadline = get('time', 'bindchange', 1)
-  changeDeadline({ detail: { value: '16:01' } })
+  const changeDeadline = get('deadline-fields', 'bindtime')
+  changeDeadline('16:01')
   await save()
   assert.equal(calls.length, 0, 'cannot move the deadline to another past time')
-  changeDeadline({ detail: { value: '16:00' } })
+  changeDeadline('16:00')
   await save()
   assert.equal(calls.length, 1)
   assert.equal(calls[0].type, 'editEvent')
@@ -262,15 +265,17 @@ await withEditor(
   async ({ get, input, save, calls }) => {
     input('headline', '深夜观星')
     input('event-location', '湖边')
-    get('time', 'bindchange')({ detail: { value: '23:00' } })
-    assert.equal(get('finish-time'), '01:00')
-    const start = get('date')
-    const next = get('finish-day')
+    get('start-fields', 'bindtime')('23:00')
+    assert.equal(get('finish-fields', 'u-p').time, '01:00')
+    const start = get('start-fields', 'u-p').day
+    const next = get('finish-fields', 'u-p').day
+    assert.equal(get('finish-fields', 'u-p').start, start)
+    assert.equal(Date.parse(get('finish-fields', 'u-p').end) - Date.parse(start), 31 * day)
     assert.equal(Date.parse(next) - Date.parse(start), day)
-    get('finish-day', 'bindchange')({ detail: { value: start } })
+    get('finish-fields', 'bindday')(start)
     await save()
     assert.equal(calls.length, 0, 'end must follow start')
-    get('finish-day', 'bindchange')({ detail: { value: next } })
+    get('finish-fields', 'bindday')(next)
     get('template-toggle', 'bindtap')()
     const choices = get('template-option', 'wx:for')
     assert.equal(choices.length, 9)
