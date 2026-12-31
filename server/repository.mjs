@@ -59,7 +59,7 @@ export const schema = `
     category TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
     createdAt INTEGER NOT NULL, images TEXT NOT NULL,
     startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER,
-    hostName TEXT
+    proxy INTEGER
   );
   ${topicSchema}
   ${videoSchema}
@@ -159,7 +159,7 @@ export function insertEntry(sql, entry) {
     entry.location ?? null,
     entry.capacity ?? null,
     entry.kind === 'event' ? Number(!!entry.cancelled) : null,
-    entry.hostName ?? null,
+    entry.proxy ? 1 : null,
   )
   for (const userId of entry.likes) sql.run('INSERT INTO likes VALUES(?,?)', entry.id, userId)
   for (const userId of entry.attendees) sql.run('INSERT INTO attendees VALUES(?,?)', entry.id, userId)

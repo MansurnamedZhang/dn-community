@@ -182,7 +182,7 @@ export interface Entry {
   startsAt?: number
   deadline?: number
   location?: string
-  hostName?: string | null
+  proxy?: number | null
   capacity?: number
   attendees: string[]
   attendeeCount?: number

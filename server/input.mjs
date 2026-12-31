@@ -83,8 +83,9 @@ export function eventFields(input, now, previousDeadline) {
     '报名截止时间应在未来且不晚于开始时间',
   )
   check(Number.isInteger(capacity) && capacity >= 1 && capacity <= 500, '名额应为 1 至 500 的整数')
-  const hostName = input.hostName === undefined ? undefined : text(input.hostName, '真实发起人', 40, false) || null
-  return { startsAt, deadline, capacity, location: text(input.location, '地点', 80), hostName }
+  if (input.proxy !== undefined) check(typeof input.proxy === 'boolean', '代发标记应为布尔值')
+  const proxy = input.proxy === undefined ? undefined : input.proxy ? 1 : null
+  return { startsAt, deadline, capacity, location: text(input.location, '地点', 80), proxy }
 }
 
 export function publication(input, authorId, now) {

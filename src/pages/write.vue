@@ -534,13 +534,19 @@
           :maxlength="80"
           placeholder="集合地点或线上会议方式"
         />
-        <input
-          v-model="hostName"
-          class="field event-host"
-          :maxlength="40"
-          placeholder="真实发起人（选填，代他人发布时填写）"
-        />
-        <view class="hint">代他人发布时填真实发起人，留空则显示你本人。</view>
+        <view class="between proxy-toggle">
+          <view class="row label">
+            <DnIcon name="users" color="green" :size="32" />
+            我是代发
+          </view>
+          <switch
+            class="proxy-switch"
+            color="#167450"
+            :checked="proxy"
+            @change="toggleProxy"
+          />
+        </view>
+        <view class="hint">发起人还没进社区时勾选：对外只显示你代发，不显示发起人；对方到场后可转让认领。</view>
         <view class="between capacity">
           <view class="row label">
             <DnIcon name="users" color="green" :size="32" />
@@ -1022,7 +1028,7 @@ watch(editing, (item) => {
     if (item.program) program.value = copyProgram(item.program)
     else program.value.endsAt = start + defaultDuration
     location.value = item.location || ''
-    hostName.value = item.hostName || ''
+    proxy.value = !!item.proxy
     capacity.value = String(item.capacity ?? '')
     Object.assign(feeDraft, eventPricing(item))
     images.push(...eventPhotoDraft(item))
@@ -1317,7 +1323,10 @@ const sameDeadline = ref(true)
 const endDay = ref('')
 const endTime = ref('')
 const location = ref('')
-const hostName = ref('')
+const proxy = ref(false)
+function toggleProxy(event: Event) {
+  proxy.value = Boolean((event as CustomEvent<{ value: boolean }>).detail?.value)
+}
 const capacity = ref('8')
 
 const defaultDuration = 7200000
@@ -1522,7 +1531,7 @@ function snapshot(template = false): EventDraft {
       title: title.value,
       body: body.value,
       location: location.value,
-      hostName: hostName.value,
+      proxy: proxy.value,
       category: category.value,
       capacity: String(capacity.value),
       startsAt: startMs.value,
@@ -1539,7 +1548,7 @@ function fillDraft(data: EventDraft, template = false) {
   title.value = data.title
   body.value = data.body
   location.value = data.location
-  hostName.value = data.hostName || ''
+  proxy.value = !!data.proxy
   category.value = data.category
   capacity.value = data.capacity
   const next = copyProgram(data.program)
@@ -1994,7 +2003,7 @@ async function publish() {
       startsAt,
       deadline,
       location: location.value.trim(),
-      hostName: hostName.value.trim(),
+      proxy: proxy.value,
       capacity: count,
     })
     if (!feeLocked.value && feeDraft.paid) {

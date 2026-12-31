@@ -46,11 +46,8 @@
         <view class="row participants">
           <text v-if="item.feeFen" class="event-price">{{ priceLabel(item.feeFen) }}/人</text>
           <view class="row organizer">
-            <view class="cut">
-              <text v-if="item.hostName">{{ item.hostName }}</text>
-              <MemberName v-else :user="member(item.authorId)" />
-            </view>
-            <text>发起</text>
+            <view class="cut"><MemberName :user="member(item.authorId)" /></view>
+            <text>{{ item.proxy ? '代发' : '发起' }}</text>
           </view>
           <text>· {{ attendeeCount(item) }}/{{ item.capacity }} 人</text>
         </view>

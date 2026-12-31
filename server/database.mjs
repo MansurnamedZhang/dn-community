@@ -45,8 +45,8 @@ export function openDatabase(dbPath, seed) {
       if (!hasColumn('notices', 'removed')) {
         db.exec('ALTER TABLE notices ADD COLUMN removed INTEGER NOT NULL DEFAULT 0')
       }
-      if (!hasColumn('entries', 'hostName')) {
-        db.exec('ALTER TABLE entries ADD COLUMN hostName TEXT')
+      if (!hasColumn('entries', 'proxy')) {
+        db.exec('ALTER TABLE entries ADD COLUMN proxy INTEGER')
       }
       if (sql.get('SELECT id FROM settings')) return
       const initial = seed(Date.now())

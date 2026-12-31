@@ -179,8 +179,8 @@ const recipients = computed(() => {
           (item.hidden ? '已下架 · ' : '') +
           eventTime(item.startsAt || 0) +
           ' · ' +
-          (item.hostName || member(item.authorId).name) +
-          ' 发起 · ' +
+          member(item.authorId).name +
+          (item.proxy ? ' 代发 · ' : ' 发起 · ') +
           chat.memberCount +
           ' 人',
         joinVersion: chat.joinVersion,

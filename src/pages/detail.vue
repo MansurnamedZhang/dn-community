@@ -40,18 +40,11 @@
           <Avatar :user="member(entry.authorId)" :size="78" />
           <view class="identity">
             <view class="name">
-              <template v-if="isEvent && entry.hostName">
-                {{ entry.hostName }}
-                <text class="tag">{{ member(entry.authorId).name }} 代发</text>
-              </template>
-              <MemberName v-else :user="member(entry.authorId)" />
-              <text
-                v-if="entry.createdBy && entry.createdBy !== entry.authorId"
-                class="tag"
-              >{{ member(entry.createdBy).name || '已离开成员' }} 创建</text>
+              <MemberName :user="member(entry.authorId)" />
+              <text v-if="isEvent && entry.proxy" class="tag">代发</text>
             </view>
             <view class="hint entry-time">
-              <text>{{ isEvent && !entry.hostName ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
+              <text>{{ isEvent && !entry.proxy ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
               <text v-if="isEvent && entry.editedAt" class="updated">
                 更新于 {{ timeAgo(entry.editedAt) }}
               </text>

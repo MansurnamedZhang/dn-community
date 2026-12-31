@@ -88,6 +88,11 @@ const visible = computed(() => {
         <view class="row event-host">
           <text class="host-label">发布者</text>
           <MemberName :user="member(item.authorId)" wrap />
+          <text v-if="item.proxy" class="tag">代发</text>
+          <text
+            v-if="item.createdBy && item.createdBy !== item.authorId"
+            class="tag"
+          >{{ member(item.createdBy).name || '已离开成员' }} 创建</text>
         </view>
         <view v-if="item.hidden" class="event-reason">下架说明：{{ item.hiddenReason || '未填写' }}</view>
       </view>

@@ -12,7 +12,7 @@ const fields = {
     'startsAt',
     'deadline',
     'location',
-    'hostName',
+    'proxy',
     'capacity',
     'category',
     'images',
@@ -70,7 +70,7 @@ function read(sql, me, name, args) {
     params.push(text(args.entryId, '内容编号', 80), 1)
   }
   const eventColumns = event
-    ? `, e.startsAt, e.deadline, e.location, e.capacity, e.cancelled, e.hostName,
+    ? `, e.startsAt, e.deadline, e.location, e.capacity, e.cancelled, e.proxy,
        (SELECT t.fromId FROM event_transfers t WHERE t.entryId=e.id ORDER BY t.at LIMIT 1) AS createdBy,
        COALESCE((SELECT version FROM event_controls WHERE entryId=e.id),0) AS version,
        COALESCE((SELECT f.feeFen FROM event_fees f WHERE f.entryId=e.id),0) AS feeFen,
@@ -125,7 +125,7 @@ function create(sql, me, name, args) {
     const startsAt = eventTime(args.startsAt, '开始时间')
     const deadline = args.deadline === undefined ? startsAt : eventTime(args.deadline, '报名截止时间')
     Object.assign(action, { startsAt, deadline, capacity, location: args.location })
-    if (args.hostName !== undefined) action.hostName = args.hostName
+    if (args.proxy !== undefined) action.proxy = args.proxy
   }
   const { entryId } = applyAgentAction(sql, me, action)
   const summary = { kind: action.kind, category, title: action.title?.trim() || '' }

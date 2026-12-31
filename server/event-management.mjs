@@ -103,7 +103,7 @@ export function transferEvent(sql, actor, event, input, now, notify) {
     '有报名款项未处理完，先在收退款管理里核对完再转让',
     409,
   )
-  sql.run('UPDATE entries SET authorId=?,hostName=NULL WHERE id=?', targetId, event.id)
+  sql.run('UPDATE entries SET authorId=?,proxy=NULL WHERE id=?', targetId, event.id)
   sql.run('INSERT INTO event_transfers VALUES(?,?,?,?)', event.id, actor.id, targetId, now)
   notify(sql, targetId, `${actor.name} 把活动「${event.title}」的发起人转给了你`, event.id, false, actor.id)
   for (const { userId } of sql.all('SELECT DISTINCT userId FROM attendees WHERE entryId=?', event.id))
@@ -119,8 +119,8 @@ export function editEvent(sql, actor, event, input, now, notify) {
   check(categories.includes(input.category), '请选择有效分类')
   const title = text(input.title, '标题', 60)
   const body = text(input.body, '正文', 2000, false)
-  const { startsAt, deadline, location, capacity, hostName } = eventFields(input, now, event.deadline)
-  const nextHost = hostName === undefined ? (event.hostName ?? null) : hostName
+  const { startsAt, deadline, location, capacity, proxy } = eventFields(input, now, event.deadline)
+  const nextProxy = proxy === undefined ? (event.proxy ?? null) : proxy ? 1 : null
   const users = participants(sql, event.id)
   check(capacity >= users.length, '名额不能少于当前已报名人数', 409)
   const photos =
@@ -144,8 +144,8 @@ export function editEvent(sql, actor, event, input, now, notify) {
   if (location !== event.location) changes.push('地点改为' + location)
   if (deadline !== event.deadline) changes.push('报名截止改为 ' + when(deadline))
   if (capacity !== event.capacity) changes.push('名额改为 ' + capacity + ' 人')
-  if (nextHost !== (event.hostName ?? null))
-    changes.push(nextHost ? '发起人改为 ' + nextHost : '代发发起人已清空')
+  if (nextProxy !== (event.proxy ?? null))
+    changes.push(nextProxy ? '已标记为代发' : '已解除代发标记')
   if (title !== event.title) changes.push('原名「' + event.title + '」')
   if (body !== event.body || input.category !== event.category || photos.paths !== event.images)
     changes.push('活动详情有更新')
@@ -153,7 +153,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
   if (!changes.length) return
   if (startsAt > event.startsAt) extendRefundDeadlines(sql, event.id, startsAt)
   sql.run(
-    `UPDATE entries SET title=?,category=?,body=?,images=?,startsAt=?,deadline=?,location=?,capacity=?,hostName=?
+    `UPDATE entries SET title=?,category=?,body=?,images=?,startsAt=?,deadline=?,location=?,capacity=?,proxy=?
      WHERE id=?`,
     title,
     input.category,
@@ -163,7 +163,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
     deadline,
     location,
     capacity,
-    nextHost,
+    nextProxy,
     event.id,
   )
   for (const url of photos.removed) {
