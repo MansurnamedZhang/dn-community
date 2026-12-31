@@ -87,15 +87,40 @@ function updateFee(sql, event, input, occupied) {
   return true
 }
 
+export function transferEvent(sql, actor, event, input, now, notify) {
+  check(event.kind === 'event', '请选择活动')
+  check(actor.id === event.authorId || actor.role === 'admin', '只有发布者可以转让活动', 403)
+  check(!event.cancelled && event.startsAt > now, '已取消或已开始的活动不能转让', 409)
+  const targetId = text(input.memberId, '成员编号', 80)
+  check(targetId !== actor.id, '不能转让给自己')
+  const target = sql.get('SELECT * FROM members WHERE id=?', targetId)
+  check(target && target.active, '请选择在册成员')
+  check(
+    !sql.get(
+      "SELECT 1 FROM event_payments WHERE entryId=? AND status NOT IN ('paid','refunded') LIMIT 1",
+      event.id,
+    ),
+    '有报名款项未处理完，先在收退款管理里核对完再转让',
+    409,
+  )
+  sql.run('UPDATE entries SET authorId=?,hostName=NULL WHERE id=?', targetId, event.id)
+  sql.run('INSERT INTO event_transfers VALUES(?,?,?,?)', event.id, actor.id, targetId, now)
+  notify(sql, targetId, `${actor.name} 把活动「${event.title}」的发起人转给了你`, event.id, false, actor.id)
+  for (const { userId } of sql.all('SELECT DISTINCT userId FROM attendees WHERE entryId=?', event.id))
+    if (userId !== targetId)
+      notify(sql, userId, `活动「${event.title}」的发起人已变更为 ${target.name}`, event.id, false, actor.id)
+}
+
 export function editEvent(sql, actor, event, input, now, notify) {
   check(event.kind === 'event' && (input.kind === undefined || input.kind === 'event'), '请选择活动')
-  check(actor.id === event.authorId, '只有发起人可以修改活动', 403)
+  check(actor.id === event.authorId, '只有发布者可以修改活动', 403)
   check(!event.cancelled && event.startsAt > now, '已取消或已开始的活动不能修改', 409)
   checkEventVersion(event, input.version)
   check(categories.includes(input.category), '请选择有效分类')
   const title = text(input.title, '标题', 60)
   const body = text(input.body, '正文', 2000, false)
-  const { startsAt, deadline, location, capacity } = eventFields(input, now, event.deadline)
+  const { startsAt, deadline, location, capacity, hostName } = eventFields(input, now, event.deadline)
+  const nextHost = hostName === undefined ? (event.hostName ?? null) : hostName
   const users = participants(sql, event.id)
   check(capacity >= users.length, '名额不能少于当前已报名人数', 409)
   const photos =
@@ -119,6 +144,8 @@ export function editEvent(sql, actor, event, input, now, notify) {
   if (location !== event.location) changes.push('地点改为' + location)
   if (deadline !== event.deadline) changes.push('报名截止改为 ' + when(deadline))
   if (capacity !== event.capacity) changes.push('名额改为 ' + capacity + ' 人')
+  if (nextHost !== (event.hostName ?? null))
+    changes.push(nextHost ? '发起人改为 ' + nextHost : '代发发起人已清空')
   if (title !== event.title) changes.push('原名「' + event.title + '」')
   if (body !== event.body || input.category !== event.category || photos.paths !== event.images)
     changes.push('活动详情有更新')
@@ -126,7 +153,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
   if (!changes.length) return
   if (startsAt > event.startsAt) extendRefundDeadlines(sql, event.id, startsAt)
   sql.run(
-    `UPDATE entries SET title=?,category=?,body=?,images=?,startsAt=?,deadline=?,location=?,capacity=?
+    `UPDATE entries SET title=?,category=?,body=?,images=?,startsAt=?,deadline=?,location=?,capacity=?,hostName=?
      WHERE id=?`,
     title,
     input.category,
@@ -136,6 +163,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
     deadline,
     location,
     capacity,
+    nextHost,
     event.id,
   )
   for (const url of photos.removed) {
@@ -161,7 +189,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
       "SELECT id FROM members WHERE role='admin' AND active=1 AND id<>?",
       actor.id,
     ))
-      notify(sql, id, '已下架活动「' + title + '」已由发起人修改，请复核', event.id)
+      notify(sql, id, '已下架活动「' + title + '」已由发布者修改，请复核', event.id)
   }
 }
 

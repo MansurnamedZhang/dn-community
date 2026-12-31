@@ -17,7 +17,7 @@ import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
 import { revokePairs } from './identity-pair.mjs'
 import { admissionFormLifetime } from './identity-schema.mjs'
-import { checkEventVersion, editEvent, lockEventFee, setEventHidden } from './event-management.mjs'
+import { checkEventVersion, editEvent, lockEventFee, setEventHidden, transferEvent } from './event-management.mjs'
 import { isAvatar } from '../src/lib/avatars.ts'
 import { saveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
 import { saveProgram, readProgram } from './event-content.mjs'
@@ -218,7 +218,7 @@ function cancelEvent(sql, event, actor) {
   closeFees(sql, event.id, Date.now())
   reconcileEvent(sql, event.id, Date.now())
   const fee = sql.get('SELECT 1 FROM event_fees WHERE entryId=?', event.id)
-  const message = `活动「${event.title}」已取消` + (fee ? '，已转账请与发起人核对线下退款' : '')
+  const message = `活动「${event.title}」已取消` + (fee ? '，已转账请与发布者核对线下退款' : '')
   for (const [id, detach] of recipients) {
     const hint = detach ? '。如已付款但未标记，可在「我的报名」补报' : ''
     notify(sql, id, message + hint, detach ? undefined : event.id, false, event.authorId)
@@ -543,6 +543,8 @@ function act(sql, me, input, shared) {
       reconcileEvent(sql, event.id, now)
       return
     }
+    case 'transferEvent':
+      return transferEvent(sql, me, findEntry(sql, entryId), input, now, notify)
     case 'setEventHidden': {
       const event = findEntry(sql, entryId)
       check(!isClosed(sql, event.authorId), '已注销成员的结算记录不能重新展示', 409)
@@ -586,7 +588,7 @@ function act(sql, me, input, shared) {
       ) {
         // Operators can coordinate offline, but never settle another host's bill.
         for (const admin of sql.all("SELECT id FROM members WHERE role='admin' AND active=1")) {
-          notify(sql, admin.id, '「' + event.title + '」发起人已停用，请协助联系本人核对待处理款项', event.id)
+          notify(sql, admin.id, '「' + event.title + '」发布者已停用，请协助联系本人核对待处理款项', event.id)
         }
       }
       reconcileEvent(sql, event.id, now)

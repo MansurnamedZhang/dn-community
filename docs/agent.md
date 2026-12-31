@@ -4,7 +4,7 @@
 
 ## 创建成员授权
 
-1. 登录社区网页，进入「我的 → Agent 授权」。为每个客户端单独命名，选择有效期和所需权限。只查活动时，取消勾选「发起活动」。需要配图时额外勾选「上传图片」。旧令牌保持原权限，换用新授权并验证成功后可撤销旧令牌。
+1. 登录社区网页，进入「我的 → Agent 授权」。为每个客户端单独命名，选择有效期和所需权限。只查活动时，取消勾选「发布活动」。需要配图时额外勾选「上传图片」。旧令牌保持原权限，换用新授权并验证成功后可撤销旧令牌。
 2. 点击「创建授权」。令牌只显示一次，请保存到密钥管理器，通过安全的运行环境注入 `DN_COMMUNITY_TOKEN`。不要把令牌粘贴到聊天中，也不要将它明文写入配置、脚本、命令行或网址。
 3. 选择下方任一方式连接。先调用 `agent_info` 或请求 `GET /api/agent/v1/me`，核对成员、权限和到期时间。
 
@@ -47,7 +47,7 @@ bearer_token_env_var = "DN_COMMUNITY_TOKEN"
 
 ### HTTP 预览活动
 
-HTTP 客户端可从站点的 `/api/agent/v1/openapi.json` 导入 OpenAPI 3.1 描述。下方 PowerShell 示例使用上面两个环境变量，需要「发起活动」权限。它只预览一周后北京时间 19:30 的活动。默认不附图。要预览配图，可将 `$photos = @()` 改为 `$photos = @('.\cover.jpg', '.\map.png')`，并替换成你已核对的文件名。
+HTTP 客户端可从站点的 `/api/agent/v1/openapi.json` 导入 OpenAPI 3.1 描述。下方 PowerShell 示例使用上面两个环境变量，需要「发布活动」权限。它只预览一周后北京时间 19:30 的活动。默认不附图。要预览配图，可将 `$photos = @()` 改为 `$photos = @('.\cover.jpg', '.\map.png')`，并替换成你已核对的文件名。
 
 ```powershell
 $site = [uri]$env:DN_COMMUNITY_ORIGIN
@@ -59,7 +59,7 @@ if (-not $env:DN_COMMUNITY_TOKEN) { throw '请先配置 DN_COMMUNITY_TOKEN' }
 $headers = @{ Authorization = "Bearer $env:DN_COMMUNITY_TOKEN" }
 $photos = @()
 $grant = Invoke-RestMethod -Uri "$origin/api/agent/v1/me" -Headers $headers -MaximumRedirection 0 -ErrorAction Stop
-if ($grant.scopes -notcontains 'events:create') { throw '需要发起活动权限' }
+if ($grant.scopes -notcontains 'events:create') { throw '需要发布活动权限' }
 $draft = @{
   title = '作品交流会'
   location = '二楼会议室'
@@ -93,7 +93,7 @@ HTTP 路径均相对于 `/api/agent/v1`。MCP 只列出当前令牌可用的工�
 | 核对授权 | `agent_info` | `GET /me` | 有效授权 |
 | 查询活动 | `list_events` | `GET /events` | `events:read` |
 | 查看活动和评论 | `get_event` | `GET /events/{entryId}` | `events:read` |
-| 发起活动 | `create_event` | `POST /events` | `events:create` |
+| 发布活动 | `create_event` | `POST /events` | `events:create` |
 | 报名免费活动 | `join_event` | `POST /events/{entryId}/join` | `events:rsvp` |
 | 取消免费活动报名 | `leave_event` | `POST /events/{entryId}/leave` | `events:rsvp` |
 | 查询话题和动态 | `list_posts` | `GET /posts` | `posts:read` |
@@ -103,8 +103,8 @@ HTTP 路径均相对于 `/api/agent/v1`。MCP 只列出当前令牌可用的工�
 
 - 列表支持 `query` 和 `limit`，默认返回 10 条，最多 30 条。查询活动时加 `includePast=true` 可包含已开始的活动。
 - `list_events` 和 `get_event` 只返回未下架的活动。调用 `join_event` 时请把查询返回的 `version` 一并传入，省略时按初始版本 0 处理。版本冲突后应重新读取并核对活动安排，再确认报名。下架期间可退出已有的免费报名。活动设有审核、问卷或候补等报名条件时，请在新版活动详情中由成员本人完成报名。
-- 活动查询结果中的 `feeFen` 为每人报名费，单位为分，0 表示免费。Agent 可以查询付费活动，发起、报名和退出操作仅限免费活动。付费报名和收退款须由成员本人在活动详情完成。Agent 无法读取收款说明、账目或橱窗联系方式。
-- 发起活动需填 `title`、`location` 和未来的 `startsAt`。时间使用北京时间 `YYYY-MM-DD HH:mm` 或带时区的 ISO 8601 格式。人数上限 `capacity` 默认为 12，可设为 1 至 500。
+- 活动查询结果中的 `feeFen` 为每人报名费，单位为分，0 表示免费。Agent 可以查询付费活动，发布、报名和退出操作仅限免费活动。付费报名和收退款须由成员本人在活动详情完成。Agent 无法读取收款说明、账目或橱窗联系方式。
+- 发布活动需填 `title`、`location` 和未来的 `startsAt`。时间使用北京时间 `YYYY-MM-DD HH:mm` 或带时区的 ISO 8601 格式。人数上限 `capacity` 默认为 12，可设为 1 至 500。代他人发布时传可选的 `hostName`（至多 40 字）作为展示的真实发起人，省略或留空则显示授权成员本人；活动仍由授权成员负责修改与管理。发布者可在网页把活动转让给其他在册成员（有未结清报名款项或活动已开始时不能转让），转让后 `hostName` 清空、由新发布者（即发起人）负责管理；活动查询结果中的 `createdBy` 为原始创建成员编号，未转让过则与发布者相同。
 - 发帖默认发布话题，需填 `title` 和 `body`。发布动态时将 `kind` 设为 `note`，可省略标题。评论需填 `entryId` 和 `body`，回复时用 `replyTo` 指定父评论编号。
 
 ## 重试与撤销

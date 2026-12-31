@@ -58,7 +58,8 @@ export const schema = `
     kind TEXT NOT NULL CHECK(kind IN ('event','topic','note')),
     category TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
     createdAt INTEGER NOT NULL, images TEXT NOT NULL,
-    startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER
+    startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER,
+    hostName TEXT
   );
   ${topicSchema}
   ${videoSchema}
@@ -77,6 +78,11 @@ export const schema = `
   CREATE TABLE IF NOT EXISTS attendees (
     entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     userId TEXT NOT NULL REFERENCES members, PRIMARY KEY(entryId, userId)
+  );
+  CREATE TABLE IF NOT EXISTS event_transfers (
+    entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
+    fromId TEXT NOT NULL, toId TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY(entryId, at)
   );
   ${chatSchema}
   ${eventControlSchema}
@@ -139,7 +145,7 @@ export function insertMember(sql, user) {
 
 export function insertEntry(sql, entry) {
   sql.run(
-    'INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     entry.id,
     entry.authorId,
     entry.kind,
@@ -153,6 +159,7 @@ export function insertEntry(sql, entry) {
     entry.location ?? null,
     entry.capacity ?? null,
     entry.kind === 'event' ? Number(!!entry.cancelled) : null,
+    entry.hostName ?? null,
   )
   for (const userId of entry.likes) sql.run('INSERT INTO likes VALUES(?,?)', entry.id, userId)
   for (const userId of entry.attendees) sql.run('INSERT INTO attendees VALUES(?,?)', entry.id, userId)
@@ -197,7 +204,7 @@ function member(row) {
 function noticeText(row) {
   if (row.entryId || row.id.startsWith('payment:')) return row.text
   return row.text.replace(
-    /^(发起人(?:已确认收到|核实未收到|暂未查到|已登记线下退款) )「[\s\S]*」(?=¥\d)/u,
+    /^((?:发布者|发起人)(?:已确认收到|核实未收到|暂未查到|已登记线下退款) )「[\s\S]*」(?=¥\d)/u,
     '$1「' + releasedTitleFallback + '」',
   )
 }
@@ -243,6 +250,10 @@ export function snapshot(sql, current, sessionHash) {
   attachTopics(sql, byId)
   attachVideos(sql, byId, session)
   attachEngagement(sql, byId, me.id)
+  for (const { entryId, fromId } of sql.all('SELECT entryId,fromId FROM event_transfers ORDER BY rowid')) {
+    const origin = byId.get(entryId)
+    if (origin && origin.createdBy === undefined) origin.createdBy = fromId
+  }
   for (const { entryId, userId } of sql.all('SELECT * FROM likes ORDER BY rowid')) {
     byId.get(entryId)?.likes.push(userId)
   }

@@ -419,7 +419,7 @@ onUnmounted(() => {
             <Avatar :user="user" :size="66" />
             <view class="cut"><MemberName :user="user" /></view>
             <text v-if="user.id === state.me.id" class="hint">我</text>
-            <text v-if="user.id === event?.authorId" class="host">发起人</text>
+            <text v-if="user.id === event?.authorId" class="host">发布者</text>
             <view class="roster-arrow"><DnIcon name="chevron-right" color="muted" :size="28" /></view>
           </button>
         </scroll-view>
@@ -512,7 +512,7 @@ onUnmounted(() => {
                   <view class="message-body">
                     <view v-if="group" class="row sender">
                       <view class="cut"><MemberName :user="row.user" /></view>
-                      <text v-if="row.host" class="host">发起人</text>
+                      <text v-if="row.host" class="host">发布者</text>
                     </view>
                     <ShareCard v-if="row.share" :target="row.share" clickable />
                     <image

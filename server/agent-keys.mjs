@@ -44,7 +44,7 @@ export function manageAgentKeys(sql, authorization, input) {
     )
     check(
       !input.scopes.includes(imageScope) || canUploadImages(input.scopes),
-      '上传图片需要同时允许发起活动或发布话题、动态',
+      '上传图片需要同时允许发布活动或发布话题、动态',
     )
     // Never reissue the secret on retry, including after a grant has just been revoked.
     sql.run('DELETE FROM agent_issue_requests WHERE expiresAt<=?', now)

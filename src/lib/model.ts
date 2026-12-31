@@ -167,6 +167,7 @@ export interface TopicEngagement {
 export interface Entry {
   id: string
   authorId: string
+  createdBy?: string
   kind: Kind
   category: string
   topic?: Topic
@@ -181,6 +182,7 @@ export interface Entry {
   startsAt?: number
   deadline?: number
   location?: string
+  hostName?: string | null
   capacity?: number
   attendees: string[]
   attendeeCount?: number

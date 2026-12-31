@@ -88,7 +88,7 @@ function join() {
     'join',
     { entryId: props.entry.id, version: props.entry.eventVersion ?? 0, agreeFeeFen: props.entry.feeFen },
     `确认报名 · ${price.value}`,
-    `每人应付 ${price.value}。报名即保留名额，请按收款说明转账或线下付款，由发起人确认。平台不会扣款。`,
+    `每人应付 ${price.value}。报名即保留名额，请按收款说明转账或线下付款，由发布者确认。平台不会扣款。`,
     '报名成功，请线下付款',
   )
 }
@@ -117,22 +117,22 @@ function update(action: PaymentAction, payment?: EventPayment) {
     leave: [
       '确认未付款并退出？',
       props.entry.hidden
-        ? '退出后立即释放名额，活动下架期间无法重新报名。如已付款，请先联系发起人核实。'
-        : '退出后立即释放名额，截止后无法重新报名。如已付款，请先联系发起人核实。',
+        ? '退出后立即释放名额，活动下架期间无法重新报名。如已付款，请先联系发布者核实。'
+        : '退出后立即释放名额，截止后无法重新报名。如已付款，请先联系发布者核实。',
       '已退出报名',
     ],
     reportPayment: [
       lateReport ? '补报已完成的转账？' : '已完成转账？',
       lateReport
-        ? `仅在已支付 ${amount} 时补报。名额已释放，请勿再付款。发起人核实到账后将线下退款。`
-        : `请确认已向发起人支付 ${amount}。提交后会提醒发起人核实到账，请勿重复付款。`,
-      '已提醒发起人核实',
+        ? `仅在已支付 ${amount} 时补报。名额已释放，请勿再付款。发布者核实到账后将线下退款。`
+        : `请确认已向发布者支付 ${amount}。提交后会提醒发布者核实到账，请勿重复付款。`,
+      '已提醒发布者核实',
     ],
     requestRefund: [
       unverified ? '登记退出申请？' : '申请退出并退款？',
       unverified
-        ? `先记录申请时间，保留名额。发起人核实未收到 ${amount} 或线下退款后释放名额。平台不会自动退款。`
-        : `发起人需线下退还 ${amount}，确认退款后才会释放名额。平台不会自动退款。`,
+        ? `先记录申请时间，保留名额。发布者核实未收到 ${amount} 或线下退款后释放名额。平台不会自动退款。`
+        : `发布者需线下退还 ${amount}，确认退款后才会释放名额。平台不会自动退款。`,
       unverified ? '已登记退出，等待核实' : '已申请退出，等待退款',
     ],
     resetPayment: [
@@ -175,38 +175,38 @@ function update(action: PaymentAction, payment?: EventPayment) {
     </view>
     <view v-if="entry.cancelled" class="explain">活动已取消，请勿付款。</view>
     <view v-if="mine && mine.status === 'cancelled_pending'" class="explain">
-      名额已释放，请勿再次付款。若已转账，请补报。发起人核实未收款或完成退款后，方可重新报名或注销。
+      名额已释放，请勿再次付款。若已转账，请补报。发布者核实未收款或完成退款后，方可重新报名或注销。
     </view>
     <view v-else-if="mine && mine.status === 'refund_requested'" class="explain">
-      发起人已确认收款，等待线下退款。
+      发布者已确认收款，等待线下退款。
       <text v-if="joined">确认退款后释放名额。</text>
     </view>
     <view v-else-if="mine && mine.status === 'reported_exit'" class="explain">
-      等待发起人核实转账，到账后将线下退款。
+      等待发布者核实转账，到账后将线下退款。
       <text v-if="joined">核实未收款或退款后释放名额。</text>
     </view>
     <view v-else-if="entry.cancelled" class="explain">
       {{
         mine && mine.status === 'refunded'
-          ? '发起人已登记线下退款，请核对到账情况。'
-          : '已转账的款项由发起人核实后线下退款。'
+          ? '发布者已登记线下退款，请核对到账情况。'
+          : '已转账的款项由发布者核实后线下退款。'
       }}
     </view>
     <view v-else-if="!joined && mine && mine.status !== 'refunded'" class="explain">
-      上次报名已取消，请联系发起人核实款项。处理完成后才能重新报名。
+      上次报名已取消，请联系发布者核实款项。处理完成后才能重新报名。
     </view>
     <view v-else-if="mine && (mine.status === 'reported' || mine.status === 'paid')" class="explain">
       <text v-if="mine.status === 'reported'">名额已保留，等待核实。请勿重复付款。</text>
-      <text v-else>发起人已确认收款。</text>
+      <text v-else>发布者已确认收款。</text>
       <text v-if="refundOpen">如需退出，请在北京时间 {{ eventTime(refundUntil) }} 前申请退款。</text>
       <text v-else-if="refundUntil">退款申请已于北京时间 {{ eventTime(refundUntil) }} 截止。</text>
     </view>
-    <view v-else-if="joined" class="explain">名额已保留。请转账或线下付款，发起人核实后确认收款。</view>
+    <view v-else-if="joined" class="explain">名额已保留。请转账或线下付款，发布者核实后确认收款。</view>
     <view v-else-if="!entry.hidden && advancedSignup(entry)" class="explain">
-      报名成功后再向发起人转账或线下付款，平台不会扣款。
+      报名成功后再向发布者转账或线下付款，平台不会扣款。
     </view>
     <view v-else-if="!entry.hidden" class="explain">
-      报名即保留名额，报名后向发起人转账或线下付款。平台不会扣款。
+      报名即保留名额，报名后向发布者转账或线下付款。平台不会扣款。
     </view>
     <view v-if="mine && mine.exitRequestedAt" class="exit-time">
       退出申请已登记 · 北京时间 {{ eventTime(mine.exitRequestedAt) }}
@@ -236,7 +236,7 @@ function update(action: PaymentAction, payment?: EventPayment) {
       :disabled="disabled"
       @tap="update('reportPayment', mine)"
     >
-      已转账，补报给发起人
+      已转账，补报给发布者
     </button>
     <template v-else-if="joined && mine && !entry.cancelled">
       <template v-if="mine.status === 'pending'">

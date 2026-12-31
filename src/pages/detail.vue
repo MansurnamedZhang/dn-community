@@ -39,9 +39,19 @@
         <view class="row author" @tap="person(entry.authorId)">
           <Avatar :user="member(entry.authorId)" :size="78" />
           <view class="identity">
-            <view class="name"><MemberName :user="member(entry.authorId)" /></view>
+            <view class="name">
+              <template v-if="isEvent && entry.hostName">
+                {{ entry.hostName }}
+                <text class="tag">{{ member(entry.authorId).name }} 代发</text>
+              </template>
+              <MemberName v-else :user="member(entry.authorId)" />
+              <text
+                v-if="entry.createdBy && entry.createdBy !== entry.authorId"
+                class="tag"
+              >{{ member(entry.createdBy).name || '已离开成员' }} 创建</text>
+            </view>
             <view class="hint entry-time">
-              <text>{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
+              <text>{{ isEvent && !entry.hostName ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
               <text v-if="isEvent && entry.editedAt" class="updated">
                 更新于 {{ timeAgo(entry.editedAt) }}
               </text>
@@ -260,6 +270,13 @@
           <button v-if="!mine && !hiddenEvent" role="button" tabindex="0" @tap="report('')">举报</button>
           <button v-if="canManage" role="button" tabindex="0" @tap="removeEntry">删除</button>
         </view>
+        <view v-if="isEvent && canEdit" class="row transfer-launch">
+          <button class="transfer-event" role="button" tabindex="0" :disabled="busy" @tap="openTransfer">
+            <DnIcon name="users" color="green" :size="28" />
+            转让发起人
+          </button>
+          <text class="hint">转给其他在册成员负责，你将退出管理。</text>
+        </view>
       </view>
     </view>
 
@@ -317,7 +334,7 @@
         v-if="entry.program?.rules.roster === 'participants' && !joined && !mine && !attendees.length"
         class="hint deadline"
       >
-        仅发起人和已报名成员可见名单
+        仅发布者和已报名成员可见名单
       </view>
       <button
         v-if="group"
@@ -346,7 +363,7 @@
       </view>
       <EventEnrollment v-if="entry.program" :entry="entry" :busy="busy" @submit="submit" />
       <view v-if="isPaid && !author.active && entry.payments?.length" class="event-hidden" role="status">
-        发起人账号已停用。请保留转账凭证，联系管理员协助核对。发起人恢复账号后可处理账单。
+        发布者账号已停用。请保留转账凭证，联系管理员协助核对。发布者恢复账号后可处理账单。
       </view>
       <PaidEvent
         v-if="isPaid"
@@ -450,7 +467,7 @@
                 : replyTo
                   ? '写下你的回复…'
                   : isEvent
-                    ? '想问问发起人，或和大家聊聊…'
+                    ? '想问问发布者，或和大家聊聊…'
                     : '写下你的评论…'
             "
           />
@@ -536,7 +553,7 @@
         <view class="content">
           <view class="row byline" @tap="person(item.authorId)">
             <view class="name"><MemberName :user="member(item.authorId)" /></view>
-            <text v-if="item.authorId === entry.authorId" class="tag">{{ isEvent ? '发起人' : '作者' }}</text>
+            <text v-if="item.authorId === entry.authorId" class="tag">{{ isEvent ? '发布者' : '作者' }}</text>
             <text v-if="accepted?.id === item.id" class="tag accepted-mark">已采纳</text>
           </view>
           <view v-if="item.replyTo" class="quote" @tap="scrollToComment(item.replyTo)">
@@ -601,11 +618,11 @@
             v-model="visibility.reason"
             class="field reason hide-reason"
             :maxlength="120"
-            placeholder="选填下架说明，方便发起人修改活动"
+            placeholder="选填下架说明，方便发布者修改活动"
             :cursor-spacing="80"
             :disabled="busy || visibilityChanged"
           />
-          <view class="hint counter">仅发起人和管理员可见 · {{ visibility.reason.length }} / 120</view>
+          <view class="hint counter">仅发布者和管理员可见 · {{ visibility.reason.length }} / 120</view>
         </template>
         <view v-if="visibilityChanged && !busy" class="visibility-conflict">
           活动已更新，请关闭后核对最新内容。
@@ -628,6 +645,55 @@
             @tap="confirmVisibility"
           >
             {{ visibility.hidden ? '确认下架' : '确认恢复' }}
+          </button>
+        </view>
+      </view>
+    </view>
+    <view v-if="transfer && canEdit" class="scrim">
+      <view class="panel dialog transfer-dialog" role="dialog" aria-modal="true">
+        <view class="section-title">转让发起人</view>
+        <view class="hint disclosure">
+          转让后这场活动改由对方负责（编辑、取消、收退款都随之转移），你与活动不再有关联，想参加可重新报名。有未处理完的报名款项时无法转让。
+        </view>
+        <input
+          v-model="transfer.query"
+          class="field transfer-search"
+          :maxlength="40"
+          placeholder="按昵称搜索在册成员"
+        />
+        <view class="transfer-list">
+          <button
+            v-for="user in transferCandidates"
+            :key="user.id"
+            class="transfer-member"
+            :class="{ chosen: transfer.targetId === user.id }"
+            role="button"
+            tabindex="0"
+            :aria-pressed="transfer.targetId === user.id"
+            @tap="transfer.targetId = transfer.targetId === user.id ? '' : user.id"
+          >
+            {{ user.name }}
+          </button>
+          <text v-if="!transferCandidates.length" class="hint">未找到其他在册成员</text>
+        </view>
+        <view class="row buttons" @keydown="buttonKeydown">
+          <button
+            class="secondary dismiss-transfer"
+            role="button"
+            tabindex="0"
+            :disabled="busy"
+            @tap="transfer = null"
+          >
+            返回
+          </button>
+          <button
+            class="primary confirm-transfer"
+            role="button"
+            tabindex="0"
+            :disabled="busy || !transfer.targetId"
+            @tap="confirmTransfer"
+          >
+            确认转让
           </button>
         </view>
       </view>
@@ -923,6 +989,17 @@ function copyLocation() {
 
 // Keep the version the admin reviewed even when a background refresh replaces the entry.
 const visibility = ref<{ entryId: string; version: number; hidden: boolean; reason: string } | null>(null)
+const transfer = ref<{ query: string; targetId: string } | null>(null)
+const transferCandidates = computed(() => {
+  if (!transfer.value) return []
+  const query = transfer.value.query.trim().toLowerCase()
+  return state.members
+    .filter(
+      (user) =>
+        user.active && user.id !== state.me.id && (!query || user.name.toLowerCase().includes(query)),
+    )
+    .slice(0, 30)
+})
 const visibilityChanged = computed(() => {
   const pending = visibility.value
   return (
@@ -935,6 +1012,20 @@ const visibilityChanged = computed(() => {
 watch(canModerate, (allowed) => {
   if (!allowed) visibility.value = null
 })
+watch(canEdit, (allowed) => {
+  if (!allowed) transfer.value = null
+})
+function openTransfer() {
+  if (busy.value || !canEdit.value || transfer.value || reportTarget.value !== null) return
+  focused.value = false
+  transfer.value = { query: '', targetId: '' }
+}
+async function confirmTransfer() {
+  if (!transfer.value?.targetId || busy.value || !canEdit.value) return
+  if (await submit('transferEvent', { entryId: id.value, memberId: transfer.value.targetId }, '已转让发起人')) {
+    transfer.value = null
+  }
+}
 function openVisibility() {
   if (busy.value || !canModerate.value || visibility.value || reportTarget.value !== null) return
   focused.value = false
@@ -1553,6 +1644,47 @@ async function submitReport() {
 .visibility-dialog {
   max-height: 90vh;
   overflow-y: auto;
+}
+.transfer-dialog {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.transfer-launch {
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.transfer-event {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #d7e0da;
+  border-radius: 999px;
+  padding: 4px 12px;
+  color: #167450;
+  font-size: 13px;
+}
+.transfer-search {
+  margin-top: 10px;
+}
+.transfer-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 40vh;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+.transfer-member {
+  border: 1px solid #d7e0da;
+  border-radius: 999px;
+  padding: 4px 12px;
+  color: #167450;
+}
+.transfer-member.chosen {
+  background: #167450;
+  color: #fff;
 }
 .tools {
   gap: 3px;

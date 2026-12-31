@@ -128,7 +128,7 @@ export function checkFeeConsent(sql, event, me, input) {
       event.id,
       me.id,
     ),
-    '上次报名款项尚未处理，请联系发起人',
+    '上次报名款项尚未处理，请联系发布者',
     409,
   )
   return fee
@@ -155,8 +155,8 @@ export function releaseUnpaid(sql, event, me, input) {
     '报名状态已变化，请在活动详情确认',
     409,
   )
-  check(bill.closedAt == null, '名额已释放，请联系发起人核对款项', 409)
-  check(bill.status === 'pending', '已转账或已收款，请先联系发起人处理退款', 409)
+  check(bill.closedAt == null, '名额已释放，请联系发布者核对款项', 409)
+  check(bill.status === 'pending', '已转账或已收款，请先联系发布者处理退款', 409)
   sql.run('DELETE FROM event_payments WHERE id=?', bill.id)
 }
 
@@ -220,8 +220,8 @@ export function checkRemoval(sql, entry, now) {
   check(
     !pending,
     entry.cancelled || now >= entry.startsAt
-      ? '仍有未标记转账的报名，请发起人在收退款管理中逐笔核实后再删除'
-      : '仍有未标记转账的报名，请先取消活动，由发起人在收退款管理中逐笔核实',
+      ? '仍有未标记转账的报名，请发布者在收退款管理中逐笔核实后再删除'
+      : '仍有未标记转账的报名，请先取消活动，由发布者在收退款管理中逐笔核实',
     409,
   )
   const unresolved = sql.get(
@@ -270,7 +270,7 @@ export function handlePayment(sql, me, event, input, now, notify) {
     case 'confirmPayment':
       check(['pending', 'reported', 'reported_exit'].includes(bill.status), '这笔报名费已处理', 409)
       next = closed ? 'refund_requested' : 'paid'
-      message = '发起人已确认收到 ' + info + (closed ? '，报名已取消，请与发起人联系退款' : '')
+      message = '发布者已确认收到 ' + info + (closed ? '，报名已取消，请与发布者联系退款' : '')
       break
     case 'closeUnpaid':
       check(
@@ -279,14 +279,14 @@ export function handlePayment(sql, me, event, input, now, notify) {
         409,
       )
       next = null
-      message = '发起人核实未收到 ' + info + '，该笔报名已关闭。如已付款，请凭转账记录与发起人核对'
+      message = '发布者核实未收到 ' + info + '，该笔报名已关闭。如已付款，请凭转账记录与发布者核对'
       break
     case 'resetPayment':
       check(['reported', 'reported_exit'].includes(bill.status), '只可退回待核实的转账', 409)
       next = closed ? null : 'pending'
       message = closed
-        ? '发起人核实未收到 ' + info + '，报名已结束。如有异议，请凭转账记录与发起人核对'
-        : '发起人暂未查到 ' + info + ' 的款项，请与发起人核对'
+        ? '发布者核实未收到 ' + info + '，报名已结束。如有异议，请凭转账记录与发布者核对'
+        : '发布者暂未查到 ' + info + ' 的款项，请与发布者核对'
       break
     case 'requestRefund':
       check(
@@ -307,7 +307,7 @@ export function handlePayment(sql, me, event, input, now, notify) {
       if (bill.closedAt == null)
         sql.run('UPDATE event_payment_terms SET refundTitle=? WHERE paymentId=?', event.title, bill.id)
       next = 'refunded'
-      message = '发起人已登记线下退款 ' + info + '，请核对到账情况'
+      message = '发布者已登记线下退款 ' + info + '，请核对到账情况'
       break
     default:
       check(false, '不支持的收款操作')

@@ -422,7 +422,7 @@ export function useChat() {
         phase.value === 'offline'
           ? '网络不可用，请连接后重试'
           : kind.value === 'event'
-            ? '仅活动发起人和已报名成员可进入有效活动群'
+            ? '仅活动发布者和已报名成员可进入有效活动群'
             : '对方已离开社区或当前无法私聊'
       return
     }

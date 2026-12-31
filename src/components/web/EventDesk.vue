@@ -114,7 +114,8 @@
               <div class="participants">
                 <span v-if="item.feeFen" class="event-price">{{ priceLabel(item.feeFen) }}/人</span>
                 <div class="organizer cut">
-                  <MemberName :user="member(item.authorId)" />
+                  <span v-if="item.hostName">{{ item.hostName }}</span>
+                  <MemberName v-else :user="member(item.authorId)" />
                   <span>发起</span>
                 </div>
                 <div class="attendance">

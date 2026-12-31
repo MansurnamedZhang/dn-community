@@ -41,8 +41,8 @@ const visible = computed(() => {
       <input
         v-model="search"
         class="field event-search"
-        aria-label="搜索活动名称或发起人"
-        placeholder="搜索活动名称或发起人"
+        aria-label="搜索活动名称或发布者"
+        placeholder="搜索活动名称或发布者"
         confirm-type="search"
       />
       <view class="row event-filters">
@@ -86,7 +86,7 @@ const visible = computed(() => {
           <text>已报名 {{ item.attendeeCount ?? item.attendees.length }}/{{ item.capacity }} 人</text>
         </view>
         <view class="row event-host">
-          <text class="host-label">发起人</text>
+          <text class="host-label">发布者</text>
           <MemberName :user="member(item.authorId)" wrap />
         </view>
         <view v-if="item.hidden" class="event-reason">下架说明：{{ item.hiddenReason || '未填写' }}</view>
