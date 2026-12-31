@@ -5,7 +5,7 @@
 - POST /api/login，参数为 {demo:'member'|'admin'|'other'} 或 {invite:string,name:string}。本地演示使用虚构账号。邀请码由管理员创建，注册后保留本机会话。登录已有身份时仅发送 {invite:string}，需提供专属的一次性登录码，管理员恢复码作废原会话，成员自助设备码保留原登录。POST /api/logout 只退出当前会话。
 - 管理员可通过 invite {memberId} 为在册的受邀成员签发登录码。图片读取需要使用接口返回的完整签名链接，停用、登录码换取新身份或注销都会使旧地址失效。删除原评论后其回复保留 replyTo='deleted'，已移除原文对应的消息保留 removed=true。
 - GET /api/state 及 POST /api/action 均用 Authorization: Bearer <token>。登录成功返回 {token,state}，状态查询和除聊天、注销账号外的操作成功返回 {state,entryId?,commentId?,invite?,contact?}。错误为非 2xx 且 {error:中文信息}，会话过期 401。停用成员只能读自己的 me 及空列表。隐藏管理字段和其他人的通知。
-- POST /api/action 发送 {type,...参数}。create {kind,category,title,body,images,startsAt?,deadline?,location?,capacity?}，note 可空标题，event 可空正文，topic 标题及正文必填。最多 3 张图，每张 JPEG/PNG/WebP 的 data URL，小于 1.5MB，总 JSON 至多 7MB。活动名额按报名人数计，发起人不自动报名，截止不晚于开始。创建返回 entryId。
+- POST /api/action 发送 {type,...参数}。create {kind,category,title,body,images,startsAt?,deadline?,location?,capacity?}，note 可空标题，event 可空正文，topic 标题及正文必填。最多 3 张图，每张 JPEG/PNG/WebP 的 data URL，小于 1.5MB，总 JSON 至多 7MB。活动名额按报名人数计，发布者不自动报名，截止不晚于开始。创建返回 entryId。
 - 免费报名 `join`、取消活动 `cancel` 和删除活动 `remove` 均传 `{entryId,version}`，版本见[活动管理](#活动管理)。退出 `leave`、切换点赞 `like` 传 `{entryId}`。comment {entryId,body,replyTo?}、removeComment {commentId}、report {entryId,commentId?,reason}。
 - 资料 profile {name,bio,avatar,tags,offer,seek,keepAvatar?}，avatar 是 1 至 40 的整数，编号 1 至 10 沿用原图。完整清单见 `src/lib/avatars.ts`。未主动换头像时可传 `keepAvatar: true` 保留服务端最新的有效头像，避免覆盖其他设备上的修改。read {} 仅标记本人的站内通知已读，聊天按会话单独标记。
 - 管理员操作 announcement {text}、membership {memberId,active}、invite {} 返回一次性 invite、resolve {reportId,remove:boolean,version?}，remove 为真时移除被举报帖子或评论。管理员也可 remove/removeComment/cancel。停用会取消其发起的未开始活动并下架其橱窗。未来报名中的免费和未付款名额立即释放，已报转账及已收款的名额待核实或退款后释放。
@@ -34,21 +34,21 @@
 
 ## 活动专题与报名
 
-使用成员会话调用 `/api/action`。新建用 `createEvent`，修改用 `editEventProgram` 并携带原活动版本。沿用原有字段，增加 `program {template,endsAt,blocks,rules}`。时间均为毫秒。旧活动没有 `program`，旧版编辑已有专题时保留设置和时长，已被图文模块引用的图片按文件标识匹配。所有动作仍核对发起人、成员状态及活动可见范围。
+使用成员会话调用 `/api/action`。新建用 `createEvent`，修改用 `editEventProgram` 并携带原活动版本。沿用原有字段，增加 `program {template,endsAt,blocks,rules}`。时间均为毫秒。旧活动没有 `program`，旧版编辑已有专题时保留设置和时长，已被图文模块引用的图片按文件标识匹配。所有动作仍核对发布者、成员状态及活动可见范围。
 
 - 结构和限制见 `src/lib/model.ts` 与 `server/event-content.mjs`。图片索引从 0 开始，链接仅接受 HTTPS。交通指引的 `point` 可省略，使用 GCJ-02 经度、纬度。用户点击后，网页打开[高德单点标注](https://lbs.amap.com/api/uri-api/guide/mobile-web/point/)，小程序调用[查看位置](https://uniapp.dcloud.net.cn/api/location/open-location.html)。仅传集合点，不申请成员的当前定位。
-- `rules.mode` 为 `direct`、`review`、`invite`。可选 `opensAt` 早于报名截止。`roles` 中各身份名额总和等于容量。`roster` 为 `members` 或 `participants`，后者只对发起人和已报名者展示完整名单，其余成员读取 `attendeeCount`。受邀者 ID 列表只下发给发起人。有报名、申请或候补时锁定费用、报名方式、角色名和表单。已锁定的费用不会因成员退出而解锁。
-- `applyEvent {entryId,version,role?,answers,waitlist,agreeFeeFen?}`。每题一个字符串数组，空答案为 `[]`。无问卷时 `answers` 为 `[]`。仅在满额时提交 `waitlist:true`。有高级条件时旧版 `join` 和 Agent 直接报名都会被拒绝。发起人也要报名才占位，免本人邀请和审核。
-- `reviewEvent {entryId,version,requestId,approve}` 仅发起人操作。本人可用 `withdrawEvent` 撤回待审核或候补申请，或用 `confirmSeat` 确认收到的候补名额，两者都要求活动、版本和申请编号，付费确认另需 `agreeFeeFen`。同时校验总名额和分角色余量，已经留位的名额不能被其他报名抢占。退出、取消和收退款仍走原操作。
+- `rules.mode` 为 `direct`、`review`、`invite`。可选 `opensAt` 早于报名截止。`roles` 中各身份名额总和等于容量。`roster` 为 `members` 或 `participants`，后者只对发布者和已报名者展示完整名单，其余成员读取 `attendeeCount`。受邀者 ID 列表只下发给发布者。有报名、申请或候补时锁定费用、报名方式、角色名和表单。已锁定的费用不会因成员退出而解锁。
+- `applyEvent {entryId,version,role?,answers,waitlist,agreeFeeFen?}`。每题一个字符串数组，空答案为 `[]`。无问卷时 `answers` 为 `[]`。仅在满额时提交 `waitlist:true`。有高级条件时旧版 `join` 和 Agent 直接报名都会被拒绝。发布者也要报名才占位，免本人邀请和审核。
+- `reviewEvent {entryId,version,requestId,approve}` 仅发布者操作。本人可用 `withdrawEvent` 撤回待审核或候补申请，或用 `confirmSeat` 确认收到的候补名额，两者都要求活动、版本和申请编号，付费确认另需 `agreeFeeFen`。同时校验总名额和分角色余量，已经留位的名额不能被其他报名抢占。退出、取消和收退款仍走原操作。
 - 开始或结束时间、地点或集合点变更时，若 `admission.mine.needsReconfirm` 为真，申请人须核对新安排并提交 `reconfirmEvent {entryId,version,requestId}`。确认前暂停审核、自动留位与席位确认，允许撤回。确认后仍须完成原有审核、候补及付费确认流程。
-- `admission` 包含本人资格、成团情况和角色计数。本人仅查看 `mine`，发起人另有 `requests`。状态为待审核 `pending`、排队 `waiting`、留位 `offered`、已报名 `joined`、未通过 `rejected` 或已过期 `expired`。留位到期时间取 15 分钟和截止时间的较早者。下架暂停补位，恢复后重算。仅正式报名写入成员表、加入群聊和建立付费记录。已报转账待核实或已收款待退时仍按原规则占位。停用或取消时未申报的名额立即释放，原账单保留待核。
+- `admission` 包含本人资格、成团情况和角色计数。本人仅查看 `mine`，发布者另有 `requests`。状态为待审核 `pending`、排队 `waiting`、留位 `offered`、已报名 `joined`、未通过 `rejected` 或已过期 `expired`。留位到期时间取 15 分钟和截止时间的较早者。下架暂停补位，恢复后重算。仅正式报名写入成员表、加入群聊和建立付费记录。已报转账待核实或已收款待退时仍按原规则占位。停用或取消时未申报的名额立即释放，原账单保留待核。
 
 ## 活动管理
 
-- `editEvent {entryId,version,title,body,category,location,startsAt,deadline,capacity,images?,feeFen?,payNote?}` 仅发起人可用，修改原记录。开始或取消后不能再编辑。可沿用已经过去的原报名截止时间，新截止时间须在未来且不晚于开始。容量至少为当前占位数，含等待退款的席位。图片可保留该活动已有的本人签名原图或上传新图，省略时保留原列表。
-- `setEventHidden {entryId,version,hidden,reason?}` 仅在册管理员可用。下架说明最多 120 字，仅发起人和管理员可见。下架与恢复均保留活动编号、群聊、原报名和账单。下架期间修改不会自动恢复。已取消的活动不能恢复上架。
-- 快照中 `eventVersion` 缺省为 0，每次实际编辑或切换展示状态递增。将快照中的 `eventVersion` 作为 `version` 传入。编辑和上下架必须提供版本。报名、取消、删除活动以及通过举报移除活动时，省略版本按 0 处理。版本过期返回 409，请重新读取并确认最新安排。修改后 `editedAt` 为毫秒时间，`hidden` 表示暂停展示，`hiddenReason` 保存整改说明。首次报名后发起人可见 `feeLocked`，费用与收款说明锁定。即使所有人都已退出或退款，服务端也会保留锁定状态。
-- 下架后仅在册管理员、发起人、仍占位的报名人和有待结算款项的本人可见详情。退出后不再提供活动图片和公开讨论。已完成退款的人通过个人快照 `eventRefunds` 查看自己的退款摘要。活动恢复后可在原报名记录中查看。
+- `editEvent {entryId,version,title,body,category,location,startsAt,deadline,capacity,images?,feeFen?,payNote?}` 仅发布者可用，修改原记录。开始或取消后不能再编辑。可沿用已经过去的原报名截止时间，新截止时间须在未来且不晚于开始。容量至少为当前占位数，含等待退款的席位。图片可保留该活动已有的本人签名原图或上传新图，省略时保留原列表。
+- `setEventHidden {entryId,version,hidden,reason?}` 仅在册管理员可用。下架说明最多 120 字，仅发布者和管理员可见。下架与恢复均保留活动编号、群聊、原报名和账单。下架期间修改不会自动恢复。已取消的活动不能恢复上架。
+- 快照中 `eventVersion` 缺省为 0，每次实际编辑或切换展示状态递增。将快照中的 `eventVersion` 作为 `version` 传入。编辑和上下架必须提供版本。报名、取消、删除活动以及通过举报移除活动时，省略版本按 0 处理。版本过期返回 409，请重新读取并确认最新安排。修改后 `editedAt` 为毫秒时间，`hidden` 表示暂停展示，`hiddenReason` 保存整改说明。首次报名后发布者可见 `feeLocked`，费用与收款说明锁定。即使所有人都已退出或退款，服务端也会保留锁定状态。
+- 下架后仅在册管理员、发布者、仍占位的报名人和有待结算款项的本人可见详情。退出后不再提供活动图片和公开讨论。已完成退款的人通过个人快照 `eventRefunds` 查看自己的退款摘要。活动恢复后可在原报名记录中查看。
 
 ## 话题
 
@@ -87,7 +87,7 @@
 
 `state.chats` 仅列出本人可访问的会话摘要，包括最近一条可见消息的前 72 个字符、未读数 `unread`、人数 `memberCount` 和最近一次微信交换状态变动的序号 `exchangeVersion`。消息序号是会话内递增的整数。
 
-- `list` 返回 `{messages,hasMore,memberIds,since,joinVersion,lastId,exchange?}`。默认取最近 30 条，按序号升序排列。用 `before` 向前翻页或用 `after` 补读新消息，两者互斥且不含边界。发起人的群权限和历史不受本人报名或退报影响。其他报名者只能读取本次入群时的 `since` 之后的消息。重新报名会更新 `joinVersion`，客户端据此清除旧消息和草稿。
+- `list` 返回 `{messages,hasMore,memberIds,since,joinVersion,lastId,exchange?}`。默认取最近 30 条，按序号升序排列。用 `before` 向前翻页或用 `after` 补读新消息，两者互斥且不含边界。发布者的群权限和历史不受本人报名或退报影响。其他报名者只能读取本次入群时的 `since` 之后的消息。重新报名会更新 `joinVersion`，客户端据此清除旧消息和草稿。
 - `send` 传 `body` 和 `clientId`。群聊发送时带上当前会话的 `joinVersion`，服务器拒绝延迟到重新入群后才送达的旧版本消息（409）。为兼容早期客户端，未携带版本的请求仍按当前成员资格校验。正文最多 1000 字，标识限 8 至 80 位英文字母、数字、短横线或下划线。同一发送者在同一会话重试时复用标识和正文，返回原消息的 `id`。改用不同正文或复用入群前的标识会返回 409。
 - 0.7.10 起，`send` 可传 `echo: true`，返回 `{id,message}`，供发送端用服务器确认的消息替换本地气泡。未开启时仍返回 `{id}`。每次主动发送都生成新的 `clientId`，包括连续发送相同的文字或表情。点感叹号重试时复用原标识。
 - `list` 传 `echo: true` 时只为本人发送的文字和表情附上 `clientId`。可同时传 `pendingIds`（最多 50 个客户端标识），用返回的 `matchedIds` 核对回执丢失的消息。匹配范围限本人、当前会话及本次入群后可访问的记录，可以跨页匹配。已被移除的消息只用于核对标识，原文不会恢复。
@@ -115,14 +115,14 @@
 
 ## 线下收款
 
-- 发布活动可附加 `feeFen`（人民币分，0 或省略为免费，最高 99999999）。收费必填 `payNote`，最多 200 字。仅发起人与尚有报名及有效账单的成员可读。发起人可见全部 `payments`，其他成员仅可见本人最近一笔。
+- 发布活动可附加 `feeFen`（人民币分，0 或省略为免费，最高 99999999）。收费必填 `payNote`，最多 200 字。仅发布者与尚有报名及有效账单的成员可读。发布者可见全部 `payments`，其他成员仅可见本人最近一笔。
 - 付费报名传 `join {entryId,version,agreeFeeFen}`，金额必须与活动一致。报名产生一笔 `pending` 记录并占位。活动开始前，未付款成员可用 `leave {entryId,paymentId,expectedUpdatedAt}` 退出。后续核款操作须从最新记录取得 `paymentId, expectedStatus, expectedUpdatedAt`，通常还需 `entryId`。下架后通过个人凭据补报时可省略 `entryId`。状态或版本冲突返回 409，重新核对后再提交。
-- 成员 `reportPayment` 标记已转账（`reported`），发起人 `confirmPayment` 确认收款（`paid`）或 `resetPayment` 标记未到账。线下收款可直接从待付款确认。
+- 成员 `reportPayment` 标记已转账（`reported`），发布者 `confirmPayment` 确认收款（`paid`）或 `resetPayment` 标记未到账。线下收款可直接从待付款确认。
 - 每笔报名的 `payments[].refundUntil` 是退款申请截止时间，单位为毫秒。报名时取该场活动的开始时间。改期时，待付款、已标记转账和已收款记录只延长到更晚的开始时间。退出后重新报名会生成独立的截止时间。
-- 服务端时间小于 `refundUntil` 时，已标记转账或已收款的成员均可用 `requestRefund` 申请退出。系统在 `exitRequestedAt` 记录申请时间。已收款转为 `refund_requested`，待核实转账转为 `reported_exit`。后者即使在截止后确认到账，也会转为待退款。线下退清并 `confirmRefund` 后释放名额（`refunded`）。核实未到账时，发起人可用 `resetPayment` 结束待核实的退出。
-- 活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。下架后再取消时，失去查看权限的待付款成员收到不带活动链接的通知。普通退款在 `eventRefunds` 显示确认退款当时的标题。已释放的未标记账单在首次释放时把活动名固定到 `event_payment_release_titles`，后续补报、核款、通知和退款摘要均沿用该名称。没有可信标题的历史脱链账单和已退款记录使用通用名称。从 0.7.5 起，发起人发给付款人的结果通知在生成时标明来源。活动删除后，通知保留发送时的名称和金额，失效的活动链接移除。无法确认标题来源的旧通知失去关联后仍显示通用名称，原始通知、金额及操作时间不改写。
+- 服务端时间小于 `refundUntil` 时，已标记转账或已收款的成员均可用 `requestRefund` 申请退出。系统在 `exitRequestedAt` 记录申请时间。已收款转为 `refund_requested`，待核实转账转为 `reported_exit`。后者即使在截止后确认到账，也会转为待退款。线下退清并 `confirmRefund` 后释放名额（`refunded`）。核实未到账时，发布者可用 `resetPayment` 结束待核实的退出。
+- 活动取消或成员停用时，已报转账进入 `reported_exit`，确认收款后仍须退款，核实未收款后直接释放。下架后再取消时，失去查看权限的待付款成员收到不带活动链接的通知。普通退款在 `eventRefunds` 显示确认退款当时的标题。已释放的未标记账单在首次释放时把活动名固定到 `event_payment_release_titles`，后续补报、核款、通知和退款摘要均沿用该名称。没有可信标题的历史脱链账单和已退款记录使用通用名称。从 0.7.5 起，发布者发给付款人的结果通知在生成时标明来源。活动删除后，通知保留发送时的名称和金额，失效的活动链接移除。无法确认标题来源的旧通知失去关联后仍显示通用名称，原始通知、金额及操作时间不改写。
 - 活动取消或报名人停用时，未标记转账的报名不再占位，返回 `cancelled_pending` 和 `closedAt`。成员可用 `reportPayment` 补报并转为 `reported_exit`。已失去下架活动详情权限的成员，可通过 `closedPayments` 中的本人凭据补报，不能据此重新入群或查看活动。
-- 仅发起人可用 `closeUnpaid` 核实未收款，适用于取消或停用后已释放的未标记记录，或活动已开始且仍占位的未标记记录。核实关闭后不能再次补报。仍有未确认的待付款记录（含发起人自报名）、仍在退款申请期内的已收款记录，或存在待核实、待退款的款项时，直接删除和通过举报移除活动都会被拒绝。补报不会重新占位，核清前禁止双方注销和付款人重复报名。
+- 仅发布者可用 `closeUnpaid` 核实未收款，适用于取消或停用后已释放的未标记记录，或活动已开始且仍占位的未标记记录。核实关闭后不能再次补报。仍有未确认的待付款记录（含发布者自报名）、仍在退款申请期内的已收款记录，或存在待核实、待退款的款项时，直接删除和通过举报移除活动都会被拒绝。补报不会重新占位，核清前禁止双方注销和付款人重复报名。
 
 ## 小橱窗
 

@@ -36,7 +36,7 @@ runInNewContext(read('lib/money.js'), { exports: money })
 function checkPaidDetail(store, entry, hostActive) {
   const markup = read('pages/detail.wxml')
   const paid = markup.match(/<paid-event\b[^>]*\bwx:if="{{(\w+)}}"/)?.[1]
-  const warning = markup.match(/<view wx:if="{{(\w+)}}"[^>]*>\s*发起人账号已停用/)?.[1]
+  const warning = markup.match(/<view wx:if="{{(\w+)}}"[^>]*>\s*发布者账号已停用/)?.[1]
   assert.ok(paid && warning, 'paid event and inactive host notice bindings')
   let load, page
   const vendor = {

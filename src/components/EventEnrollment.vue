@@ -185,7 +185,7 @@ function register(type: 'applyEvent' | 'confirmSeat', fields: Record<string, unk
     { ...fields, agreeFeeFen: fee.value },
     success,
     (type === 'confirmSeat' ? '确认候补名额' : label.value) + ' · ' + price,
-    '我同意每人支付 ' + price + '。报名成功后再按收款说明转账或线下付款，由发起人确认，平台不会扣款。',
+    '我同意每人支付 ' + price + '。报名成功后再按收款说明转账或线下付款，由发布者确认，平台不会扣款。',
   )
 }
 
@@ -264,7 +264,7 @@ function review(request: EventRequest, approve: boolean) {
         <view class="fill" :style="{ width: Math.min(100, (count * 100) / rules.minimum) + '%' }" />
       </view>
       <view v-if="needed && closed && !entry.hidden" class="notice">
-        {{ owner ? '截止未成团，请决定是否继续并通知参与者。' : '未达到成团人数，请留意发起人的通知。' }}
+        {{ owner ? '截止未成团，请决定是否继续并通知参与者。' : '未达到成团人数，请留意发布者的通知。' }}
       </view>
     </view>
     <view v-if="conflicts.length" class="notice event-conflict" role="alert">
@@ -383,7 +383,7 @@ function review(request: EventRequest, approve: boolean) {
       <view v-else-if="closed" class="sub">{{ entry.hidden ? '活动已下架' : '报名已截止' }}</view>
       <view v-else-if="inviteOnly" class="sub">本场仅限受邀成员报名</view>
       <view v-else-if="early" class="state-label">{{ eventTime(rules.opensAt || 0) }} 开放报名</view>
-      <view v-else-if="paymentOpen" class="sub">请先联系发起人处理上一笔款项。</view>
+      <view v-else-if="paymentOpen" class="sub">请先联系发布者处理上一笔款项。</view>
       <view v-else-if="showForm" class="signup-form">
         <view
           v-if="
@@ -394,12 +394,12 @@ function review(request: EventRequest, approve: boolean) {
           {{ mine.status === 'rejected' ? '上次申请未通过' : '上次申请已过期' }}，可重新报名。
         </view>
         <view v-if="rules.mode === 'invite'" class="sub">
-          {{ owner ? '你是本场发起人，可直接报名。' : '你已受邀，可直接报名。' }}
+          {{ owner ? '你是本场发布者，可直接报名。' : '你已受邀，可直接报名。' }}
         </view>
         <view v-if="reviewMode" class="sub">
           通过审核后才占名额。{{ rules.waitlist ? '审核通过时若满员，将加入候补。' : '' }}
         </view>
-        <view v-if="rules.questions.length" class="sub">答卷仅你和发起人可见</view>
+        <view v-if="rules.questions.length" class="sub">答卷仅你和发布者可见</view>
         <view v-for="(q, i) in rules.questions" :key="i" class="answer-row">
           <view class="strong">
             {{ i + 1 }}. {{ q.label }}

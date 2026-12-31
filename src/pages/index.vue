@@ -106,7 +106,7 @@
           <input
             v-model="query"
             class="query"
-            placeholder="搜索活动、话题、评论、橱窗或发起人"
+            placeholder="搜索活动、话题、评论、橱窗或发布者"
             focus
             confirm-type="search"
           />

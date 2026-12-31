@@ -89,7 +89,7 @@ function updateFee(sql, event, input, occupied) {
 
 export function transferEvent(sql, actor, event, input, now, notify) {
   check(event.kind === 'event', '请选择活动')
-  check(actor.id === event.authorId || actor.role === 'admin', '只有发起人可以转让活动', 403)
+  check(actor.id === event.authorId || actor.role === 'admin', '只有发布者可以转让活动', 403)
   check(!event.cancelled && event.startsAt > now, '已取消或已开始的活动不能转让', 409)
   const targetId = text(input.memberId, '成员编号', 80)
   check(targetId !== actor.id, '不能转让给自己')
@@ -113,7 +113,7 @@ export function transferEvent(sql, actor, event, input, now, notify) {
 
 export function editEvent(sql, actor, event, input, now, notify) {
   check(event.kind === 'event' && (input.kind === undefined || input.kind === 'event'), '请选择活动')
-  check(actor.id === event.authorId, '只有发起人可以修改活动', 403)
+  check(actor.id === event.authorId, '只有发布者可以修改活动', 403)
   check(!event.cancelled && event.startsAt > now, '已取消或已开始的活动不能修改', 409)
   checkEventVersion(event, input.version)
   check(categories.includes(input.category), '请选择有效分类')
@@ -189,7 +189,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
       "SELECT id FROM members WHERE role='admin' AND active=1 AND id<>?",
       actor.id,
     ))
-      notify(sql, id, '已下架活动「' + title + '」已由发起人修改，请复核', event.id)
+      notify(sql, id, '已下架活动「' + title + '」已由发布者修改，请复核', event.id)
   }
 }
 

@@ -51,7 +51,7 @@
               >{{ member(entry.createdBy).name || '已离开成员' }} 创建</text>
             </view>
             <view class="hint entry-time">
-              <text>{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
+              <text>{{ isEvent && !entry.hostName ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
               <text v-if="isEvent && entry.editedAt" class="updated">
                 更新于 {{ timeAgo(entry.editedAt) }}
               </text>
@@ -334,7 +334,7 @@
         v-if="entry.program?.rules.roster === 'participants' && !joined && !mine && !attendees.length"
         class="hint deadline"
       >
-        仅发起人和已报名成员可见名单
+        仅发布者和已报名成员可见名单
       </view>
       <button
         v-if="group"
@@ -363,7 +363,7 @@
       </view>
       <EventEnrollment v-if="entry.program" :entry="entry" :busy="busy" @submit="submit" />
       <view v-if="isPaid && !author.active && entry.payments?.length" class="event-hidden" role="status">
-        发起人账号已停用。请保留转账凭证，联系管理员协助核对。发起人恢复账号后可处理账单。
+        发布者账号已停用。请保留转账凭证，联系管理员协助核对。发布者恢复账号后可处理账单。
       </view>
       <PaidEvent
         v-if="isPaid"
@@ -467,7 +467,7 @@
                 : replyTo
                   ? '写下你的回复…'
                   : isEvent
-                    ? '想问问发起人，或和大家聊聊…'
+                    ? '想问问发布者，或和大家聊聊…'
                     : '写下你的评论…'
             "
           />
@@ -553,7 +553,7 @@
         <view class="content">
           <view class="row byline" @tap="person(item.authorId)">
             <view class="name"><MemberName :user="member(item.authorId)" /></view>
-            <text v-if="item.authorId === entry.authorId" class="tag">{{ isEvent ? '发起人' : '作者' }}</text>
+            <text v-if="item.authorId === entry.authorId" class="tag">{{ isEvent ? '发布者' : '作者' }}</text>
             <text v-if="accepted?.id === item.id" class="tag accepted-mark">已采纳</text>
           </view>
           <view v-if="item.replyTo" class="quote" @tap="scrollToComment(item.replyTo)">
@@ -618,11 +618,11 @@
             v-model="visibility.reason"
             class="field reason hide-reason"
             :maxlength="120"
-            placeholder="选填下架说明，方便发起人修改活动"
+            placeholder="选填下架说明，方便发布者修改活动"
             :cursor-spacing="80"
             :disabled="busy || visibilityChanged"
           />
-          <view class="hint counter">仅发起人和管理员可见 · {{ visibility.reason.length }} / 120</view>
+          <view class="hint counter">仅发布者和管理员可见 · {{ visibility.reason.length }} / 120</view>
         </template>
         <view v-if="visibilityChanged && !busy" class="visibility-conflict">
           活动已更新，请关闭后核对最新内容。

@@ -19,7 +19,7 @@ type Question = EventRules['questions'][number]
 type Role = EventRules['roles'][number]
 const modes = [
   { id: 'direct', label: '直接报名' },
-  { id: 'review', label: '发起人审核' },
+  { id: 'review', label: '发布者审核' },
   { id: 'invite', label: '仅限邀请' },
 ] as const
 const kinds = [

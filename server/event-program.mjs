@@ -245,7 +245,7 @@ export function handleEnrollment(sql, actor, event, input, now) {
       if (request.status === 'pending')
         notice(sql, event.authorId, event, actor.name + ' 已确认新安排，请审核报名申请', now, actor.id)
     } else if (type === 'reviewEvent') {
-      check(actor.id === event.authorId, '仅发起人可以审核', 403)
+      check(actor.id === event.authorId, '仅发布者可以审核', 403)
       check(typeof input.approve === 'boolean', '请选择审核结果')
       check(rules.mode === 'review' && request.status === 'pending', '该申请已处理', 409)
       check(!request.required, '请等待申请人重新确认活动安排', 409)

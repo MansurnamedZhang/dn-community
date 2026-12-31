@@ -326,8 +326,8 @@ for (const removal of ['发起人删除', '管理员处理举报移除']) {
     host.call('confirmRefund', payment(host, entryId))
     const receipts = guest.notices(entryId).filter((n) => n.text.includes('¥19.90'))
     assert.equal(receipts.length, 2)
-    assert.ok(receipts.some((n) => n.text === '发起人已确认收到 「周末读书会」¥19.90'))
-    assert.ok(receipts.some((n) => n.text === '发起人已登记线下退款 「改期读书会」¥19.90，请核对到账情况'))
+    assert.ok(receipts.some((n) => n.text === '发布者已确认收到 「周末读书会」¥19.90'))
+    assert.ok(receipts.some((n) => n.text === '发布者已登记线下退款 「改期读书会」¥19.90，请核对到账情况'))
     if (removal === '发起人删除') {
       host.call('remove', { entryId, version: 1 })
     } else {
@@ -353,7 +353,7 @@ test('活动删除后，暂未查到款项的旧通知仅隐藏标题，新通�
   guest.call('join', { entryId, agreeFeeFen: price.feeFen })
   guest.call('reportPayment', payment(guest, entryId))
   host.call('resetPayment', payment(guest, entryId))
-  const text = `发起人暂未查到 「${title}」¥19.90 的款项，请与发起人核对`
+  const text = `发布者暂未查到 「${title}」¥19.90 的款项，请与发布者核对`
   const current = guest.notices(entryId).find((n) => n.text === text)
   assert.ok(current)
   db.run(
@@ -374,7 +374,7 @@ test('活动删除后，暂未查到款项的旧通知仅隐藏标题，新通�
     assert.equal(notice.entryId, undefined)
   }
   assert.equal(receipt.text, text)
-  assert.equal(legacy.text, '发起人暂未查到 「已释放名额的活动」¥19.90 的款项，请与发起人核对')
+  assert.equal(legacy.text, '发布者暂未查到 「已释放名额的活动」¥19.90 的款项，请与发布者核对')
   assert.equal(db.get("SELECT text FROM notices WHERE id='legacy-reset'").text, text)
 })
 

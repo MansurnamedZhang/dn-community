@@ -69,7 +69,7 @@ export const operations = [
     'events:create',
     'POST',
     '/events',
-    '以当前成员身份发起活动。开始时间须在未来，报名截止时间默认为开始时间，且不能晚于开始时间。',
+    '以当前成员身份发布活动，可带 hostName 代他人发布。开始时间须在未来，报名截止时间默认为开始时间，且不能晚于开始时间。',
     {
       title,
       startsAt: time,

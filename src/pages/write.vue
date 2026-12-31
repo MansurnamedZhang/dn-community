@@ -562,7 +562,7 @@
         <view v-if="editingEvent" class="hint event-occupied">
           已占用 {{ occupied }} 个名额，可设 {{ Math.max(1, occupied) }}–500 人。
         </view>
-        <view v-else class="hint">可设 1–500 人。发起人如要参加，发布后也需报名。</view>
+        <view v-else class="hint">可设 1–500 人。发布者如要参加，发布后也需报名。</view>
       </view>
       <view v-if="kind === 'event' || kind === 'listing'" class="panel pricing">
         <view class="section-title">{{ kind === 'event' ? '活动费用' : '价格与联系' }}</view>
@@ -618,11 +618,11 @@
             :disabled="feeLocked"
             class="field pay-note"
             :maxlength="200"
-            placeholder="例如，活动当天到场后微信转账给发起人"
+            placeholder="例如，活动当天到场后微信转账给发布者"
             :cursor-spacing="48"
           />
           <view class="hint privacy">
-            说明仅向报名成功的成员展示。发起人自行通过微信转账或线下收款，社区不扣款。
+            说明仅向报名成功的成员展示。发布者自行通过微信转账或线下收款，社区不扣款。
           </view>
         </template>
         <template v-if="kind === 'listing'">
@@ -931,7 +931,7 @@ const unavailableMessage = computed(() => {
   if (copyId.value !== null) return '只能复用本人发布的活动'
   if (!isEdit.value) return '当前无法发布'
   if (kind.value === 'listing') return '该橱窗内容不存在或无权编辑'
-  return '仅发起人可编辑尚未开始且未取消的活动'
+  return '仅发布者可编辑尚未开始且未取消的活动'
 })
 const editingEvent = computed(() => {
   if (!editId.value || kind.value !== 'event' || !state.me.active) return

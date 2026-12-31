@@ -63,7 +63,7 @@ async function reportClosed(bill: ClosedPayment) {
       '补报已转账？',
       '仅在已向「' +
         bill.title +
-        '」发起人支付 ' +
+        '」发布者支付 ' +
         priceLabel(bill.feeFen) +
         ' 时确认。平台不会扣款，也不会恢复报名。',
     )
@@ -73,7 +73,7 @@ async function reportClosed(bill: ClosedPayment) {
       expectedStatus: bill.status,
       expectedUpdatedAt: bill.updatedAt,
     })
-    if (result && owner === state.me.id) toast('已补报，等待发起人核实')
+    if (result && owner === state.me.id) toast('已补报，等待发布者核实')
   } finally {
     reporting.value = ''
   }
@@ -92,7 +92,7 @@ const groups = computed(() => {
           item.payments?.some((p) => p.memberId === id),
       ),
     },
-    { label: '我发起的', empty: '还没有发起活动', items: events.filter((item) => item.authorId === id) },
+    { label: '我发布的', empty: '还没有发布过活动', items: events.filter((item) => item.authorId === id) },
     {
       label: '我的帖子',
       empty: '还没有发布帖子',
@@ -238,16 +238,16 @@ async function signOut() {
           <view class="receipt-title">{{ bill.title }}</view>
           <view class="hint">名额已释放 · {{ eventTime(bill.closedAt) }}</view>
           <view v-if="bill.hostInactive" class="receipt-help">
-            发起人账号已停用。请保留转账凭证，联系管理员协助核对。发起人恢复账号后可处理账单。
+            发布者账号已停用。请保留转账凭证，联系管理员协助核对。发布者恢复账号后可处理账单。
           </view>
           <view v-if="bill.status === 'cancelled_pending'" class="receipt-help">
-            如已付款，请补报转账。未付款请勿再付，联系发起人核实未收款。账单核清后才能注销。
+            如已付款，请补报转账。未付款请勿再付，联系发布者核实未收款。账单核清后才能注销。
           </view>
           <view v-else class="receipt-help">
             {{
               bill.status === 'reported_exit'
-                ? '已补报，请等待发起人核实，无需重复付款。'
-                : '发起人已确认收款，请留意线下退款。'
+                ? '已补报，请等待发布者核实，无需重复付款。'
+                : '发布者已确认收款，请留意线下退款。'
             }}
           </view>
           <button
