@@ -10,6 +10,7 @@ const title = '周末手工装订体验课'
 const updated = '周末手工装订课 · 线装本'
 const location = '二楼手作教室'
 const newLocation = '一楼共享工坊'
+const hostDisplay = '青瓷工作室'
 const payNote = '现场向发起人支付材料费'
 const reason = '请核实教室变更并补充新的集合地点'
 let browser, site, stage
@@ -106,6 +107,7 @@ async function exercise() {
   await h.locator('.headline input').fill(title)
   await h.locator('.body textarea').fill('一起装订一本手账，报名费含材料。')
   await place.fill(location)
+  await h.locator('.event-host input').fill(hostDisplay)
   await h.locator('.quota input').fill('8')
   await h.locator('.fee-paid').click()
   await h.locator('.fee-input input').fill('25')
@@ -119,6 +121,10 @@ async function exercise() {
   const payment = event(joined.state).payments[0]
   assert.equal(payment.status, 'pending')
   await h.locator('.schedule .fact').filter({ hasText: '已报名 1 / 8 人' }).waitFor()
+  assert.equal(event(await snapshot(reader)).hostName, hostDisplay)
+  await h.locator('.detail .author .name').filter({ hasText: hostDisplay }).waitFor()
+  await h.locator('.detail .author .tag').filter({ hasText: '代发' }).waitFor()
+  await capture(h, '1366-host', '.detail .author', '.detail .author')
 
   stage = 'admin search and filter at 320px'
   await a.locator('.nav-item').filter({ hasText: '我的' }).click()
@@ -189,6 +195,7 @@ async function exercise() {
   assert.ok(await h.locator('.fee-input input').isDisabled())
   assert.ok(await h.locator('.pay-note textarea').isDisabled())
   assert.equal(await place.inputValue(), location)
+  assert.equal(await h.locator('.event-host input').inputValue(), hostDisplay)
   assert.equal(await h.locator('.quota input').inputValue(), '8')
   await h.locator('.headline input').fill(updated)
   await place.fill(newLocation)
@@ -197,6 +204,7 @@ async function exercise() {
   const edited = event((await submit(h, '.composer .publish', 'editEventProgram')).state)
   assert.equal(edited.title, updated)
   assert.equal(edited.location, newLocation)
+  assert.equal(edited.hostName, hostDisplay)
   assert.equal(edited.capacity, 12)
   assert.equal(edited.feeFen, 2500)
   assert.equal(edited.payNote, payNote)

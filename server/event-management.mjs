@@ -95,7 +95,8 @@ export function editEvent(sql, actor, event, input, now, notify) {
   check(categories.includes(input.category), '请选择有效分类')
   const title = text(input.title, '标题', 60)
   const body = text(input.body, '正文', 2000, false)
-  const { startsAt, deadline, location, capacity } = eventFields(input, now, event.deadline)
+  const { startsAt, deadline, location, capacity, hostName } = eventFields(input, now, event.deadline)
+  const nextHost = hostName === undefined ? (event.hostName ?? null) : hostName
   const users = participants(sql, event.id)
   check(capacity >= users.length, '名额不能少于当前已报名人数', 409)
   const photos =
@@ -119,6 +120,8 @@ export function editEvent(sql, actor, event, input, now, notify) {
   if (location !== event.location) changes.push('地点改为' + location)
   if (deadline !== event.deadline) changes.push('报名截止改为 ' + when(deadline))
   if (capacity !== event.capacity) changes.push('名额改为 ' + capacity + ' 人')
+  if (nextHost !== (event.hostName ?? null))
+    changes.push(nextHost ? '发起人改为 ' + nextHost : '代发发起人已清空')
   if (title !== event.title) changes.push('原名「' + event.title + '」')
   if (body !== event.body || input.category !== event.category || photos.paths !== event.images)
     changes.push('活动详情有更新')
@@ -126,7 +129,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
   if (!changes.length) return
   if (startsAt > event.startsAt) extendRefundDeadlines(sql, event.id, startsAt)
   sql.run(
-    `UPDATE entries SET title=?,category=?,body=?,images=?,startsAt=?,deadline=?,location=?,capacity=?
+    `UPDATE entries SET title=?,category=?,body=?,images=?,startsAt=?,deadline=?,location=?,capacity=?,hostName=?
      WHERE id=?`,
     title,
     input.category,
@@ -136,6 +139,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
     deadline,
     location,
     capacity,
+    nextHost,
     event.id,
   )
   for (const url of photos.removed) {

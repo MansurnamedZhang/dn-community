@@ -4,6 +4,7 @@ export type EventDraft = {
   title: string
   body: string
   location: string
+  hostName?: string
   category: string
   capacity: string
   fee: string

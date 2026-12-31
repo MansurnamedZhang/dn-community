@@ -74,6 +74,7 @@ export const operations = [
       title,
       startsAt: time,
       location: string(80, '活动地点'),
+      hostName: string(40, '真实发起人姓名，代他人发布时填写'),
       body,
       images,
       capacity: { type: 'integer', minimum: 1, maximum: 500, default: 12 },

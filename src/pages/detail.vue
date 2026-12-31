@@ -39,7 +39,13 @@
         <view class="row author" @tap="person(entry.authorId)">
           <Avatar :user="member(entry.authorId)" :size="78" />
           <view class="identity">
-            <view class="name"><MemberName :user="member(entry.authorId)" /></view>
+            <view class="name">
+              <template v-if="isEvent && entry.hostName">
+                {{ entry.hostName }}
+                <text class="tag">{{ member(entry.authorId).name }} 代发</text>
+              </template>
+              <MemberName v-else :user="member(entry.authorId)" />
+            </view>
             <view class="hint entry-time">
               <text>{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
               <text v-if="isEvent && entry.editedAt" class="updated">

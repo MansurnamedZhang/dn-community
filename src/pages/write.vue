@@ -534,6 +534,13 @@
           :maxlength="80"
           placeholder="集合地点或线上会议方式"
         />
+        <input
+          v-model="hostName"
+          class="field event-host"
+          :maxlength="40"
+          placeholder="真实发起人（选填，代他人发布时填写）"
+        />
+        <view class="hint">代他人发布时填真实发起人，留空则显示你本人。</view>
         <view class="between capacity">
           <view class="row label">
             <DnIcon name="users" color="green" :size="32" />
@@ -1015,6 +1022,7 @@ watch(editing, (item) => {
     if (item.program) program.value = copyProgram(item.program)
     else program.value.endsAt = start + defaultDuration
     location.value = item.location || ''
+    hostName.value = item.hostName || ''
     capacity.value = String(item.capacity ?? '')
     Object.assign(feeDraft, eventPricing(item))
     images.push(...eventPhotoDraft(item))
@@ -1309,6 +1317,7 @@ const sameDeadline = ref(true)
 const endDay = ref('')
 const endTime = ref('')
 const location = ref('')
+const hostName = ref('')
 const capacity = ref('8')
 
 const defaultDuration = 7200000
@@ -1513,6 +1522,7 @@ function snapshot(template = false): EventDraft {
       title: title.value,
       body: body.value,
       location: location.value,
+      hostName: hostName.value,
       category: category.value,
       capacity: String(capacity.value),
       startsAt: startMs.value,
@@ -1529,6 +1539,7 @@ function fillDraft(data: EventDraft, template = false) {
   title.value = data.title
   body.value = data.body
   location.value = data.location
+  hostName.value = data.hostName || ''
   category.value = data.category
   capacity.value = data.capacity
   const next = copyProgram(data.program)
@@ -1979,7 +1990,13 @@ async function publish() {
       action = isEdit.value ? 'editEventProgram' : 'createEvent'
       Object.assign(post, { program: data })
     }
-    Object.assign(post, { startsAt, deadline, location: location.value.trim(), capacity: count })
+    Object.assign(post, {
+      startsAt,
+      deadline,
+      location: location.value.trim(),
+      hostName: hostName.value.trim(),
+      capacity: count,
+    })
     if (!feeLocked.value && feeDraft.paid) {
       const feeFen = parseFen(String(feeDraft.fee))
       if (!feeFen) return toast('费用须为 0.01–999999.99 元，最多两位小数')

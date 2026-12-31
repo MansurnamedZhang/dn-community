@@ -58,7 +58,8 @@ export const schema = `
     kind TEXT NOT NULL CHECK(kind IN ('event','topic','note')),
     category TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
     createdAt INTEGER NOT NULL, images TEXT NOT NULL,
-    startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER
+    startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER,
+    hostName TEXT
   );
   ${topicSchema}
   ${videoSchema}
@@ -139,7 +140,7 @@ export function insertMember(sql, user) {
 
 export function insertEntry(sql, entry) {
   sql.run(
-    'INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     entry.id,
     entry.authorId,
     entry.kind,
@@ -153,6 +154,7 @@ export function insertEntry(sql, entry) {
     entry.location ?? null,
     entry.capacity ?? null,
     entry.kind === 'event' ? Number(!!entry.cancelled) : null,
+    entry.hostName ?? null,
   )
   for (const userId of entry.likes) sql.run('INSERT INTO likes VALUES(?,?)', entry.id, userId)
   for (const userId of entry.attendees) sql.run('INSERT INTO attendees VALUES(?,?)', entry.id, userId)
