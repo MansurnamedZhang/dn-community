@@ -79,6 +79,11 @@ export const schema = `
     entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     userId TEXT NOT NULL REFERENCES members, PRIMARY KEY(entryId, userId)
   );
+  CREATE TABLE IF NOT EXISTS event_transfers (
+    entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
+    fromId TEXT NOT NULL, toId TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY(entryId, at)
+  );
   ${chatSchema}
   ${eventControlSchema}
   ${programSchema}
@@ -245,6 +250,10 @@ export function snapshot(sql, current, sessionHash) {
   attachTopics(sql, byId)
   attachVideos(sql, byId, session)
   attachEngagement(sql, byId, me.id)
+  for (const { entryId, fromId } of sql.all('SELECT entryId,fromId FROM event_transfers ORDER BY rowid')) {
+    const origin = byId.get(entryId)
+    if (origin && origin.createdBy === undefined) origin.createdBy = fromId
+  }
   for (const { entryId, userId } of sql.all('SELECT * FROM likes ORDER BY rowid')) {
     byId.get(entryId)?.likes.push(userId)
   }

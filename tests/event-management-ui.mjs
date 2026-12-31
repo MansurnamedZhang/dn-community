@@ -292,6 +292,58 @@ async function exercise() {
   await footer.locator('.hide-event').press('Space')
   await a.locator('.dismiss-visibility').click()
   assert.ok((await snapshot(admin)).entries.some((entry) => entry.id === own.entryId && !entry.hidden))
+
+  stage = 'transfer is blocked while payments are open'
+  const blocked = await fetch(site.origin + '/api/action', {
+    method: 'POST',
+    headers: {
+      Origin: site.origin,
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + host.token,
+    },
+    body: JSON.stringify({ type: 'transferEvent', entryId, memberId: reader.state.me.id }),
+  })
+  assert.equal(blocked.status, 409)
+  assert.ok((await blocked.json()).error.includes('款项'))
+
+  stage = 'transfer organizer and keep creator history'
+  const handoff = await api('action', host.token, {
+    type: 'create',
+    kind: 'event',
+    category: '兴趣生活',
+    title: '代发后转让的手作课',
+    location,
+    hostName: hostDisplay,
+    startsAt: Date.now() + 86400000,
+    deadline: Date.now() + 7200000,
+    capacity: 8,
+  })
+  await h.goto(site.origin + '/#/pages/detail?id=' + handoff.entryId)
+  await h.locator('.transfer-event').click()
+  await h.locator('.transfer-search input').fill('旁观')
+  await h.locator('.transfer-member').filter({ hasText: '旁观成员' }).click()
+  const transferred = await submit(h, '.confirm-transfer', 'transferEvent')
+  const given = transferred.state.entries.find((entry) => entry.id === handoff.entryId)
+  assert.equal(given.authorId, reader.state.me.id)
+  assert.equal(given.createdBy, host.state.me.id)
+  assert.ok(!given.hostName)
+  await h.locator('.detail .author .name').filter({ hasText: '旁观成员' }).waitFor()
+  await h.locator('.detail .author .tag').filter({ hasText: '湖畔手作社 创建' }).waitFor()
+  await capture(h, '1366-transferred', '.detail .author', '.detail .author')
+  await h.locator('.transfer-event').waitFor({ state: 'detached' })
+  const denied = await fetch(site.origin + '/api/action', {
+    method: 'POST',
+    headers: {
+      Origin: site.origin,
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + host.token,
+    },
+    body: JSON.stringify({ type: 'cancel', entryId: handoff.entryId, version: given.eventVersion ?? 0 }),
+  })
+  assert.equal(denied.status, 403)
+  const readerNotices = (await snapshot(reader)).notices.map((n) => n.text)
+  assert.ok(readerNotices.some((text) => text.includes('转给了你')))
+
   assert.deepEqual(errors, [])
   console.log('PASS shared event search, hide, locked-fee edit, restore, visibility and notices')
 }

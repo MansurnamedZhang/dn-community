@@ -71,6 +71,7 @@ function read(sql, me, name, args) {
   }
   const eventColumns = event
     ? `, e.startsAt, e.deadline, e.location, e.capacity, e.cancelled, e.hostName,
+       (SELECT t.fromId FROM event_transfers t WHERE t.entryId=e.id ORDER BY t.at LIMIT 1) AS createdBy,
        COALESCE((SELECT version FROM event_controls WHERE entryId=e.id),0) AS version,
        COALESCE((SELECT f.feeFen FROM event_fees f WHERE f.entryId=e.id),0) AS feeFen,
        (SELECT count(*) FROM attendees WHERE entryId=e.id) AS attendeeCount,

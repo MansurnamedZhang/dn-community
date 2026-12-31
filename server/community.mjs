@@ -17,7 +17,7 @@ import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
 import { revokePairs } from './identity-pair.mjs'
 import { admissionFormLifetime } from './identity-schema.mjs'
-import { checkEventVersion, editEvent, lockEventFee, setEventHidden } from './event-management.mjs'
+import { checkEventVersion, editEvent, lockEventFee, setEventHidden, transferEvent } from './event-management.mjs'
 import { isAvatar } from '../src/lib/avatars.ts'
 import { saveFee, releaseUnpaid, closeFees, handlePayment, checkRemoval } from './event-fees.mjs'
 import { saveProgram, readProgram } from './event-content.mjs'
@@ -543,6 +543,8 @@ function act(sql, me, input, shared) {
       reconcileEvent(sql, event.id, now)
       return
     }
+    case 'transferEvent':
+      return transferEvent(sql, me, findEntry(sql, entryId), input, now, notify)
     case 'setEventHidden': {
       const event = findEntry(sql, entryId)
       check(!isClosed(sql, event.authorId), '已注销成员的结算记录不能重新展示', 409)

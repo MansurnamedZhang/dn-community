@@ -167,6 +167,7 @@ export interface TopicEngagement {
 export interface Entry {
   id: string
   authorId: string
+  createdBy?: string
   kind: Kind
   category: string
   topic?: Topic
