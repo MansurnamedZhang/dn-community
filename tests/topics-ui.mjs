@@ -49,7 +49,7 @@ async function capture(page, name) {
   await page.evaluate(() => document.fonts.ready)
   const clipped = await page.evaluate(() => {
     const selectors =
-      '.topic-types,.topic-type,.topic-statuses,.topic-status,.topic-option,.topic-progress,.progress-choice'
+      '.kinds,.kind,.topic-types,.topic-type,.topic-statuses,.topic-status,.topic-option,.topic-progress,.progress-choice'
     const visible = [...document.querySelectorAll(selectors)].filter((e) => e.offsetWidth > 0)
     return [document.documentElement, ...visible]
       .filter((e) => e.scrollWidth > e.clientWidth + 1)
@@ -57,6 +57,16 @@ async function capture(page, name) {
   })
   await page.screenshot({ path: '.qa/topics/' + name + '.png', animations: 'disabled' })
   assert.deepEqual(clipped, [], name + ' overflow')
+  if (name.endsWith('-publish')) {
+    const buttons = page.locator('.kinds .kind')
+    assert.deepEqual(await buttons.allInnerTexts(), ['话题', '动态', '活动', '小橱窗'])
+    const boxes = await buttons.evaluateAll((nodes) => nodes.map((el) => el.getBoundingClientRect().toJSON()))
+    for (const box of boxes) {
+      assert.equal(box.y, boxes[0].y, name + ' wraps the publish tabs')
+      assert.equal(box.height, boxes[0].height)
+      assert.ok(box.height >= 44 && box.height <= 52 && Math.abs(box.width - boxes[0].width) < 1)
+    }
+  }
 }
 async function choose(page, label) {
   await page.locator('.progress-choice').filter({ hasText: label }).click()

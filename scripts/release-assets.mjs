@@ -41,6 +41,21 @@ async function previousVersions(root) {
   })
 }
 
+// Keep the existing header rules first. Workers permits 100 rules in total.
+// Match the current Vite manifest against files on disk. A filename alone can
+// resemble a hash (runtime-settings.js). A missing chunk must remain retryable.
+export async function withChunkCache(root, headers) {
+  const remaining = 100 - headers.split('\n').filter((line) => /^\s*(?:\/|https?:\/\/)/i.test(line)).length
+  if (remaining < 0) throw Error('静态资源响应头规则超出上限')
+  const build = JSON.parse(await readFile(join(root, '.vite', 'manifest.json'), 'utf8'))
+  const emitted = new Set(Object.values(build).flatMap(({ file, css }) => [file, ...(css ?? [])]))
+  const rules = (await listAssets(root))
+    .filter((name) => /\.(js|css)$/.test(name) && emitted.has('assets/' + name))
+    .slice(0, remaining)
+    .map((name) => `/assets/${name}\n  Cache-Control: public, max-age=86400, immutable\n`)
+  return headers.trimEnd() + '\n' + rules.join('')
+}
+
 // current 必须是全新构建。按完整文件名集合识别同一构建，跨版本共享的文件只复制一次。
 export async function retainAssets({ current, previous, seeds = [] }) {
   const fresh = await listAssets(current)

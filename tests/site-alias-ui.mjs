@@ -1,0 +1,98 @@
+// Both HTTPS hosts are intercepted before DNS; only a disposable local Worker receives requests.
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import { runtimeSite } from './runtime.mjs'
+import jsQR from 'jsqr'
+import sharp from 'sharp'
+const worker = await runtimeSite()
+const alias = 'https://alt.example.invalid',
+  primary = 'https://web.example.invalid'
+let browser
+const startBrowser = () =>
+  chromium.launch({
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
+    args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+  })
+const errors = []
+async function open(origin) {
+  const page = await browser.newPage({ viewport: { width: 1350, height: 920 }, serviceWorkers: 'block' })
+  page.setDefaultTimeout(14000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.routeWebSocket('**/*', (ws) => ws.close())
+  await page.route('**/*', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url())
+    if (url.origin !== origin) return route.abort()
+    const headers = Object.fromEntries(
+      Object.entries(req.headers()).filter(([key]) =>
+        ['content-type', 'authorization', 'range'].includes(key),
+      ),
+    )
+    if (req.headers().origin === origin) headers.origin = worker.origin
+    try {
+      const result = await fetch(worker.origin + url.pathname + url.search, {
+        method: req.method(),
+        body: req.postDataBuffer() || undefined,
+        headers,
+        redirect: 'manual',
+      })
+      const h = Object.fromEntries(result.headers)
+      for (const k of ['content-encoding', 'content-length', 'transfer-encoding', 'connection']) delete h[k]
+      return await route.fulfill({
+        status: result.status,
+        body: Buffer.from(await result.arrayBuffer()),
+        headers: h,
+      })
+    } catch {
+      return route.abort().catch(() => {})
+    }
+  })
+  await page.goto(origin)
+  return page
+}
+async function decode(page, kind, host) {
+  const qr = page.locator((kind === 'join' ? '.venue-qr' : '.pair-qr') + ' .access-qr')
+  await qr.locator('canvas').waitFor()
+  const { data, info } = await sharp(await qr.screenshot())
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  const result = jsQR(new Uint8ClampedArray(data), info.width, info.height)?.data
+  const prefix = host + '/#/pages/access?' + kind + '='
+  assert.ok(result?.startsWith(prefix) && /^[a-f0-9]{32}$/.test(result.slice(prefix.length)))
+  return result.slice(prefix.length)
+}
+try {
+  browser = await startBrowser()
+  const p = await open(alias)
+  await p.locator('.gate-code input').fill(worker.code)
+  await p.locator('.gate-name input').fill('本地测试管理员')
+  await p.locator('.policy-consent').click()
+  await p.locator('.gate-submit').click()
+  await p.locator('.nav-item').filter({ hasText: '我的' }).click()
+  await p.locator('.management').click()
+  await p.locator('.admin .tab').filter({ hasText: '现场入驻' }).click()
+  await p.locator('.mode.review').click()
+  await p.locator('.venue-label input').fill('前台入驻')
+  await p.locator('.venue-limit input').fill('2')
+  await p.locator('.venue-hours input').fill('3')
+  await p.locator('.venue-create').click()
+  const ticket = await decode(p, 'join', alias)
+  await p.getByText('小程序内扫码', { exact: true }).click()
+  assert.ok((await decode(p, 'join', primary)) === ticket)
+  await p.getByText('微信扫一扫', { exact: true }).click()
+  assert.ok((await decode(p, 'join', alias)) === ticket)
+  console.log('PASS domestic website real QR renders, two destinations with same synthetic venue')
+  for (const site of [alias, primary]) {
+    const pc = await open(site)
+    await pc.locator('.login-mode').click()
+    await pc.locator('.pair-start').click()
+    await decode(pc, 'pair', primary)
+    await pc.close()
+  }
+  console.log('PASS both PC QR images decode in existing mini-program format')
+  assert.deepEqual(errors, [])
+} finally {
+  await browser?.close()
+  await worker.close()
+}

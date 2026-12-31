@@ -13,7 +13,7 @@ import {
   readBuildOutput,
 } from '@cloudflare/build-output-utils'
 import config from '../cloudflare.config.ts'
-import { retainAssets } from './release-assets.mjs'
+import { retainAssets, withChunkCache } from './release-assets.mjs'
 import { imageOriginForBuild } from '../src/lib/imageOrigin.ts'
 
 const project = resolve(import.meta.dirname, '..')
@@ -22,19 +22,16 @@ const review = process.argv.includes('--review-local')
 const root = review ? join(project, '.qa/review-local') : project
 const sourceDirectory = join(root, 'dist/build/shared')
 const cdnOrigin = imageOriginForBuild(process.env.DN_IMAGE_CDN_ORIGIN)
-const env = { ...process.env, UNI_OUTPUT_DIR: sourceDirectory, VITE_DN_MODE: 'shared' }
+const env = { ...process.env, UNI_OUTPUT_DIR: sourceDirectory, VITE_DN_MODE: 'shared', DN_CHUNK_MANIFEST: '1' }
 function runScript(...args) {
   const child = spawnSync(process.execPath, args, { cwd: project, env, stdio: 'inherit' })
   if (child.status !== 0) throw child.error || new Error('构建失败 ' + args[0])
 }
 if (process.argv.slice(2).some((arg) => arg !== (review ? '--review-local' : '--admin-recovery')))
   throw Error('不支持此构建参数')
-{
-  runScript('node_modules/@dcloudio/vite-plugin-uni/bin/uni.js', 'build', '-p', 'h5')
-  runScript('scripts/pwa.mjs')
-  await writeFile(
-    join(sourceDirectory, '_headers'),
-    `/*
+runScript('node_modules/@dcloudio/vite-plugin-uni/bin/uni.js', 'build', '-p', 'h5')
+runScript('scripts/pwa.mjs')
+const headers = `/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
@@ -56,9 +53,7 @@ if (process.argv.slice(2).some((arg) => arg !== (review ? '--review-local' : '--
   Cache-Control: public, no-cache, no-transform
 /manifest.webmanifest
   Content-Type: application/manifest+json
-`,
-  )
-}
+`
 let recovery = null
 if (process.argv.includes('--admin-recovery')) {
   const code = randomBytes(6).toString('hex').toUpperCase()
@@ -81,6 +76,7 @@ const worker = WorkerConfigSchema.parse(config.worker)
 const history = process.env.DN_WEB_ASSET_HISTORY?.split(delimiter).filter(Boolean)
 const [previous, ...seeds] = history?.length ? history : [resolve(getWorkerBundleDir(root), '../assets')]
 const retained = await retainAssets({ current: sourceDirectory, previous, seeds })
+await writeFile(join(sourceDirectory, '_headers'), await withChunkCache(sourceDirectory, headers))
 console.log('Shared web assets:', retained.versions, 'versions,', retained.copied, 'older files retained')
 await cleanBuildOutputDir(root)
 const dir = getWorkerBundleDir(root)

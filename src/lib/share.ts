@@ -12,6 +12,9 @@ import {
   webShareUrl,
   type ShareTarget,
 } from './shareTarget'
+// #ifdef H5
+import { sharedWebOrigins } from './webOrigins'
+// #endif
 export { shareTitle, shareLabels, type ShareTarget } from './shareTarget'
 
 // An external share may have gone through sign-in and admission. Don't pop
@@ -30,17 +33,28 @@ origin =
     ? import.meta.env.VITE_DN_WEB_ORIGIN || ''
     : 'http://127.0.0.1:37861'
 // #endif
+let cardOrigins: readonly string[] = [origin]
+// #ifdef H5
+if (import.meta.env.VITE_DN_MODE === 'shared') cardOrigins = sharedWebOrigins(origin)
+// #endif
 export function shareUrl(target: ShareTarget) {
   return webShareUrl(target, origin)
 }
 export function shareBody(target: ShareTarget) {
-  return cardText(target, origin)
+  return cardText(target, cardOrigins[0])
 }
 export function readCard(body: string) {
-  return readShareText(body, origin)
+  for (const site of cardOrigins) {
+    const target = readShareText(body, site)
+    if (target) return target
+  }
 }
 export function compactPreview(body: string) {
-  return previewText(body, origin)
+  for (const site of cardOrigins) {
+    const preview = previewText(body, site)
+    if (preview !== body) return preview
+  }
+  return body
 }
 export type ShareItem = Entry | Listing
 export function toTarget(item: ShareItem): ShareTarget {

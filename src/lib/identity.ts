@@ -12,6 +12,9 @@ import {
   policyVersion,
 } from './store'
 import { parseTarget, type ShareTarget } from './shareTarget'
+// #ifdef H5
+import { sharedWebOrigins } from './webOrigins'
+// #endif
 
 export interface Venue {
   id: string
@@ -65,9 +68,13 @@ export const isWeixinClient = mp
 const ticketPattern = /^[a-f0-9]{32}$/
 type Intent = 'join' | 'pair'
 
-export function accessUrl(kind: Intent, ticket: string) {
+export function accessUrl(kind: Intent, ticket: string, forReader: 'web' | 'weixin' = 'web') {
   if (!origin || !isShared.value || !ticketPattern.test(ticket)) return ''
-  return origin + '/#/pages/access?' + kind + '=' + ticket
+  let site = origin
+  // #ifdef H5
+  if (kind === 'pair' || forReader === 'weixin') site = sharedWebOrigins(origin)[0]
+  // #endif
+  return site + '/#/pages/access?' + kind + '=' + ticket
 }
 
 export function parseAccessQuery(
@@ -83,7 +90,7 @@ export function parseAccessQuery(
 export function parseAccessScan(value: string) {
   if (!isShared.value || !origin) return
   const match = /\/#\/pages\/access\?(join|pair)=([a-f0-9]{32})$/.exec(value)
-  if (!match || match.index !== origin.length || !value.startsWith(origin)) return
+  if (!match) return
   const kind = match[1] as Intent
   if (value !== accessUrl(kind, match[2])) return
   return '/pages/access?' + kind + '=' + match[2]

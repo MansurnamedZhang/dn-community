@@ -1,5 +1,8 @@
 import { gcm } from '@noble/ciphers/aes'
 import { imageOrigin } from './imageOrigin'
+// #ifdef H5
+import { relayImages } from './webOrigins'
+// #endif
 import { imageExtension, imageRequestError } from './weixinImage'
 // #ifdef MP-WEIXIN
 import { requestWeixinImage } from './weixinImage'
@@ -28,9 +31,16 @@ async function request(url: string, kind: 'ticket' | 'cdn', weixin: boolean, tas
       task.abort = () => controller.abort()
       const timer = setTimeout(task.abort, 6500)
       try {
-        const response = await fetch(url, {
+        // Tickets stay with the current session. Only the configured CDN's
+        // signed ciphertext can use the alias relay.
+        const relay =
+          kind === 'cdn' &&
+          relayImages(globalThis.location?.origin) &&
+          url.startsWith(imageOrigin) &&
+          cdnPath.test(url.slice(imageOrigin.length))
+        const response = await fetch(relay ? url.slice(imageOrigin.length) : url, {
           method: 'GET',
-          mode: kind === 'ticket' ? 'same-origin' : 'cors',
+          mode: kind === 'ticket' || relay ? 'same-origin' : 'cors',
           credentials: 'omit',
           referrerPolicy: 'no-referrer',
           cache: 'no-store',

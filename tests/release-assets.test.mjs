@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { retainAssets } from '../scripts/release-assets.mjs'
+import { retainAssets, withChunkCache } from '../scripts/release-assets.mjs'
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'dn-history-'))
@@ -27,6 +27,41 @@ function fixture(t) {
 
 const history = (root) => JSON.parse(readFileSync(join(root, 'asset-history.json'), 'utf8')).versions
 const assets = (root) => readdirSync(join(root, 'assets')).sort()
+
+test('缓存只使用本次 Vite 清单中实际存在的哈希脚本、样式，并保留原有规则', async (t) => {
+  const build = fixture(t)
+  const js = 'pages-write.BHqnMXKz.js'
+  const css = 'uni.c28d6334.css'
+  const current = build('current', [
+    js,
+    css,
+    'cover-AAAAAAAA.png',
+    'plain.js',
+    'env-12345678.js',
+    'runtime-settings.js',
+  ])
+  const previous = build('previous', [js, 'older-12345678.js'])
+  await retainAssets({ current, previous })
+  mkdirSync(join(current, '.vite'))
+  const buildMap = {
+    app: { file: 'assets/' + js, css: ['assets/' + css] },
+    missing: { file: 'assets/missing-Bab12345.js' },
+    plain: { file: 'assets/plain.js' },
+    picture: { file: 'assets/cover-AAAAAAAA.png' },
+    duplicate: { file: 'assets/' + css },
+  }
+  writeFileSync(join(current, '.vite/manifest.json'), JSON.stringify(buildMap))
+  const base = '/*\n  X-Content-Type-Options: nosniff\n/version.json\n  Cache-Control: no-store\n'
+  const headers = await withChunkCache(current, base)
+  assert.ok(headers.startsWith(base))
+  const paths = headers.split('\n').filter((line) => line.startsWith('/'))
+  assert.deepEqual(paths.slice(2), ['/assets/' + js, '/assets/' + css])
+  assert.equal(headers.match(/Cache-Control: public, max-age=86400, immutable/g).length, 2)
+  const fixed = Array.from({ length: 97 }, (_, i) => 'https://example.org/' + i + '\n  X-Test: ok\n')
+  const limited = await withChunkCache(current, base + fixed.join(''))
+  assert.equal(limited.match(/^\/assets\//gm).length, 1)
+  await assert.rejects(withChunkCache(current, base + fixed.join('') + base), /超出上限/)
+})
 
 test('首发允许旧目录不存在，清单只记录当前的 Vite 哈希文件', async (t) => {
   const build = fixture(t)

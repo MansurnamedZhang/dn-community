@@ -17,7 +17,7 @@ export async function exerciseEngagement({ page, site, store, until, web, discus
       [
         document.documentElement,
         ...document.querySelectorAll(
-          '.topic-engagement,.topic-progress,.follow-list,.topic-respond,.post-kinds,.post-preview,.interest-list,.follow-settings,.post-content',
+          '.topic-engagement,.topic-progress,.follow-list,.topic-respond,.kinds,.kind,.post-preview,.interest-list,.follow-settings,.post-content',
         ),
       ]
         .filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2)

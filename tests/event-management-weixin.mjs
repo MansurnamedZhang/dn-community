@@ -160,7 +160,9 @@ await withEditor(
   { hidden: true, eventVersion: 7, attendees: ['a', 'b'] },
   async ({ get, input, save, calls }) => {
     assert.ok(get('composer', 'wx:if'))
-    assert.equal(get('kinds', 'wx:if'), false)
+    // The wrapper also owns the heading. Check the rendered controls so the
+    // test does not depend on which ancestor carries the wx:if expression.
+    assert.equal(get('kind', 'wx:for'), undefined)
     assert.equal(get('event-edit-hidden', 'wx:if'), true)
     assert.equal(get('headline'), event.title)
     assert.equal(get('body'), event.body)
@@ -344,6 +346,7 @@ await withEditor(
     assert.equal(get('tile', 'wx:for').length, 0)
     get('fee-free', 'bindtap')()
     await save()
+    assert.equal(get('kind', 'wx:for'), undefined)
     assert.equal(calls.length, 0, 'the original invitation list is never copied')
   },
   { kind: 'event', copy: event.id },
@@ -384,7 +387,11 @@ assert.equal(storage.size, 0, 'a cleared draft stays cleared when leaving')
 await withEditor(
   {},
   async ({ get, input }) => {
-    const [eventKind] = get('kind', 'wx:for')
+    const buttons = get('kind', 'wx:for')
+    const labels = ['话题', '动态', '活动', '小橱窗']
+    assert.equal(buttons.length, labels.length)
+    for (const [index, label] of labels.entries()) assert.ok(Object.values(buttons[index]).includes(label))
+    const eventKind = buttons.find((row) => Object.values(row).includes('活动'))
     eventKind[binding('kind', 'bindtap')]()
     await nextTick()
     input('headline', '从话题切到活动')
@@ -486,6 +493,7 @@ await withEditor(
   {},
   async ({ state, get, save, calls }) => {
     state.topicTools = true
+    assert.equal(get('kind', 'wx:for').length, 4)
     await get('restore-post', 'bindtap')()
     assert.equal(get('headline'), '共享工位的屏幕不亮')
     await save()

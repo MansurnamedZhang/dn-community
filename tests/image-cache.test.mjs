@@ -7,7 +7,10 @@ import { setImmediate as tick } from 'node:timers/promises'
 // Node strips TypeScript but needs the extension on the bundler's relative import.
 const hooks = registerHooks({
   resolve(id, context, next) {
-    return next(['./weixinImage', './imageCdn', './imageOrigin'].includes(id) ? id + '.ts' : id, context)
+    return next(
+      ['./weixinImage', './imageCdn', './imageOrigin', './webOrigins'].includes(id) ? id + '.ts' : id,
+      context,
+    )
   },
 })
 const { acquireImage, prioritizeImage, syncImageCache, clearImageCache } =
@@ -547,4 +550,47 @@ test('微信 CDN 无登录凭据，原站独有来源标记，文件只含验真
   assert.equal(files.size, 0)
   assert.equal(request.mock.callCount(), 8)
   assert.deepEqual(rejected, [base + original, base + original])
+})
+
+test('国内站仅同源中转签名密文，鉴权和续签仍走本人的社区会话', async (t) => {
+  globalThis.__DN_WEB_ORIGINS__ = ['https://main.example.invalid', 'https://web.example.invalid']
+  t.after(() => {
+    delete globalThis.__DN_WEB_ORIGINS__
+  })
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  Object.defineProperty(globalThis, 'location', {
+    value: { origin: 'https://web.example.invalid' },
+    configurable: true,
+  })
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, 'location', saved)
+    else delete globalThis.location
+  })
+  const { ticket, bytes } = encryptedImage()
+  const { fetch } = browser(t, async (path) => {
+    if (path === delivery) return Response.json(ticket)
+    if (path === cdn.slice('https://images.example.invalid'.length))
+      return new Response(null, { status: 403 })
+    if (path === renewed.slice('https://images.example.invalid'.length)) return new Response(bytes)
+    return new Response(null, { status: 404 })
+  })
+  syncImageCache('', [original], { [id]: cdn })
+  const resource = await acquireImage(original)
+  assert.match(resource.src, /^blob:/)
+  assert.deepEqual(
+    fetch.mock.calls.map((x) => x.arguments[0]),
+    [
+      cdn.slice('https://images.example.invalid'.length),
+      delivery,
+      renewed.slice('https://images.example.invalid'.length),
+    ],
+  )
+  for (const {
+    arguments: [, options],
+  } of fetch.mock.calls) {
+    assert.equal(options.mode, 'same-origin')
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.redirect, 'error')
+  }
+  resource.release()
 })

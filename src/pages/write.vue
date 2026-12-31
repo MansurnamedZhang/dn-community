@@ -72,38 +72,30 @@
       <view class="hint post-privacy">{{ privacyText }}</view>
     </view>
     <view v-else class="writing">
-      <view v-if="isPost" class="between post-head">
-        <text class="section-title">发布到社区</text>
-        <text class="hint">仅成员可读原文</text>
-      </view>
-      <view v-if="!isEdit && copyId === null" class="row kinds" :class="{ 'post-kinds': isPost }">
-        <view
-          v-for="key in kinds"
-          :key="key"
-          class="kind"
-          :class="['kind-' + key, { selected: kind === key }]"
-          role="button"
-          tabindex="0"
-          :aria-pressed="kind === key"
-          @tap="selectKind(key)"
-          @keydown.enter.space.prevent="selectKind(key)"
-        >
-          <!-- #ifdef H5 -->
-          <WebIcon class="desktop" :name="kindIcons[key]" :size="18" />
-          <!-- #endif -->
-          <view>
-            <view class="kind-heading">
-              <view v-if="isPost && (key === 'topic' || key === 'note')" class="kind-symbol">
-                <DnIcon :name="key === 'topic' ? 'messages-square' : 'pencil'" color="green" :size="32" />
-              </view>
-              <text>{{ labels[key] }}</text>
-            </view>
-            <view v-if="isPost && (key === 'topic' || key === 'note')" class="intent">
-              {{ key === 'topic' ? '想听建议，跟进结果' : '晒近况，打个招呼' }}
-            </view>
+      <template v-if="!isEdit && copyId === null">
+        <view class="between post-head">
+          <text class="section-title">发布到社区</text>
+          <text class="hint">仅成员可读原文</text>
+        </view>
+        <view class="kinds" role="group" aria-label="发布类型">
+          <view
+            v-for="key in kinds"
+            :key="key"
+            class="kind"
+            :class="['kind-' + key, { selected: kind === key }]"
+            role="button"
+            tabindex="0"
+            :aria-pressed="kind === key"
+            @tap="selectKind(key)"
+            @keydown.enter.space.prevent="selectKind(key)"
+          >
+            <!-- #ifdef H5 -->
+            <WebIcon class="kind-icon" :name="kindIcons[key]" :size="18" />
+            <!-- #endif -->
+            <text>{{ labels[key] }}</text>
           </view>
         </view>
-      </view>
+      </template>
       <view v-else-if="editingEvent" class="panel event-edit-info">
         <view class="section-title">编辑活动</view>
         <view v-if="editingEvent.hidden" class="event-edit-hidden">
@@ -822,7 +814,7 @@ const topicIcons = {
 // #endif
 
 type WriteKind = Kind | 'listing'
-const kinds: WriteKind[] = ['event', 'topic', 'note', 'listing']
+const kinds: WriteKind[] = ['topic', 'note', 'event', 'listing']
 const labels = { event: '活动', topic: '话题', note: '动态', listing: '小橱窗' }
 const titles = {
   event: '活动名称',
@@ -2256,82 +2248,42 @@ function finishPublish(entryId: string | undefined, origin: unknown) {
   color: #116443;
   background: #e4f2e8;
 }
+.post-head {
+  margin: 0 2px 12px;
+}
 .kinds {
-  background: #e9ede8;
-  border-radius: 22rpx;
-  padding: 8rpx;
-  margin-bottom: 24rpx;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  border: 1px solid #e0e9e3;
+  border-radius: 15px;
+  background: #fff;
 }
 .kind {
-  flex: 1;
-  text-align: center;
-  font-size: 29rpx;
-  line-height: 74rpx;
-  color: #65706a;
-}
-.selected {
-  background: white;
-  color: #167450;
-  border-radius: 16rpx;
-  font-weight: 700;
-  box-shadow: 0 3rpx 8rpx #142d2210;
-}
-.kind-heading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-@media screen and (min-width: 960px) {
-  .kind-symbol {
-    display: none;
-  }
-}
-.post-head {
-  margin: 0 4px 12px;
-}
-.kinds.post-kinds {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  background: transparent;
-  padding: 0;
-  margin-bottom: 12px;
-}
-.post-kinds .kind {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: auto;
-  min-height: 36px;
-  line-height: 1.5;
-  font-size: 13px;
-  border-radius: 12px;
-  background: #eaf0ec;
+  gap: 5px;
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 11px;
+  color: #496256;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  line-height: 1.4;
 }
-.post-kinds .kind-topic,
-.post-kinds .kind-note {
-  order: -1;
-  min-height: 74px;
-  border: 1px solid #dce7df;
-  background: #fff;
-  color: #274338;
-  font-size: 16px;
+.kind.selected {
+  color: #fff;
+  background: #126d50;
   font-weight: 650;
 }
-.post-kinds .selected {
-  color: #116544;
-  border-color: #439471;
-  background: #e4f4ea;
-}
-.post-kinds .selected .intent {
-  color: #266849;
-}
-.intent {
-  margin-top: 3px;
-  font-size: 12px;
-  font-weight: 400;
-  color: #51695e;
+@media screen and (max-width: 369px) {
+  .kind-icon {
+    display: none;
+  }
 }
 .post-saved,
 .post-warning {
@@ -2857,25 +2809,12 @@ function finishPublish(entryId: string | undefined, origin: unknown) {
   .fee-locked {
     margin-top: 10px;
   }
-  .kinds {
-    margin-bottom: 18px;
-    padding: 5px;
-    background: #e9eeeb;
-    border-radius: 14px;
-    gap: 4px;
-  }
   .kind {
-    display: flex;
     gap: 8px;
-    align-items: center;
-    justify-content: center;
-    height: 44px;
-    border-radius: 10px;
     font-size: 15px;
-    line-height: 1.4;
   }
-  .kind:hover,
-  .selected {
+  .kind:not(.selected):hover {
+    background: #eff6f1;
     color: #126b50;
   }
   .editor {

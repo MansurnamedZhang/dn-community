@@ -1,11 +1,20 @@
 import { defineConfig } from 'vite'
 import uni from '@dcloudio/vite-plugin-uni'
 import { imageOriginForBuild } from './src/lib/imageOrigin'
+import { webOriginsForBuild } from './src/lib/webOrigins'
+
+const images = imageOriginForBuild(process.env.DN_IMAGE_CDN_ORIGIN)
+const sites =
+  process.env.UNI_PLATFORM === 'h5' && process.env.VITE_DN_MODE === 'shared'
+    ? webOriginsForBuild(process.env.DN_WEB_ORIGIN, process.env.DN_WEB_ALIAS_ORIGIN, images)
+    : []
 
 export default defineConfig({
   plugins: [uni()],
+  build: { manifest: process.env.DN_CHUNK_MANIFEST === '1' },
   define: {
-    __DN_IMAGE_CDN_ORIGIN__: JSON.stringify(imageOriginForBuild(process.env.DN_IMAGE_CDN_ORIGIN)),
+    __DN_WEB_ORIGINS__: JSON.stringify(sites),
+    __DN_IMAGE_CDN_ORIGIN__: JSON.stringify(images),
   },
   css: {
     postcss: {
