@@ -1,11 +1,11 @@
 <template>
   <view class="topic-latest">
-    <text class="progress-label">最新进度</text>
+    <text class="progress-label">{{ summary ? '讨论小结' : '最新进度' }}</text>
     <text class="summary">{{ note }}</text>
   </view>
 </template>
 <script setup lang="ts">
-defineProps<{ note: string }>()
+defineProps<{ note: string; summary: boolean }>()
 </script>
 <style scoped>
 .topic-latest {
@@ -29,7 +29,9 @@ defineProps<{ note: string }>()
 .summary {
   min-width: 0;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 </style>

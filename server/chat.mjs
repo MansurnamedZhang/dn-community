@@ -1,3 +1,4 @@
+import { clearTopicRelations } from './topic-engagement.mjs'
 import { randomUUID } from 'node:crypto'
 import { currentSession } from './access.mjs'
 import { check, text } from './input.mjs'
@@ -226,6 +227,7 @@ function blockMember(sql, me, input) {
   if (input.blocked) {
     check(sql.get('SELECT 1 FROM members WHERE id=? AND active=1', id), '成员不存在或已离开社区', 404)
     sql.run('INSERT OR IGNORE INTO chat_blocks VALUES(?,?)', me.id, id)
+    clearTopicRelations(sql, me.id, id)
     const room = sql.get(
       `SELECT r.id,r.lastId FROM chat_rooms r JOIN chat_exchanges x ON x.roomId=r.id
         WHERE r.firstUser=? AND r.secondUser=?`,

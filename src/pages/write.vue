@@ -22,8 +22,61 @@
       :questions="questionNames"
       @close="showPreview(false)"
     />
+    <view v-else-if="postPreview" class="panel post-preview">
+      <view class="between">
+        <text class="section-title">{{ labels[kind] }}预览</text>
+        <button
+          class="post-link"
+          role="button"
+          tabindex="0"
+          :disabled="busy"
+          @tap="previewPost(false)"
+          @keydown="editorKey"
+        >
+          返回修改
+        </button>
+      </view>
+      <view class="row post-meta">
+        <Avatar :user="state.me" :size="64" />
+        <view class="cut"><MemberName :user="state.me" /></view>
+        <text class="hint">{{ category }}</text>
+        <text v-if="kind === 'topic'" class="tag">{{ topicTypeLabels[topicType] }}</text>
+      </view>
+      <view v-if="title.trim()" class="title post-heading">{{ title.trim() }}</view>
+      <view class="post-content">{{ body.trim() }}</view>
+      <view v-if="visiblePaths.length" class="row gallery">
+        <view
+          v-for="(path, index) in visiblePaths"
+          :key="path"
+          class="post-tile"
+          :class="{ 'post-single': visiblePaths.length === 1 }"
+          @tap="preview(index)"
+        >
+          <image
+            class="post-photo"
+            :src="path"
+            :mode="visiblePaths.length === 1 ? 'widthFix' : 'aspectFill'"
+            webp
+          />
+        </view>
+      </view>
+      <video
+        v-if="clipPath"
+        class="post-movie"
+        :src="clipPath"
+        controls
+        object-fit="contain"
+        :autoplay="false"
+        @error="videoError"
+      />
+      <view class="hint post-privacy">{{ privacyText }}</view>
+    </view>
     <view v-else class="writing">
-      <view v-if="!isEdit && copyId === null" class="row kinds">
+      <view v-if="isPost" class="between post-head">
+        <text class="section-title">发布到社区</text>
+        <text class="hint">仅成员可读原文</text>
+      </view>
+      <view v-if="!isEdit && copyId === null" class="row kinds" :class="{ 'post-kinds': isPost }">
         <view
           v-for="key in kinds"
           :key="key"
@@ -38,7 +91,17 @@
           <!-- #ifdef H5 -->
           <WebIcon class="desktop" :name="kindIcons[key]" :size="18" />
           <!-- #endif -->
-          {{ labels[key] }}
+          <view>
+            <view class="kind-heading">
+              <view v-if="isPost && (key === 'topic' || key === 'note')" class="kind-symbol">
+                <DnIcon :name="key === 'topic' ? 'messages-square' : 'pencil'" color="green" :size="32" />
+              </view>
+              <text>{{ labels[key] }}</text>
+            </view>
+            <view v-if="isPost && (key === 'topic' || key === 'note')" class="intent">
+              {{ key === 'topic' ? '想听建议，跟进结果' : '晒近况，打个招呼' }}
+            </view>
+          </view>
         </view>
       </view>
       <view v-else-if="editingEvent" class="panel event-edit-info">
@@ -50,6 +113,29 @@
         <view v-if="occupied">保存修改后，其他已报名成员会收到活动变更提醒。</view>
       </view>
 
+      <view v-if="isPost && recoveryPost" class="row saved-draft post-saved" @keydown="editorKey">
+        <view class="cut">
+          <view class="cut">
+            本机{{ labels[recoveryPost.kind] }}草稿 · {{ recoveryPost.title || recoveryPost.body }}
+          </view>
+          <view v-if="recoveryPost.attempt?.pending" class="hint">上次发布结果待核对，请优先恢复</view>
+          <view v-else-if="recoveryPost.photoCount || recoveryPost.hasVideo" class="hint">
+            恢复后请重新添加{{ missingLabel(recoveryPost.photoCount, !!recoveryPost.hasVideo) }}
+          </view>
+        </view>
+        <button
+          class="restore-post"
+          role="button"
+          tabindex="0"
+          :disabled="postLocked || reading"
+          @tap="restorePost"
+        >
+          恢复
+        </button>
+        <button class="clear-post" role="button" tabindex="0" :disabled="postLocked" @tap="clearPost">
+          清除
+        </button>
+      </view>
       <view v-if="kind === 'event'" class="event-start" @keydown="editorKey">
         <view class="row template-intro">
           <image class="theme-art" :src="safePhotos[0] || themeArt" mode="aspectFill" webp />
@@ -147,9 +233,9 @@
               role="button"
               tabindex="0"
               :aria-pressed="topicType === type"
-              :disabled="busy"
+              :disabled="postLocked"
               @tap="topicType = type"
-              @keydown.enter.space.prevent="!busy && (topicType = type)"
+              @keydown.enter.space.prevent="!postLocked && (topicType = type)"
             >
               <!-- #ifdef H5 -->
               <WebIcon class="desktop" :name="topicIcons[type]" :size="16" />
@@ -159,12 +245,23 @@
           </view>
           <view class="row topic-guide" aria-live="polite">
             <text v-if="initialStatus" class="tag topic-start">{{ initialStatus }}</text>
-            <text>{{ topicCopy[topicType].guide }}</text>
+            <text>{{ topicGuide }}</text>
           </view>
         </view>
-        <view class="title-row">
+        <button
+          v-if="kind === 'note' && !noteTitle && !title"
+          class="post-link add-note-title"
+          role="button"
+          tabindex="0"
+          @keydown="editorKey"
+          @tap="noteTitle = true"
+        >
+          ＋ 添加标题（选填）
+        </button>
+        <view v-else class="title-row">
           <input
             v-model="title"
+            :disabled="postLocked"
             class="headline"
             :maxlength="60"
             :aria-label="titles[kind]"
@@ -176,6 +273,7 @@
         </view>
         <textarea
           v-model="body"
+          :disabled="postLocked"
           class="body"
           :class="{ 'event-brief': kind === 'event' }"
           :maxlength="2000"
@@ -184,21 +282,37 @@
           :cursor-spacing="48"
         />
         <view class="hint count">{{ body.length }} / 2000</view>
-        <view v-if="kind === 'event' || kind === 'topic'" class="hint">
-          {{
-            kind === 'event'
-              ? '成员可将活动信息、地点和简介制成海报对外分享，请勿填写私人联系方式或门禁密码。'
-              : '成员可将标题和正文摘要制成海报对外分享，请留意隐私。'
-          }}
+        <view v-if="kind === 'event'" class="hint">
+          成员可将活动信息、地点和简介制成海报对外分享，请勿填写私人联系方式或门禁密码。
         </view>
+        <view v-else-if="isPost" class="hint post-privacy" aria-live="polite">{{ privacyText }}</view>
         <!-- #ifdef H5 -->
         <view v-photo-drop class="uploads" :class="{ dragging }">
-          <view class="desktop between photo-heading">
-            <text class="section-title">{{ kind === 'event' ? '封面与配图' : '图片' }}</text>
-            <text class="hint">{{ paths.length }} / 3</text>
-          </view>
           <!-- #endif -->
-          <view class="row gallery">
+          <view class="between media-heading">
+            <view class="row media-title">
+              <text class="section-title">
+                {{ kind === 'event' ? '封面与配图' : videoEnabled ? '图片和视频' : '图片' }}
+              </text>
+              <text v-if="paths.length || clipPath" class="media-count">
+                {{ paths.length }} / 3 张{{ clipPath ? ' · 1 段视频' : '' }}
+              </text>
+            </view>
+            <!-- #ifdef H5 -->
+            <button
+              class="paste-files"
+              role="button"
+              tabindex="0"
+              :disabled="reading || postLocked"
+              @tap="pasteFromButton"
+              @keydown="editorKey"
+            >
+              <WebIcon name="clipboard-list" :size="16" />
+              粘贴
+            </button>
+            <!-- #endif -->
+          </view>
+          <view class="row gallery media-gallery">
             <view v-for="(path, index) in paths" :key="index" class="tile">
               <image
                 v-if="canShow(path)"
@@ -213,15 +327,73 @@
                 <DnIcon name="x" color="white" :size="28" />
               </view>
             </view>
-            <view v-if="paths.length < 3" class="tile add-photo" @tap="choose">
+            <button
+              v-if="paths.length < 3"
+              class="tile add-photo"
+              role="button"
+              tabindex="0"
+              :disabled="reading || postLocked"
+              @tap="choose"
+              @keydown="editorKey"
+            >
               <DnIcon name="image-plus" color="green" :size="44" />
-              <text>{{ reading ? '读取中' : '添加图片' }}</text>
-            </view>
-            <!-- #ifdef H5 -->
-            <text v-if="!paths.length" class="desktop hint drop-hint">也可将图片拖到这里</text>
-            <!-- #endif -->
+              <text>添加图片</text>
+            </button>
+            <button
+              v-if="videoEnabled && !clipPath"
+              class="tile add-movie"
+              role="button"
+              tabindex="0"
+              :disabled="reading || postLocked"
+              @tap="chooseMovie"
+              @keydown="editorKey"
+            >
+              <view class="video-icon"><view class="play-triangle" /></view>
+              <text>添加视频</text>
+            </button>
           </view>
-          <view class="hint limits">最多 3 张，单张小于 1.5 MB · JPG / PNG / WebP</view>
+          <view v-if="clipPath" class="movie-preview">
+            <video
+              class="post-movie"
+              :src="clipPath"
+              controls
+              :autoplay="false"
+              object-fit="contain"
+              @error="videoError"
+            />
+            <view class="between clip-meta">
+              <text>MP4 · {{ clipSize }}</text>
+              <button
+                class="remove-video"
+                role="button"
+                tabindex="0"
+                :disabled="reading || postLocked"
+                @tap="discardClip"
+                @keydown="editorKey"
+              >
+                移除视频
+              </button>
+            </view>
+          </view>
+          <view v-if="reading" class="media-status" role="status">正在处理附件…</view>
+          <view
+            v-else-if="mediaNotice"
+            class="media-status"
+            :class="{ 'media-warn': mediaWarn }"
+            role="status"
+          >
+            {{ mediaNotice }}
+          </view>
+          <!-- #ifdef H5 -->
+          <view class="drop-hint hint">
+            <text class="paste-key">Ctrl / ⌘ + V</text>
+            直接粘贴，也可以拖入文件
+          </view>
+          <!-- #endif -->
+          <view class="hint limits">
+            最多 3 张图片，单张小于 1.5 MB · JPG / PNG / WebP
+            <text v-if="videoEnabled">。可加 1 段 MP4，推荐 H.264，附件合计不超过 5 MB</text>
+          </view>
           <!-- #ifdef H5 -->
         </view>
         <!-- #endif -->
@@ -481,7 +653,7 @@
         </template>
       </view>
       <!-- #ifdef H5 -->
-      <view v-else class="desktop panel draft-card">
+      <view v-else-if="!postPreview" class="desktop panel draft-card">
         <view class="between">
           <text class="section-title">发布预览</text>
           <text v-if="kind === 'topic'" class="hint">
@@ -503,6 +675,7 @@
         <view class="draft-body" :class="{ placeholder: !body.trim() }">
           {{ body.trim() || bodyHint }}
         </view>
+        <view v-if="clipPath" class="clip-summary">已添加视频 · MP4 · {{ clipSize }}</view>
         <view v-if="visiblePaths.length" class="row preview-images">
           <image v-for="path in visiblePaths" :key="path" :src="path" mode="aspectFill" class="thumbnail" />
         </view>
@@ -528,11 +701,50 @@
       <view v-if="kind === 'event'" class="hint draft-note">
         本机草稿不含图片、受邀名单和收款说明。{{ draft ? '恢复后请重新核对。' : '首次返回时会尝试暂存。' }}
       </view>
+      <template v-if="isPost">
+        <view v-if="!postPreview" class="row event-actions post-actions" @keydown="editorKey">
+          <button
+            class="secondary save-post"
+            role="button"
+            tabindex="0"
+            :disabled="postLocked || reading"
+            @tap="savePost"
+          >
+            存草稿
+          </button>
+          <button
+            class="secondary preview-post"
+            role="button"
+            tabindex="0"
+            :disabled="busy || reading"
+            @tap="previewPost(true)"
+          >
+            预览{{ labels[kind] }}
+          </button>
+        </view>
+        <view v-if="!postPreview" class="hint draft-note" aria-live="polite">
+          {{ draftHint }}
+        </view>
+        <view v-if="postAttempt?.pending && !busy" class="post-warning" role="alert">
+          发布结果还未确认，请先核对。{{
+            postAttempt.replayable ? '核对前请勿重复发布。' : '旧版服务请到「我的」查看发布记录。'
+          }}
+          <button
+            class="post-link check-post"
+            role="button"
+            tabindex="0"
+            @keydown="editorKey"
+            @tap="checkPost"
+          >
+            核对发布结果
+          </button>
+        </view>
+      </template>
       <button
         class="primary publish"
         role="button"
         tabindex="0"
-        :disabled="busy || reading || eventConflict"
+        :disabled="busy || reading || eventConflict || (isPost && postAttempt?.pending)"
         :loading="busy"
         @tap="publish"
         @keydown.enter.space.prevent="publish"
@@ -549,7 +761,9 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { onLoad, onUnload } from '@dcloudio/uni-app'
+import { onHide, onLoad, onUnload } from '@dcloudio/uni-app'
+import Avatar from '@/components/Avatar.vue'
+import MemberName from '@/components/MemberName.vue'
 import DnIcon from '@/components/Icon.vue'
 import EventComposer from '@/components/EventComposer.vue'
 import EventRulesEditor from '@/components/EventRulesEditor.vue'
@@ -564,6 +778,15 @@ import {
 } from '@/lib/model'
 import { blankRules, presets, blockError, copyProgram, editorKey } from '@/lib/eventTemplates'
 import { readLocal, saveLocal, reusable, type EventDraft, type PersonalTemplate } from '@/lib/eventDrafts'
+import {
+  newPostId,
+  postDraftKey,
+  publishedPost,
+  readPostDraft,
+  samePostDraft,
+  updatePostDraft,
+  type PostDraft,
+} from '@/lib/postDrafts'
 import { eventRulesError } from '@/lib/eventRules'
 import { topicStatusLabels, topicStatuses, topicTypeLabels, topicTypes } from '@/lib/topics'
 import { formatYuan, parseFen } from '@/lib/money'
@@ -579,13 +802,14 @@ import {
   listingPhotoDraft,
   now,
   phase,
+  refresh,
   state,
   toast,
 } from '@/lib/store'
-import { readPhoto, releasePhoto } from '@/lib/photos'
+import { readPhoto, releasePhoto, type PhotoFile } from '@/lib/photos'
+import { readClip, isClip, mediaLimit, photoLimit, encodedSize, fileSize } from '@/lib/postMedia'
 // #ifdef H5
-import Avatar from '@/components/Avatar.vue'
-import MemberName from '@/components/MemberName.vue'
+import { mediaFiles, clipboardMedia, preparePhoto, selectMovie } from '@/lib/webMedia'
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 const kindIcons = { event: 'calendar-days', topic: 'messages-square', note: 'notebook-pen', listing: 'tag' }
@@ -612,6 +836,14 @@ const prompts = {
   listing: '介绍产品、服务或闲置物品，以及交付方式…',
 }
 const kind = ref<WriteKind>('event')
+const isPost = computed(() => kind.value === 'topic' || kind.value === 'note')
+const noteTitle = ref(false)
+const postPreview = ref(false)
+const privacyText = computed(() =>
+  kind.value === 'topic'
+    ? '成员可把标题和正文摘要制成海报对外分享，请检查是否含有私人信息。'
+    : '仅作者可在海报上展示动态标题和分类。未填标题时，海报只展示社区邀请。',
+)
 const topicType = ref<TopicType>('discussion')
 const topicCopy = {
   discussion: {
@@ -626,7 +858,7 @@ const topicCopy = {
   },
   help: {
     title: '例：园区里哪里能打印文件？',
-    body: '说说需要什么帮助，以及希望什么时候得到答复。',
+    body: '遇到了什么困难？试过哪些办法？希望大家帮你解决什么？',
     guide: '你或管理员可标记为「已解决」。',
   },
   recruit: {
@@ -635,6 +867,15 @@ const topicCopy = {
     guide: '你或管理员可结束招募。',
   },
 }
+const topicGuide = computed(() => {
+  const type = topicType.value
+  if (state.topicTools) {
+    if (type === 'help') return '收到有用的回答后，你可以采纳答案。'
+    if (type === 'recruit') return '只有你能查看意向名单。需要安排时间和名额时，请发活动。'
+    if (type === 'discussion') return '邀请大家分享经验，之后可以补充讨论小结。'
+  }
+  return topicCopy[type].guide
+})
 const titleHint = computed(() =>
   kind.value === 'topic' ? topicCopy[topicType.value].title : titles[kind.value],
 )
@@ -653,6 +894,7 @@ const categoryOptions = computed(() => (kind.value === 'listing' ? listingCatego
 const selectedCategory = computed(() => (kind.value === 'listing' ? listingCategory.value : category.value))
 let explicitCategory = false
 function pickCategory(item: string) {
+  if (postLocked.value) return
   if (kind.value === 'listing') {
     listingCategory.value = item
     return
@@ -729,7 +971,9 @@ const feeLocked = computed(
 const pricing = computed(() => (feeLocked.value ? eventPricing(editingEvent.value) : feeDraft))
 
 function selectKind(key: WriteKind) {
-  if (busy.value || isEdit.value || (copyId.value !== null && key !== 'event')) return
+  if (postLocked.value || reading.value || isEdit.value || (copyId.value !== null && key !== 'event')) return
+  if (clipPath.value && !['topic', 'note'].includes(key)) return toast('视频仅支持话题与动态，请先移除视频')
+  mediaNotice.value = ''
   const firstEvent = key === 'event' && kind.value !== 'event' && recoveryBaseline === undefined
   kind.value = key
   if (!explicitCategory) category.value = key === 'event' ? '兴趣生活' : '日常闲聊'
@@ -796,8 +1040,16 @@ watch(editing, (item) => {
 const reading = ref(false)
 let unloaded = false
 onUnload(() => {
+  keepPost()
   unloaded = true
+  // #ifdef H5
+  window.removeEventListener('pagehide', keepPost)
+  // #endif
   paths.value.forEach(releasePhoto)
+  // A rejected request can still settle after unload. Remember the missing asset
+  // even though its temporary URL and bytes must be released immediately.
+  if (clipPath.value) missingVideo = true
+  clearClip()
   // One recovery slot per member and source. Never replace a draft from another
   // page, recreate one the user cleared, or keep a duplicate after publishing.
   const key = draftKey.value
@@ -814,36 +1066,154 @@ onUnload(() => {
   if (JSON.stringify(data) !== recoveryBaseline) saveLocal(key, data)
 })
 
+const videoEnabled = computed(() => isPost.value && state.videoPosts === true)
+const clipPath = ref('')
+const clipSize = ref('')
+let clipData = ''
+let clipBytes = 0
+let missingVideo = false
+const mediaNotice = ref('')
+const mediaWarn = ref(false)
+function mediaMessage(message: string, warn = true) {
+  mediaNotice.value = message
+  mediaWarn.value = warn
+  // Pasting usually happens in the text field, away from the attachment controls.
+  if (warn) toast(message)
+}
+function clearClip() {
+  if (clipPath.value) releasePhoto(clipPath.value)
+  clipPath.value = ''
+  clipData = ''
+  clipSize.value = ''
+  clipBytes = 0
+}
+function discardClip() {
+  if (postLocked.value || reading.value) return
+  clearClip()
+  missingVideo = false
+  photoVersion++
+  mediaNotice.value = ''
+}
+function videoError() {
+  mediaMessage('当前设备无法预览，请换用 H.264 编码的 MP4')
+}
+function currentEditor() {
+  if (unloaded || owner.value !== state.me.id || !state.me.active || postPreview.value || previewing.value)
+    return false
+  const pages = getCurrentPages()
+  const route = pages[pages.length - 1]?.route
+  return !route || route === 'pages/write'
+}
 function choose() {
-  if (busy.value || reading.value || paths.value.length >= 3) return
+  if (postLocked.value || reading.value || paths.value.length >= 3) return
+  const session = owner.value
   uni.chooseImage({
     count: 3 - paths.value.length,
     sizeType: ['compressed'],
     success({ tempFiles }) {
-      void appendPhotos(Array.isArray(tempFiles) ? tempFiles : [tempFiles])
+      if (session === owner.value) void appendMedia(Array.isArray(tempFiles) ? tempFiles : [tempFiles])
     },
     fail(error) {
       if (!error.errMsg?.includes('cancel')) toast('无法选择图片，请检查相册权限')
     },
   })
 }
+function chooseMovie() {
+  if (postLocked.value || reading.value || !videoEnabled.value || clipPath.value) return
+  const session = owner.value
+  // #ifdef H5
+  selectMovie((file) => {
+    if (session === owner.value) void appendMedia([file], true)
+  })
+  // #endif
+  // #ifdef MP-WEIXIN
+  uni.chooseMedia({
+    count: 1,
+    mediaType: ['video'],
+    sourceType: ['album', 'camera'],
+    sizeType: ['compressed'],
+    maxDuration: 60,
+    success({ tempFiles }) {
+      const file = tempFiles[0]
+      if (file?.tempFilePath && session === owner.value)
+        void appendMedia([{ path: file.tempFilePath, size: file.size }], true)
+    },
+    fail(error) {
+      if (!error.errMsg?.includes('cancel')) mediaMessage('无法读取视频，请检查相册或相机权限')
+    },
+  })
+  // #endif
+}
 
-async function appendPhotos(files: (File | UniApp.ChooseImageSuccessCallbackResultFile)[]) {
-  if (busy.value || reading.value || unloaded) return
+// The view only sees a local path and size. Never pass large video data through
+// setData, drafts, clipboard text, or the image/thumbnail pipeline.
+async function appendMedia(files: PhotoFile[], forceMovie = false) {
+  if (!currentEditor()) return
+  if (postLocked.value || reading.value) return mediaMessage('请等待当前操作完成后再添加')
   reading.value = true
+  mediaNotice.value = ''
+  const author = owner.value
+  const active = () => author === owner.value && currentEditor()
+  let compressed = false,
+    added = 0
+  const errors = new Set<string>()
   try {
-    for (const file of files.slice(0, 3 - paths.value.length)) {
-      const photo = await readPhoto(file)
-      // #ifdef H5
-      // Dropped files have no uni.chooseImage temporary path.
-      if (!photo.path) photo.path = URL.createObjectURL(file as File)
-      // #endif
-      if (unloaded) return releasePhoto(photo.path)
-      paths.value.push(photo.path)
-      images.push(photo.data)
+    for (const source of files.slice(0, 12)) {
+      if (!active()) return
+      const room = mediaLimit - clipBytes - images.reduce((n, data) => n + encodedSize(data), 0)
+      try {
+        if (forceMovie || isClip(source)) {
+          if (!videoEnabled.value)
+            throw new Error(isPost.value ? '当前服务暂不支持视频' : '视频仅支持话题和动态')
+          if (clipPath.value) throw new Error('每帖限 1 段视频，替换请先移除')
+          if (source.size > room) throw new Error('附件合计不能超过 5 MB，请剪短视频或减少图片')
+          const clip = await readClip(source)
+          if (!active() || clip.bytes > room || !videoEnabled.value) {
+            releasePhoto(clip.path)
+            if (!active()) return
+            throw new Error('视频未添加，请检查大小和当前服务')
+          }
+          clipData = clip.data
+          clipBytes = clip.bytes
+          clipSize.value = fileSize(clip.bytes)
+          clipPath.value = clip.path
+          missingVideo = false
+        } else {
+          if (paths.value.length >= 3) throw new Error('最多添加 3 张图片')
+          let file = source
+          // #ifdef H5
+          file = await preparePhoto(source as File, Math.min(photoLimit, room + 1))
+          compressed ||= file !== source
+          // #endif
+          const photo = await readPhoto(file)
+          // #ifdef H5
+          if (!photo.path) photo.path = URL.createObjectURL(file as File)
+          // #endif
+          if (!active() || encodedSize(photo.data) > room) {
+            releasePhoto(photo.path)
+            if (!active()) return
+            throw new Error('附件合计不能超过 5 MB')
+          }
+          paths.value.push(photo.path)
+          images.push(photo.data)
+          missingPhotos = Math.max(0, missingPhotos - 1)
+        }
+        photoVersion++
+        added++
+        if (isPost.value)
+          postNotice.value =
+            missingVideo || missingPhotos
+              ? '请重新添加 ' + missingLabel(missingPhotos, missingVideo) + '。'
+              : ''
+      } catch (error) {
+        errors.add(error instanceof Error ? error.message : '无法读取附件，请重新选择')
+      }
     }
-  } catch (error) {
-    toast(error instanceof Error ? error.message : '读取失败，请重新选择图片')
+    if (!active()) return
+    if (files.length > 12) errors.add('请分批添加文件')
+    if (errors.size) mediaMessage((added ? '部分未添加。' : '') + Array.from(errors).join('。'))
+    else if (added)
+      mediaMessage(compressed ? '已添加附件，较大的图片已在本机压缩' : '已添加 ' + added + ' 个附件', false)
   } finally {
     reading.value = false
   }
@@ -851,43 +1221,78 @@ async function appendPhotos(files: (File | UniApp.ChooseImageSuccessCallbackResu
 
 // #ifdef H5
 const dragging = ref(false)
-// Read the native DragEvent, including FileList. The uni-app event wrapper
-// only forwards a subset of fields and drops dataTransfer on some browsers.
+function onPaste(event: ClipboardEvent) {
+  if (event.defaultPrevented || !currentEditor()) return
+  const target = event.target
+  if (
+    target instanceof Element &&
+    target !== document.body &&
+    target !== document.documentElement &&
+    !target.closest('.composer')
+  )
+    return
+  const files = mediaFiles(event.clipboardData)
+  if (!files.length) return
+  event.preventDefault()
+  void appendMedia(files)
+}
+async function pasteFromButton() {
+  if (postLocked.value || reading.value || !currentEditor()) return
+  const before = owner.value,
+    kindAtClick = kind.value
+  reading.value = true
+  let files: File[] = []
+  try {
+    files = await clipboardMedia()
+  } catch (error) {
+    if (currentEditor()) mediaMessage(error instanceof Error ? error.message : '请直接粘贴或选择文件')
+  } finally {
+    reading.value = false
+  }
+  if (files.length && owner.value === before && kind.value === kindAtClick) await appendMedia(files)
+}
+// Native events preserve DataTransfer on both uni-app desktop and touch layouts.
+// Register only for the active editor, never poll or read the clipboard on focus.
 const vPhotoDrop = {
   mounted(el: HTMLElement) {
+    document.addEventListener('paste', onPaste)
     el.addEventListener('dragover', dragOver)
     el.addEventListener('dragleave', dragLeave)
-    el.addEventListener('drop', dropPhotos)
+    el.addEventListener('drop', dropFiles)
   },
   unmounted(el: HTMLElement) {
+    document.removeEventListener('paste', onPaste)
     el.removeEventListener('dragover', dragOver)
     el.removeEventListener('dragleave', dragLeave)
-    el.removeEventListener('drop', dropPhotos)
+    el.removeEventListener('drop', dropFiles)
+    dragging.value = false
   },
 }
 function dragOver(event: DragEvent) {
-  if (!event.dataTransfer?.types.includes('Files') || !window.matchMedia('(min-width: 960px)').matches) return
+  if (!event.dataTransfer?.types.includes('Files')) return
   event.preventDefault()
-  dragging.value = paths.value.length < 3 && !busy.value && !reading.value
+  dragging.value =
+    !postLocked.value && !reading.value && (paths.value.length < 3 || (videoEnabled.value && !clipPath.value))
   event.dataTransfer.dropEffect = dragging.value ? 'copy' : 'none'
 }
 function dragLeave(event: DragEvent) {
   if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null))
     dragging.value = false
 }
-function dropPhotos(event: DragEvent) {
-  event.preventDefault()
+function dropFiles(event: DragEvent) {
+  const files = mediaFiles(event.dataTransfer)
   dragging.value = false
-  if (!event.dataTransfer || !window.matchMedia('(min-width: 960px)').matches) return
-  const files = Array.from(event.dataTransfer.files)
-  if (files.length > 3 - paths.value.length) toast('最多 3 张，已按顺序选取')
-  void appendPhotos(files)
+  if (!files.length) return
+  event.preventDefault()
+  void appendMedia(files)
 }
 // #endif
 
 function discard(index: number) {
-  if (busy.value || reading.value) return
+  if (postLocked.value || reading.value) return
+  photoVersion++
   releasePhoto(paths.value[index])
+  mediaNotice.value = ''
   paths.value.splice(index, 1)
   images.splice(index, 1)
   for (const block of program.value.blocks) {
@@ -1246,12 +1651,280 @@ function beijingTime(day: string, time: string, originalTime?: number) {
   return Date.parse(day + 'T' + time + ':00+08:00')
 }
 
-async function publish() {
+const postOwner = computed(() => (state.me.active && owner.value === state.me.id ? owner.value : ''))
+const postKey = computed(() => postDraftKey(apiBase, isShared.value, postOwner.value))
+const pendingKey = computed(() => postDraftKey(apiBase, isShared.value, postOwner.value, 'pending'))
+const localPost = ref<PostDraft>()
+const pendingPost = ref<PostDraft>()
+const recoveryPost = computed(() => pendingPost.value || localPost.value)
+const usingPending = ref(false)
+const postAttempt = ref<PostDraft['attempt']>()
+const postLocked = computed(() => busy.value || !!postAttempt.value?.pending)
+const postNotice = ref('')
+const usingPost = ref(false)
+const draftHint = computed(
+  () =>
+    postNotice.value ||
+    (pendingPost.value && !usingPending.value
+      ? '请先恢复上次提交的文字，核对发布结果。'
+      : localPost.value && !usingPost.value && !usingPending.value
+        ? '本机已有草稿。想保存当前内容，请点「存草稿」。'
+        : '草稿只保存本机文字，图片和视频需重新添加。'),
+)
+let photoVersion = 0
+let missingPhotos = 0
+let attemptContent = ''
+let clearedContent = ''
+let conflictContent = ''
+watch(
+  postKey,
+  (key) => {
+    localPost.value = readPostDraft(key)
+    pendingPost.value = readPostDraft(pendingKey.value)
+    usingPending.value = false
+    usingPost.value = false
+    postAttempt.value = undefined
+    conflictContent = ''
+    postNotice.value = ''
+  },
+  { immediate: true },
+)
+
+function missingLabel(count: number, video: boolean) {
+  return [count ? count + ' 张图片' : '', video ? '1 段视频' : ''].filter(Boolean).join('和')
+}
+function postText(): PostDraft {
+  return {
+    kind: kind.value === 'note' ? 'note' : 'topic',
+    title: title.value,
+    body: body.value,
+    topicType: topicType.value,
+    category: category.value,
+    photoCount: paths.value.length + missingPhotos,
+    ...(clipPath.value || missingVideo ? { hasVideo: true } : {}),
+  }
+}
+// Image data stays in memory. A re-selection is a new payload even at the same file path.
+function postVersion() {
+  return JSON.stringify([postText(), photoVersion])
+}
+function postConflict() {
+  localPost.value = readPostDraft(postKey.value)
+  pendingPost.value = readPostDraft(pendingKey.value)
+  usingPost.value = false
+  usingPending.value = false
+  conflictContent = postVersion()
+  postNotice.value = '本机草稿已变化或存储不可用，请先核对草稿与发布记录。'
+  return false
+}
+function writePost(next?: PostDraft, pending = false) {
+  const key = pending ? pendingKey.value : postKey.value
+  const slot = pending ? pendingPost : localPost
+  if (!updatePostDraft(key, slot.value, next)) return postConflict()
+  slot.value = next
+  if (pending) usingPending.value = !!next
+  else usingPost.value = !!next
+  return true
+}
+function currentPost(pending = false) {
+  const data = postText()
+  const previous = postVersion() === attemptContent && postAttempt.value
+  data.attempt = {
+    id: previous ? previous.id : newPostId(),
+    replayable: !!state.topicTools,
+    pending,
+  }
+  return data
+}
+function saveRevision() {
+  if (conflictContent === postVersion()) {
+    postNotice.value = '这份草稿已在其他页面变更，请先核对发布记录。'
+    return false
+  }
+  const data = currentPost()
+  if (!writePost(data, usingPending.value)) return false
+  attemptContent = postVersion()
+  postAttempt.value = data.attempt && { ...data.attempt }
+  return true
+}
+function keepPost() {
+  if (
+    unloaded ||
+    !isPost.value ||
+    !postKey.value ||
+    postLocked.value ||
+    (localPost.value && !usingPost.value && !usingPending.value) ||
+    clearedContent === postVersion() ||
+    (!title.value.trim() && !body.value.trim())
+  )
+    return
+  saveRevision()
+}
+onHide(keepPost)
+// #ifdef H5
+window.addEventListener('pagehide', keepPost)
+// #endif
+
+async function savePost() {
+  if (postLocked.value || reading.value) return
+  if (!title.value.trim() && !body.value.trim()) return toast('写点文字再保存吧')
+  const key = postKey.value
+  if (
+    localPost.value &&
+    !usingPost.value &&
+    !usingPending.value &&
+    !(await confirm('覆盖本机草稿？', localPost.value.title || localPost.value.body.slice(0, 45)))
+  )
+    return
+  if (key !== postKey.value || postLocked.value || reading.value || unloaded) return
+  if (!saveRevision()) return toast(postNotice.value)
+  clearedContent = ''
+  postNotice.value = ''
+  toast('文字已存本机，恢复后请重新添加图片和视频')
+}
+async function restorePost() {
+  const saved = recoveryPost.value
+  const pending = !!pendingPost.value
+  const key = pending ? pendingKey.value : postKey.value
+  if (!saved || postLocked.value || reading.value) return
+  if (
+    (title.value || body.value || paths.value.length || clipPath.value) &&
+    !(await confirm('恢复本机草稿？', '当前内容将被替换，草稿中的图片和视频需重新添加。'))
+  )
+    return
+  if (key !== (pending ? pendingKey.value : postKey.value) || postLocked.value || reading.value || unloaded)
+    return
+  if (!samePostDraft(readPostDraft(key), saved)) {
+    postConflict()
+    return toast('草稿已变化，请重新核对')
+  }
+  while (paths.value.length) discard(paths.value.length - 1)
+  if (clipPath.value) discardClip()
+  missingVideo = !!saved.hasVideo
+  mediaNotice.value = ''
+  kind.value = saved.kind
+  topicType.value = saved.topicType
+  noteTitle.value = !!saved.title
+  title.value = saved.title
+  body.value = saved.body
+  pickCategory(saved.category)
+  usingPending.value = pending
+  usingPost.value = !pending || (!!saved.attempt && saved.attempt.id === localPost.value?.attempt?.id)
+  conflictContent = ''
+  missingPhotos = saved.photoCount
+  postAttempt.value = saved.attempt && { ...saved.attempt }
+  attemptContent = saved.photoCount || saved.hasVideo ? '' : postVersion()
+  // Upgrade older text drafts once, before two pages can submit different IDs for the same revision.
+  if (!saved.attempt && !saved.photoCount && !saved.hasVideo && !saveRevision())
+    return toast(postNotice.value)
+  const missing = missingLabel(missingPhotos, missingVideo)
+  postNotice.value = missing ? '已恢复文字，请重新添加 ' + missing + '。' : ''
+  if (postAttempt.value?.pending) await checkPost()
+  else toast(postNotice.value || '已恢复文字草稿')
+}
+async function clearPost() {
+  const key = postKey.value
+  const pending = !!pendingPost.value
+  if (
+    postLocked.value ||
+    !(await confirm(
+      pending ? '清除上次提交的恢复记录？' : '清除本机草稿？',
+      '当前填写的内容仍会保留，不会撤销已提交的发布。',
+    ))
+  )
+    return
+  if (key !== postKey.value || postLocked.value || unloaded || !writePost(undefined, pending)) return
+  clearedContent = postVersion()
+  postNotice.value = '已清除草稿。继续修改后，离开时会重新暂存文字。'
+}
+function previewPost(open: boolean) {
   if (busy.value || reading.value) return
-  if (owner.value !== state.me.id || (copyId.value !== null && !copySource.value))
+  if (open && kind.value === 'topic' && !title.value.trim()) return toast('请填写话题标题')
+  if (open && !body.value.trim()) return toast('请填写正文')
+  postPreview.value = open
+  uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+}
+
+// Keep an independent receipt while the request is in flight. Never take over an
+// unopened draft, or an attempt another page is still checking.
+function beginPost() {
+  const data = currentPost(true)
+  if (conflictContent === postVersion() || (pendingPost.value && !usingPending.value)) return postConflict()
+  if (usingPost.value && !samePostDraft(localPost.value, readPostDraft(postKey.value))) return postConflict()
+  if (!writePost(data, true)) return false
+  // Link the active draft to its sent revision so recovery can clear just that revision.
+  if (usingPost.value && !writePost({ ...data, attempt: { ...data.attempt!, pending: false } })) {
+    updatePostDraft(pendingKey.value, data)
+    return postConflict()
+  }
+  postAttempt.value = { ...data.attempt! }
+  attemptContent = postVersion()
+  return true
+}
+
+function settlePost(sent: boolean) {
+  const attempt = postAttempt.value
+  if (!attempt) return
+  attempt.pending = false
+  const matching = usingPost.value && localPost.value?.attempt?.id === attempt.id
+  const pending = usingPending.value && pendingPost.value?.attempt?.id === attempt.id
+  if (sent) {
+    // Check the two slots independently. A newer ordinary draft must survive a late receipt.
+    if (pending) writePost(undefined, true)
+    if (matching && localPost.value?.attempt?.id === attempt.id) writePost()
+    return
+  }
+  // If an unrelated draft occupies the ordinary slot, keep this retry in the recovery slot.
+  if (pending && localPost.value && !matching) {
+    writePost(currentPost(), true)
+    return
+  }
+  if (writePost(currentPost()) && pending) writePost(undefined, true)
+}
+
+async function checkPost() {
+  const attempt = postAttempt.value
+  if (busy.value || !attempt?.pending) return
+  busy.value = true
+  const key = postKey.value
+  const pages = getCurrentPages()
+  const origin = pages[pages.length - 1]
+  let leaving = false
+  try {
+    const ok = await refresh()
+    if (!ok || unloaded || key !== postKey.value || !key || attempt !== postAttempt.value) return
+    const found = publishedPost(state.entries, owner.value, attempt)
+    if (found) {
+      settlePost(true)
+      leaving = true
+      return finishPublish(found, origin)
+    }
+    if (
+      (!attempt.replayable || !state.topicTools || !attemptContent) &&
+      !(await confirm(
+        '已核对过「我的」发布记录？',
+        '无法自动确认上次结果。仅在确认没有发布成功后，才可继续编辑和重试。',
+      ))
+    ) {
+      busy.value = false
+      return
+    }
+    if (key === postKey.value && !unloaded && attempt === postAttempt.value) {
+      settlePost(false)
+      toast(postNotice.value || '未查到发布记录，请核对后重试')
+    }
+  } finally {
+    if (!leaving) busy.value = false
+  }
+}
+
+async function publish() {
+  if (postLocked.value || reading.value) return
+  if (!state.me.active || owner.value !== state.me.id || (copyId.value !== null && !copySource.value))
     return toast('当前无法发布')
   if (isEdit.value && (!editing.value || !original.value)) return toast('当前无法编辑')
   if (eventConflict.value) return toast('活动已变更，请返回重新编辑')
+  if (clipPath.value && (!videoEnabled.value || !clipData)) return toast('视频服务已变更，请刷新后重试')
   const post = {
     category: selectedCategory.value,
     title: title.value.trim(),
@@ -1278,6 +1951,10 @@ async function publish() {
       // A pre-upgrade server must reject this command, not silently save an ordinary discussion.
       action = 'createTopic'
       Object.assign(post, { topicType: topicType.value })
+    }
+    if (clipPath.value) {
+      action = 'createVideoPost'
+      Object.assign(post, { video: clipData })
     }
   }
   if (kind.value === 'event') {
@@ -1325,27 +2002,87 @@ async function publish() {
   const origin = pages[pages.length - 1]
   const savedKey = draftKey.value
   const savedDraft = draft.value
-  const result = await act(action, post)
-  if (
-    result &&
-    savedDraft &&
-    JSON.stringify(savedDraft) === activeDraft &&
-    JSON.stringify(readLocal<EventDraft | undefined>(savedKey, undefined)) === JSON.stringify(savedDraft)
-  )
-    saveLocal(savedKey)
+  const key = postKey.value
+  const posting = isPost.value
+  let leaving = false
+  try {
+    if (posting) {
+      if (missingPhotos || missingVideo) {
+        const sendText = await confirm(
+          paths.value.length || clipPath.value ? '仍按当前内容发布？' : '仅发布文字？',
+          '原草稿还有 ' +
+            missingLabel(missingPhotos, missingVideo) +
+            '没有添加。可以返回补充，或确认按当前内容发布。',
+        )
+        if (!sendText || unloaded || key !== postKey.value) {
+          busy.value = false
+          return
+        }
+        missingPhotos = 0
+        missingVideo = false
+        postNotice.value = ''
+      }
+      if (!beginPost()) {
+        const previous = attemptContent === postVersion() ? postAttempt.value : undefined
+        await refresh(true)
+        if (key !== postKey.value || unloaded) return
+        const found = publishedPost(state.entries, owner.value, previous)
+        if (found) {
+          leaving = true
+          return finishPublish(found, origin)
+        }
+        postPreview.value = false
+        return toast(postNotice.value)
+      }
+      if (state.topicTools || clipPath.value) Object.assign(post, { clientPostId: postAttempt.value!.id })
+    }
+    let rejected = false
+    const result = await act(action, post, (status) => {
+      rejected = status >= 400 && status < 500 && status !== 408
+    })
+    let entryId = result?.entryId
+    if (posting) {
+      const attempt = postAttempt.value
+      if (!attempt || !key || key !== postKey.value) return
+      if (!entryId && !rejected) {
+        await refresh(true)
+        if (key !== postKey.value || attempt !== postAttempt.value) return
+        entryId = publishedPost(state.entries, owner.value, attempt)
+      }
+      if (entryId || rejected) settlePost(!!entryId)
+      if (!entryId) {
+        busy.value = false
+        if (rejected && !unloaded) postPreview.value = false
+        return
+      }
+    }
+    if (
+      result &&
+      savedDraft &&
+      JSON.stringify(savedDraft) === activeDraft &&
+      JSON.stringify(readLocal<EventDraft | undefined>(savedKey, undefined)) === JSON.stringify(savedDraft)
+    )
+      saveLocal(savedKey)
+    if (!result && !entryId) {
+      busy.value = false
+      return
+    }
+    leaving = true
+    finishPublish(entryId, origin)
+  } finally {
+    if (!leaving) busy.value = false
+  }
+}
+function finishPublish(entryId: string | undefined, origin: unknown) {
   const stack = getCurrentPages()
   if (unloaded || stack[stack.length - 1] !== origin) {
     busy.value = false
     return
   }
-  if (!result) {
-    busy.value = false
-    return
-  }
-  if (isEdit.value || !result.entryId) return back()
+  if (isEdit.value || !entryId) return back()
   const page = kind.value === 'listing' ? '/pages/listing' : '/pages/detail'
   uni.redirectTo({
-    url: page + '?id=' + encodeURIComponent(result.entryId),
+    url: page + '?id=' + encodeURIComponent(entryId),
     success: () => toast('发布成功'),
     fail: () => {
       const current = getCurrentPages()
@@ -1460,6 +2197,7 @@ async function publish() {
   text-align: left;
 }
 .saved-draft .clear-draft,
+.saved-draft .clear-post,
 .template-item .delete-template {
   color: #9c4b35;
 }
@@ -1538,6 +2276,131 @@ async function publish() {
   font-weight: 700;
   box-shadow: 0 3rpx 8rpx #142d2210;
 }
+.kind-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+@media screen and (min-width: 960px) {
+  .kind-symbol {
+    display: none;
+  }
+}
+.post-head {
+  margin: 0 4px 12px;
+}
+.kinds.post-kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  background: transparent;
+  padding: 0;
+  margin-bottom: 12px;
+}
+.post-kinds .kind {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: auto;
+  min-height: 36px;
+  line-height: 1.5;
+  font-size: 13px;
+  border-radius: 12px;
+  background: #eaf0ec;
+}
+.post-kinds .kind-topic,
+.post-kinds .kind-note {
+  order: -1;
+  min-height: 74px;
+  border: 1px solid #dce7df;
+  background: #fff;
+  color: #274338;
+  font-size: 16px;
+  font-weight: 650;
+}
+.post-kinds .selected {
+  color: #116544;
+  border-color: #439471;
+  background: #e4f4ea;
+}
+.post-kinds .selected .intent {
+  color: #266849;
+}
+.intent {
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #51695e;
+}
+.post-saved,
+.post-warning {
+  padding: 10px 14px;
+  border-radius: 12px;
+  margin-bottom: 12px;
+  background: #eef4ef;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.post-saved > .cut,
+.post-meta > .cut {
+  flex: 1;
+  min-width: 0;
+}
+.post-saved button {
+  flex: none;
+}
+.post-warning {
+  color: #865320;
+  background: #fff2dc;
+  margin-top: 12px;
+}
+.post-link {
+  font-size: 14px;
+  font-weight: 600;
+  color: #14694b;
+  text-align: left;
+  min-height: 36px;
+  line-height: 36px;
+}
+.post-preview {
+  min-width: 0;
+  font-size: 16px;
+}
+.post-meta {
+  gap: 8px;
+  margin: 16px 0;
+  font-size: 14px;
+}
+.post-privacy {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: #466357;
+  background: #f3f8f4;
+}
+.post-preview .post-heading {
+  font-size: 21px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+.post-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.post-preview .post-single {
+  width: 100%;
+  max-width: 460px;
+  height: auto;
+}
+.post-single .post-photo {
+  display: block;
+  height: auto;
+}
+.post-preview + .publish-sidebar .publish {
+  margin-top: 14px;
+}
 .topic-picker {
   padding-bottom: 24rpx;
   margin-bottom: 18rpx;
@@ -1595,11 +2458,13 @@ async function publish() {
   gap: 18rpx;
   margin-top: 16rpx;
 }
+.post-tile,
 .tile {
   width: 176rpx;
   height: 176rpx;
   position: relative;
 }
+.post-photo,
 .preview {
   width: 100%;
   height: 100%;
@@ -1640,6 +2505,184 @@ async function publish() {
 }
 .limits {
   margin-top: 16rpx;
+}
+.media-heading {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+.media-title {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.media-count,
+.drop-hint,
+.clip-meta,
+.clip-summary,
+.media-status {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #64766b;
+}
+.media-title .section-title {
+  font-size: 16px;
+}
+.media-gallery {
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 9px;
+  margin-top: 10px;
+}
+.media-gallery .tile {
+  width: calc((100% - 27px) / 4);
+  height: auto;
+  min-height: 75px;
+  aspect-ratio: 1;
+  flex: none;
+  max-width: 108px;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.media-gallery .preview {
+  position: absolute;
+  inset: 0;
+}
+.media-gallery .add-photo,
+.media-gallery .add-movie {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  flex: 1;
+  aspect-ratio: auto;
+  min-width: 65px;
+  max-width: none;
+  min-height: 77px;
+  padding: 7px 1px;
+  border: 1px dashed #9fc7b0;
+  border-radius: 12px;
+  color: #176a4b;
+  background: #f4faf5;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 550;
+}
+.media-gallery .add-movie {
+  background: #f1f7f7;
+  border-color: #acc9c7;
+  color: #276963;
+}
+.video-icon {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 24px;
+  height: 19px;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  margin: 2px 0;
+}
+.play-triangle {
+  height: 0;
+  width: 0;
+  margin-left: 2px;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 6px solid currentColor;
+}
+.media-gallery .discard {
+  top: 3px;
+  right: 3px;
+  z-index: 1;
+  width: 26px;
+  height: 26px;
+}
+.paste-files,
+.remove-video {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 11px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #126947;
+  border-radius: 9px;
+  background: #e9f5ed;
+  font-weight: 600;
+}
+.drop-hint,
+.media-status,
+.clip-summary {
+  margin-top: 10px;
+}
+.paste-key {
+  font-weight: 600;
+  color: #436351;
+}
+.media-status {
+  color: #137044;
+}
+.media-status.media-warn {
+  color: #96521b;
+}
+.post-movie {
+  display: block;
+  margin: 14px 0 0;
+  background: #112a23;
+  width: 100%;
+  height: 338rpx;
+  max-height: 375px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.clip-meta {
+  margin-top: 7px;
+  gap: 8px;
+}
+.remove-video {
+  background: #faf1ec;
+  color: #97512e;
+}
+@media screen and (min-width: 960px) {
+  .media-heading {
+    margin-top: 0;
+  }
+  .media-gallery .tile {
+    height: 98px;
+    width: 98px;
+  }
+  .media-gallery .add-movie,
+  .media-gallery .add-photo {
+    height: 98px;
+    max-width: 184px;
+  }
+  .media-gallery .add-photo:hover,
+  .media-gallery .add-movie:hover,
+  .paste-files:hover {
+    border-color: #459a76;
+    background: #e6f4e8;
+  }
+  .post-movie {
+    height: 310px;
+  }
+  .clip-summary {
+    font-size: 14px;
+    color: #216448;
+  }
+}
+@media screen and (max-width: 355px) {
+  .media-gallery {
+    gap: 6px;
+  }
+  .media-gallery .add-movie,
+  .media-gallery .add-photo {
+    font-size: 12px;
+    min-width: 56px;
+  }
 }
 .category-title {
   margin: 32rpx 0 20rpx;
@@ -1915,6 +2958,7 @@ async function publish() {
     margin-top: 12px;
     gap: 14px;
   }
+  .post-tile,
   .tile {
     width: 106px;
     height: 94px;
@@ -1923,6 +2967,7 @@ async function publish() {
   .add-photo {
     border-radius: 10px;
   }
+  .post-photo,
   .preview {
     cursor: zoom-in;
   }

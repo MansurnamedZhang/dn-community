@@ -1,3 +1,4 @@
+import { clearTopicRelations, removeAccepted } from './topic-engagement.mjs'
 import { check } from './input.mjs'
 import { reconcileEvent } from './event-program.mjs'
 
@@ -212,7 +213,7 @@ function leaveEvents(sql, id, now) {
 }
 
 // Called inside the same write transaction that authenticated this session.
-export function closeAccount(sql, me, input, now) {
+export function closeAccount(sql, me, input, now, notify) {
   check(me?.id && input?.memberId === me.id, '只能注销本人账号', 403)
   check(input.confirmation === '确认注销', '请输入“确认注销”')
   const id = me.id
@@ -223,6 +224,9 @@ export function closeAccount(sql, me, input, now) {
   checkObligations(sql, id, now)
   revokeAccess(sql, id)
   clearNotices(sql, id, member.name)
+  clearTopicRelations(sql, id, undefined, true)
+  removeAccepted(sql, id, notify, now)
+  sql.run('DELETE FROM post_receipts WHERE authorId=?', id)
   clearPublications(sql, id)
   clearChats(sql, id)
   leaveEvents(sql, id, now)

@@ -1,6 +1,6 @@
-type PhotoFile = File | UniApp.ChooseImageSuccessCallbackResultFile
+export type PhotoFile = File | UniApp.ChooseImageSuccessCallbackResultFile
 
-function readBytes(file: PhotoFile): Promise<ArrayBuffer> {
+export function readBytes(file: PhotoFile): Promise<ArrayBuffer> {
   // #ifdef H5
   return (file as File).arrayBuffer()
   // #endif

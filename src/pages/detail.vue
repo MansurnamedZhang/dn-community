@@ -114,6 +114,12 @@
         <text user-select>{{ entry.body }}</text>
       </view>
       <PhotoGallery v-if="gallery.length" :urls="gallery" detail :event="isEvent && !entry.program" />
+      <PostVideo
+        v-if="!isEvent && entry.video"
+        :entry-id="entry.id"
+        :path="entry.video"
+        :covered="!!sharing || reportTarget !== null"
+      />
       <EventStory
         v-if="entry.program?.blocks.length"
         :key="entry.id + '-' + entry.eventVersion"
@@ -123,10 +129,34 @@
       <TopicProgress
         v-if="entry.kind === 'topic' && entry.topic?.status"
         :entry="entry"
+        :accepted="accepted"
         :saved="progressSaved"
         :busy="busy"
         :reporting="reportTarget !== null"
         @progress="updateProgress"
+        @claim="claimFeedback"
+        @jump="scrollToComment"
+        @reopen="acceptAnswer('')"
+      >
+        <template #answer>
+          <view v-if="accepted" class="message">
+            <text v-if="accepted.text" user-select>{{ accepted.text }}</text>
+            <view v-if="accepted.code" class="message-art">
+              <StickerArt :code="accepted.code" size="compact">{{ accepted.code }}</StickerArt>
+            </view>
+          </view>
+        </template>
+      </TopicProgress>
+      <TopicEngagement
+        v-if="topicTools"
+        :key="entry.id + '-' + state.me.id"
+        :entry="entry"
+        :saved="summarySaved"
+        :busy="busy"
+        :reporting="reportTarget !== null"
+        @follow="followTopic"
+        @respond="respondToTopic"
+        @summary="updateSummary"
       />
       <view class="between actions">
         <view class="row">
@@ -383,35 +413,114 @@
         <text class="hint">{{ replies.length }}</text>
       </view>
       <view v-if="hiddenEvent" class="hint discussion-closed">活动已下架，暂时无法发表评论。</view>
-      <view v-if="!hiddenEvent && replyTo" class="between replying">
-        <text class="snippet">
-          {{ target ? '回复 ' + member(target.authorId).name + ' · ' + target.body : '原评论已删除' }}
-        </text>
-        <text class="link" @tap="replyTo = ''">取消回复</text>
-      </view>
-      <!-- #ifdef H5 -->
-      <view v-send-shortcut>
-        <!-- #endif -->
-        <textarea
-          v-if="!hiddenEvent && reportTarget === null && !visibility"
-          v-model="draft"
-          class="field comment"
-          :focus="focused"
-          :maxlength="500"
-          :disabled="busy"
-          :cursor-spacing="80"
-          @blur="focused = false"
-          :placeholder="replyTo ? '写下你的回复…' : isEvent ? '想问问发起人，或和大家聊聊…' : '写下你的评论…'"
-        />
+      <view
+        v-if="!hiddenEvent && state.me.active && reportTarget === null && !visibility"
+        id="comment-composer"
+        class="comment-composer"
+        @keydown.esc="pickerOpen = false"
+      >
+        <view v-if="replyTo" class="between replying">
+          <text class="snippet">{{ quote(replyTo) }}</text>
+          <button
+            class="link"
+            role="button"
+            tabindex="0"
+            :disabled="busy"
+            @keydown="buttonKeydown"
+            @tap="replyTo = ''"
+          >
+            取消回复
+          </button>
+        </view>
         <!-- #ifdef H5 -->
-      </view>
-      <!-- #endif -->
-      <view v-if="!hiddenEvent" class="between send-row">
-        <text class="hint">{{ draft.length }} / 500</text>
-        <!-- #ifdef H5 -->
-        <text class="desktop hint shortcut">Ctrl / ⌘ + Enter 发送</text>
+        <view v-send-shortcut>
+          <!-- #endif -->
+          <textarea
+            v-model="draft"
+            class="field comment"
+            :focus="focused"
+            :maxlength="1000"
+            :disabled="busy"
+            :cursor-spacing="80"
+            @focus="pickerOpen = false"
+            @blur="focused = false"
+            :placeholder="
+              picked
+                ? '也可以配上一句话…'
+                : replyTo
+                  ? '写下你的回复…'
+                  : isEvent
+                    ? '想问问发起人，或和大家聊聊…'
+                    : '写下你的评论…'
+            "
+          />
+          <!-- #ifdef H5 -->
+        </view>
         <!-- #endif -->
-        <button class="primary send" :disabled="busy || !draft.trim()" @tap="send">发送</button>
+        <view v-if="picked" class="row sticker-preview">
+          <StickerArt :code="picked.code" size="pending">{{ picked.code }}</StickerArt>
+          <view class="preview-caption">
+            <text class="preview-name">{{ picked.label }}</text>
+            <text class="hint">可搭配文字发送</text>
+          </view>
+          <button
+            class="remove-sticker"
+            role="button"
+            tabindex="0"
+            aria-label="移除表情"
+            :disabled="busy"
+            @keydown="buttonKeydown"
+            @tap="stickerCode = ''"
+          >
+            <DnIcon name="x" color="muted" :size="32" />
+          </button>
+        </view>
+        <view class="row send-row">
+          <button
+            class="row comment-sticker-toggle"
+            :class="{ active: pickerOpen }"
+            role="button"
+            tabindex="0"
+            :aria-label="pickerOpen ? '收起表情包' : '表情包'"
+            :aria-expanded="pickerOpen"
+            :disabled="busy"
+            @keydown="buttonKeydown"
+            @tap="togglePicker"
+          >
+            <view class="comment-smile" />
+            <text>{{ pickerOpen ? '收起' : picked ? '更换' : '表情' }}</text>
+          </button>
+          <text class="hint comment-count" :class="{ 'count-exceeded': length > 500 }">
+            {{ counter }}
+          </text>
+          <!-- #ifdef H5 -->
+          <text class="desktop hint shortcut">Ctrl / ⌘ + Enter 发送</text>
+          <!-- #endif -->
+          <button
+            class="primary send"
+            role="button"
+            tabindex="0"
+            :disabled="busy || !length || length > 500 || !state.me.active"
+            @keydown="buttonKeydown"
+            @tap="send"
+          >
+            发送
+          </button>
+        </view>
+        <view v-if="length > 500" class="hint count-exceeded" role="alert">
+          请删减 {{ length - 500 }} 个字{{
+            picked && length - 500 <= picked.code.length + 1 ? '或移除表情' : ''
+          }}
+        </view>
+        <StickerPicker
+          v-if="pickerVisited"
+          :open="pickerOpen"
+          :busy="busy"
+          :selected="stickerCode"
+          @send="chooseSticker"
+        >
+          <text v-if="pickerOpen" class="hint">正在加载表情…</text>
+        </StickerPicker>
       </view>
       <view v-if="!hiddenEvent && !replies.length" class="hint first">
         {{ isEvent ? '还没有讨论，来聊聊活动吧' : '还没有评论，来坐沙发吧' }}
@@ -428,16 +537,30 @@
           <view class="row byline" @tap="person(item.authorId)">
             <view class="name"><MemberName :user="member(item.authorId)" /></view>
             <text v-if="item.authorId === entry.authorId" class="tag">{{ isEvent ? '发起人' : '作者' }}</text>
+            <text v-if="accepted?.id === item.id" class="tag accepted-mark">已采纳</text>
           </view>
           <view v-if="item.replyTo" class="quote" @tap="scrollToComment(item.replyTo)">
             {{ quote(item.replyTo) }}
           </view>
           <view class="message">
-            <text user-select>{{ item.body }}</text>
+            <text v-if="item.text" user-select>{{ item.text }}</text>
+            <view v-if="item.code" class="message-art">
+              <StickerArt :code="item.code">{{ item.code }}</StickerArt>
+            </view>
           </view>
-          <view class="between">
+          <view class="between reply-actions">
             <text class="hint">{{ timeAgo(item.createdAt) }}</text>
             <view class="row tools" @keydown="eventActionKey" @keyup="eventActionKey">
+              <button
+                v-if="canAccept(item)"
+                class="link topic-accept"
+                role="button"
+                tabindex="0"
+                :disabled="busy"
+                @tap="acceptAnswer(item.id)"
+              >
+                采纳回答
+              </button>
               <button v-if="!hiddenEvent" class="link" role="button" tabindex="0" @tap="startReply(item.id)">
                 回复
               </button>
@@ -556,16 +679,22 @@ import { advancedSignup, attendeeCount, cover, eventRange, status } from '@/lib/
 import { priceLabel } from '@/lib/money'
 import PaidEvent from '@/components/PaidEvent.vue'
 import PhotoGallery from '@/components/PhotoGallery.vue'
+import PostVideo from '@/components/PostVideo.vue'
+import StickerPicker from '@/room/StickerPicker.vue'
+import StickerArt from '@/room/StickerArt.vue'
+import { commentParts, commentSummary, commentLength, makeComment, readSticker } from '@/lib/stickers'
 import ShareSheet from '@/components/ShareSheet.vue'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import TopicProgress from '@/components/TopicProgress.vue'
-import type { TopicStatus } from '@/lib/model'
+import TopicEngagement from '@/components/TopicEngagement.vue'
+import type { Reply, TopicStatus } from '@/lib/model'
 import { isTopicOpen, topicStatusLabels, topicTypeLabels, topicTypeOf } from '@/lib/topics'
 import { compactPreview, returnToCommunity, usePageShare } from '@/lib/share'
 // #ifdef H5
 import PageBar from '@/components/web/PageBar.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
+import { protectPageDraft } from '@/lib/pageRecovery'
 import lake from '@/components/web/lakeside.webp'
 const desktop = useDesktop()
 import { isSaved, toggleSaved } from '@/lib/webSaved'
@@ -861,8 +990,67 @@ async function removeEntry() {
   }
 }
 
-const replies = computed(() => state.comments.filter((item) => item.entryId === id.value))
+const replies = computed(() =>
+  state.comments
+    .filter((item) => item.entryId === id.value)
+    .map((item) => ({ ...item, ...commentParts(item.body) })),
+)
 const byId = computed(() => new Map(replies.value.map((item) => [item.id, item])))
+const topicTools = computed(
+  () => state.topicTools === true && state.me.active && entry.value?.kind === 'topic',
+)
+const helpTools = computed(() => topicTools.value && entry.value?.topic?.type === 'help')
+const accepted = computed(() =>
+  helpTools.value ? byId.value.get(entry.value?.engagement?.acceptedId || '') : undefined,
+)
+function canAccept(reply: Reply) {
+  return (
+    helpTools.value &&
+    mine.value &&
+    !entry.value?.engagement?.acceptedId &&
+    reply.authorId !== state.me.id &&
+    member(reply.authorId).active &&
+    !state.unavailableDirectIds.includes(reply.authorId)
+  )
+}
+function acceptAnswer(commentId: string) {
+  const item = entry.value
+  if (!helpTools.value || !mine.value || !item) return
+  const reply = byId.value.get(commentId)
+  if (commentId ? !reply || !canAccept(reply) : !accepted.value) return
+  void submit(
+    'topicAccept',
+    { entryId: item.id, version: item.topic?.version ?? 0, commentId },
+    commentId ? '已采纳，问题已解决' : '已取消采纳并重开',
+  )
+}
+function claimFeedback(claimed: boolean) {
+  const item = entry.value
+  if (!topicTools.value || !admin.value || item?.topic?.type !== 'feedback' || !isTopicOpen(item)) return
+  if (claimed ? !!item.engagement?.handlerId : item.engagement?.handlerId !== state.me.id) return
+  void submit(
+    'topicClaim',
+    { entryId: item.id, version: item.topic.version, claimed },
+    claimed ? '已认领反馈' : '已取消认领',
+  )
+}
+function followTopic(mode: 'result' | 'progress' | 'off') {
+  if (!topicTools.value) return
+  void submit('topicFollow', { entryId: id.value, mode }, mode === 'off' ? '已取消关注' : '关注设置已更新')
+}
+function respondToTopic(enabled: boolean) {
+  if (!topicTools.value || mine.value) return
+  const feedback = entry.value?.topic?.type === 'feedback'
+  const message = feedback ? (enabled ? '已记录反馈' : '已撤回反馈') : enabled ? '已表达意向' : '已撤回意向'
+  void submit('topicRespond', { entryId: id.value, enabled }, message)
+}
+const summarySaved = ref(0)
+async function updateSummary(version: number, summary: string) {
+  if (!topicTools.value || !mine.value) return
+  if (await submit('topicSummary', { entryId: id.value, version, summary }, '讨论小结已更新')) {
+    summarySaved.value++
+  }
+}
 function scrollDiscussion(selector: string, duration: number, offsetTop = 0) {
   // #ifdef H5
   // uni.pageScrollTo ignores offsetTop on H5. Respect the sticky header and skip cached pages.
@@ -887,10 +1075,61 @@ const replyTo = ref('')
 const target = computed(() => byId.value.get(replyTo.value))
 const draft = ref('')
 const focused = ref(false)
+const pickerOpen = ref(false)
+const pickerVisited = ref(false)
+const stickerCode = ref('')
+const picked = computed(() => readSticker(stickerCode.value))
+// Native inputs count UTF-16 units. Leave room for 500 emoji and enforce the
+// service's actual limit on the trimmed text + separator + optional sticker.
+const length = computed(() => commentLength(draft.value, stickerCode.value))
+const counter = computed(() => {
+  if (!picked.value) return length.value + ' / 500'
+  const left = 500 - length.value - (draft.value.trim() ? 0 : 1)
+  return left < 0 ? '超出 ' + -left + ' 字' : '还可写 ' + left + ' 字'
+})
+// #ifdef H5
+// A sticker-only draft is invisible to the page recovery input scan.
+protectPageDraft(() => !!(stickerCode.value || draft.value))
+// #endif
+function resetComment() {
+  draft.value = ''
+  stickerCode.value = ''
+  replyTo.value = ''
+  pickerOpen.value = false
+  focused.value = false
+}
+watch(
+  [id, () => state.me.id, () => state.me.active],
+  () => {
+    resetComment()
+    pickerVisited.value = false
+  },
+  { flush: 'sync' },
+)
+
+async function togglePicker() {
+  if (busy.value || !canCompose.value) return
+  pickerOpen.value = !pickerOpen.value
+  if (!pickerOpen.value) return
+  pickerVisited.value = true
+  focused.value = false
+  // #ifdef MP-WEIXIN
+  uni.hideKeyboard()
+  // #endif
+  await nextTick()
+  if (pickerOpen.value) scrollDiscussion('#comment-composer', 120, -12)
+}
+function chooseSticker(code: string) {
+  if (!pickerOpen.value || busy.value || !canCompose.value || !readSticker(code)) return
+  stickerCode.value = code
+  pickerOpen.value = false
+}
 
 function quote(commentId: string) {
   const parent = byId.value.get(commentId)
-  return parent ? '回复 ' + member(parent.authorId).name + ' · ' + parent.body : '原评论已删除'
+  return parent
+    ? '回复 ' + member(parent.authorId).name + ' · ' + commentSummary(parent.body)
+    : '原评论已删除'
 }
 function scrollToComment(commentId: string) {
   if (byId.value.has(commentId)) scrollDiscussion('#comment-' + commentId, 200)
@@ -901,34 +1140,51 @@ async function startReply(commentId: string) {
     scrollDiscussion('#discussion', 200)
     return
   }
+  pickerOpen.value = false
   replyTo.value = commentId
   await nextTick()
   scrollDiscussion('#discussion', 0)
   focused.value = true
 }
 async function send() {
-  if (hiddenEvent.value || visibility.value) return
-  const body = draft.value.trim()
-  if (!body) return
+  if (busy.value || !canCompose.value || !length.value || length.value > 500) return
   if (replyTo.value && !target.value) return toast('原评论已删除，请取消回复后再发送')
+  const body = makeComment(draft.value, stickerCode.value)
   const params = { entryId: id.value, body, ...(replyTo.value ? { replyTo: replyTo.value } : {}) }
-  if (await submit('comment', params)) {
-    draft.value = ''
-    replyTo.value = ''
-    focused.value = false
+  const owner = state.me.id
+  busy.value = true
+  pickerOpen.value = false
+  try {
+    const result = await act('comment', params)
+    if (!result || owner !== state.me.id || params.entryId !== id.value) return
+    resetComment()
     toast('发送成功')
     await nextTick()
-    const last = replies.value[replies.value.length - 1]
-    if (last) scrollToComment(last.id)
+    if (result.commentId) scrollToComment(result.commentId)
+  } finally {
+    busy.value = false
   }
 }
 async function removeComment(commentId: string) {
-  if (!(await confirm('删除评论？', '删除后无法恢复。'))) return
+  const warning = accepted.value?.id === commentId ? '这条回答已被采纳，删除后将移除采纳标记。' : ''
+  if (!(await confirm('删除评论？', warning + '删除后无法恢复。'))) return
   if (await submit('removeComment', { commentId })) toast('评论已删除')
 }
 
 // null closes the dialog, an empty id refers to the post itself.
 const reportTarget = ref<string | null>(null)
+const canCompose = computed(
+  () =>
+    !!entry.value &&
+    state.me.active &&
+    !hiddenEvent.value &&
+    !visibility.value &&
+    reportTarget.value === null &&
+    !sharing.value,
+)
+watch(canCompose, (allowed) => {
+  if (!allowed) pickerOpen.value = false
+})
 const reason = ref('')
 function report(commentId: string) {
   if (busy.value) return
@@ -1461,6 +1717,115 @@ async function submitReport() {
 }
 .send-row {
   margin-top: 14rpx;
+  gap: 10px;
+}
+.comment-composer {
+  scroll-margin-top: 90px;
+}
+.comment-sticker-toggle {
+  gap: 6px;
+  flex: none;
+  padding: 0 11px;
+  height: 38px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #14664d;
+  background: #eff6f1;
+}
+.comment-sticker-toggle.active,
+.comment-sticker-toggle:active {
+  background: #d7eee1;
+  color: #0f5a42;
+}
+.comment-smile {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  position: relative;
+  box-sizing: border-box;
+}
+.comment-smile::before,
+.comment-smile::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+}
+.comment-smile::before {
+  left: 4px;
+  top: 4px;
+  width: 2px;
+  height: 3px;
+  background: currentColor;
+  box-shadow: 6px 0 currentColor;
+}
+.comment-smile::after {
+  left: 4px;
+  top: 7px;
+  width: 8px;
+  height: 4px;
+  border-bottom: 2px solid currentColor;
+}
+.comment-count {
+  font-size: 12px;
+  margin-right: auto;
+}
+.count-exceeded {
+  color: #ad4229;
+}
+.sticker-preview {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 12px;
+  gap: 11px;
+  padding: 8px 6px 8px 10px;
+  border-radius: 14px;
+  background: #f6f8f5;
+  border: 1px solid #e1e9e2;
+}
+.preview-caption {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.preview-caption .hint {
+  font-size: 12px;
+}
+.preview-name {
+  font-size: 14px;
+  color: #193b2f;
+  font-weight: 600;
+}
+.remove-sticker {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+.remove-sticker:active {
+  background: #e6ede7;
+}
+.remove-sticker .glyph {
+  max-width: 18px;
+  max-height: 18px;
+}
+.message-art {
+  max-width: 100%;
+  margin: 6px 0;
+  line-height: 1.5;
+}
+@media (max-width: 350px) {
+  .preview-caption .hint {
+    display: none;
+  }
+  .sticker-preview {
+    gap: 6px;
+  }
 }
 .send {
   width: 146rpx;
@@ -1482,6 +1847,22 @@ async function submitReport() {
   padding-top: 28rpx;
   margin-top: 22rpx;
 }
+.reply-actions {
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.reply-actions .tools {
+  margin-left: auto;
+}
+.accepted-mark {
+  background: #167450;
+  color: #fff;
+}
+.reply-actions .tools .topic-accept {
+  font-weight: 600;
+  padding-inline: 8px;
+  background: #edf7f1;
+}
 .message {
   margin: 10rpx 0;
   line-height: 1.65;
@@ -1497,6 +1878,9 @@ async function submitReport() {
 .replying {
   margin-top: 18rpx;
   gap: 12rpx;
+}
+.replying .link {
+  flex: none;
 }
 .quote {
   margin-top: 12rpx;
@@ -1982,8 +2366,12 @@ async function submitReport() {
   .send-row {
     margin-top: 12px;
   }
+  .comment-sticker-toggle:hover,
+  .remove-sticker:hover {
+    background: #e2f1e8;
+  }
   .shortcut {
-    margin: 0 14px 0 auto;
+    margin: 0 4px 0 auto;
     font-size: 12px;
   }
   .send {

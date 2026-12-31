@@ -1,11 +1,11 @@
 <template>
-  <view class="post tap" @tap="detail(item.id)">
+  <view class="post tap" :class="{ moment: item.kind === 'note' }" @tap="detail(item.id)">
     <view class="between post-top">
       <view class="row author" @tap.stop="person(item.authorId)">
         <Avatar :user="author" :size="68" />
         <view class="author-info">
           <view class="name cut"><MemberName :user="author" /></view>
-          <view class="time">{{ timeAgo(item.createdAt) }}</view>
+          <view class="time">{{ timeAgo(item.createdAt) }}{{ item.kind === 'note' ? ' · 动态' : '' }}</view>
         </view>
       </view>
       <view class="row label" @tap.stop="emit('filter', item.category)">
@@ -15,9 +15,11 @@
     </view>
     <TopicBadges v-if="preview" :topic="preview" />
     <view v-if="item.title" class="subject">{{ item.title }}</view>
-    <view v-if="item.body" class="body" :class="{ plain: !item.title }">{{ item.body }}</view>
-    <TopicLatest v-if="preview?.note" :note="preview.note" />
+    <NoteText v-if="item.kind === 'note' && item.body" :text="item.body" />
+    <view v-else-if="item.body" class="body">{{ item.body }}</view>
+    <TopicLatest v-if="preview?.note" :note="preview.note" :summary="preview.summary" />
     <PhotoGallery v-if="item.images.length" :urls="item.images" />
+    <PostVideo v-if="item.video" :entry-id="item.id" :path="item.video" />
     <view class="row post-bottom">
       <view class="row action">
         <DnIcon name="message-circle" color="muted" :size="32" />
@@ -38,17 +40,18 @@ import { act, detail, state, timeAgo, member, person } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import MemberName from '@/components/MemberName.vue'
 import PhotoGallery from './PhotoGallery.vue'
+import PostVideo from './PostVideo.vue'
 import TopicBadges from './TopicBadges.vue'
+import NoteText from '@/components/NoteText.vue'
 import TopicLatest from './TopicLatest.vue'
 import { topicPreview } from './useTopicFeed'
 import Avatar from './Avatar.vue'
 import DnIcon from './Icon.vue'
-const props = defineProps<{ item: Entry }>()
+const props = defineProps<{ item: Entry; count: number }>()
 const emit = defineEmits<{ filter: [category: string] }>()
 const author = computed(() => member(props.item.authorId))
 const preview = computed(() => topicPreview(props.item))
 const liked = computed(() => props.item.likes.includes(state.me.id))
-const count = computed(() => state.comments.filter((r) => r.entryId === props.item.id).length)
 const busy = ref(false)
 async function toggleLike() {
   if (busy.value) return
@@ -115,9 +118,10 @@ async function toggleLike() {
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
-.plain {
-  margin-top: 18rpx;
-  color: #324639;
+.moment .subject {
+  color: #365c4d;
+  font-size: 15px;
+  margin-bottom: -5px;
 }
 .post-bottom {
   gap: 36rpx;

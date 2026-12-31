@@ -123,11 +123,27 @@ for (const template of templates) {
   }
   for (const suffix of ['.js', '.json', '.wxss']) assert.ok(files.includes(base + suffix), base + suffix)
   const config = json(base + '.json')
+  if (base === './pages/detail') {
+    for (const name of ['sticker-picker', 'sticker-art']) {
+      assert.ok(config.usingComponents?.[name], 'Missing detail component ' + name)
+      assert.ok(markup.includes('<' + name + ' '), 'Missing detail binding ' + name)
+    }
+  }
   for (const [name, source] of Object.entries(config.usingComponents || {})) {
     assert.notEqual(name, 'icon', 'Cannot shadow the native icon component')
     const component = '.' + posix.resolve('/', posix.dirname(base), source + '.wxml')
     assert.ok(templates.includes(component), component)
-    assert.ok(owner(component) === main || owner(component) === owner(base), base + ' imports ' + component)
+    // Only the two sticker components may cross from detail into room. The
+    // native placeholder keeps the input usable until WeChat loads that package.
+    if (base === './pages/detail' && ['sticker-picker', 'sticker-art'].includes(name)) {
+      assert.equal(
+        component,
+        name === 'sticker-picker' ? './room/StickerPicker.wxml' : './room/StickerArt.wxml',
+      )
+      assert.equal(config.componentPlaceholder?.[name], 'view')
+    } else {
+      assert.ok(owner(component) === main || owner(component) === owner(base), base + ' imports ' + component)
+    }
   }
 }
 function compile(name, args) {

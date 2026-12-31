@@ -1,5 +1,5 @@
 <template>
-  <view class="topic-filters" @keydown="onKeydown">
+  <view class="topic-filters">
     <view class="topic-types" role="group" aria-label="按话题用途筛选">
       <button
         v-for="option in filters.types"
@@ -39,24 +39,14 @@
 <script setup lang="ts">
 import { topicStatusLabels, topicTypeLabels } from '@/lib/topics'
 import type { StatusFilter, TopicFilterOptions, TypeFilter } from './useTopicFeed'
-// #ifdef H5
-import { keyboardButton } from '@/lib/webLayout'
-// #endif
-
 defineProps<{ filters: TopicFilterOptions }>()
 const emit = defineEmits<{ type: [type: TypeFilter]; status: [status: StatusFilter] }>()
 const typeLabels = { all: '全部话题', ...topicTypeLabels }
 const statusLabels = { all: '全部进度', ...topicStatusLabels }
-function onKeydown(event: KeyboardEvent) {
-  // #ifdef H5
-  keyboardButton.onKeydown(event)
-  // #endif
-}
 </script>
 <style scoped>
 .topic-filters {
-  padding: 20rpx 16rpx;
-  border-bottom: 1px solid #edf0ed;
+  padding: 0 0 10px;
 }
 .topic-types,
 .topic-statuses {
@@ -132,9 +122,6 @@ function onKeydown(event: KeyboardEvent) {
   outline-offset: -2px;
 }
 @media screen and (min-width: 540px) {
-  .topic-filters {
-    padding: 12px;
-  }
   .topic-types,
   .topic-statuses {
     gap: 5px;
@@ -170,10 +157,6 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 @media screen and (min-width: 960px) {
-  .topic-filters {
-    padding: 0;
-    border: 0;
-  }
   .topic-type {
     flex: none;
   }

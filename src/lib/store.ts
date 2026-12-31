@@ -78,6 +78,8 @@ const emptyMember: Member = {
   seek: '',
 }
 const empty = (): Snapshot => ({
+  topicTools: false,
+  videoPosts: false,
   blockedIds: [],
   unavailableDirectIds: [],
   chatReports: [],
@@ -503,7 +505,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
     uni.request({
       url: base + '/api/' + path,
       method: data ? 'POST' : 'GET',
-      timeout: 12000,
+      timeout: path === 'action' && data?.type === 'createVideoPost' ? 45000 : 12000,
       header: {
         ...clientHeaders,
         'Content-Type': 'application/json',
@@ -594,6 +596,8 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           applied = seq
           const next = {
             ...result.state,
+            topicTools: result.state.topicTools === true,
+            videoPosts: result.state.videoPosts === true,
             eventRefunds: result.state.eventRefunds ?? [],
             closedPayments: result.state.closedPayments ?? [],
             blockedIds: result.state.blockedIds ?? [],
@@ -706,7 +710,11 @@ if (isShared.value && typeof window !== 'undefined') {
   })
 }
 // #endif
-export function act(type: string, params: Record<string, unknown> = {}): Promise<Result | null> {
+export function act(
+  type: string,
+  params: Record<string, unknown> = {},
+  onRejected?: (status: number) => void,
+): Promise<Result | null> {
   // Serialize mutations. A later poll must not overtake a slow image upload.
   const generation = epoch
   queuedWrites++
@@ -718,7 +726,10 @@ export function act(type: string, params: Record<string, unknown> = {}): Promise
     try {
       return await request('action', { ...params, type })
     } catch (error) {
-      if (generation === epoch) fail(error)
+      if (generation === epoch) {
+        onRejected?.(Number((error as { status?: number })?.status || 0))
+        fail(error)
+      }
       return null
     }
   })

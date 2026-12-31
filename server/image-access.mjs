@@ -9,9 +9,19 @@ function signature(key, path) {
   return createHmac('sha256', key).update(path).digest()
 }
 
+function signedPath(session, path, suffix) {
+  const mac = signature(session.imageKey, path + suffix).toString('hex')
+  return path + '?access=' + session.rowid + '.' + mac + suffix
+}
+
 export function signImage(session, path) {
-  if (!path.startsWith('/api/images/')) return path
-  return path + '?access=' + session.rowid + '.' + signature(session.imageKey, path).toString('hex')
+  return path.startsWith('/api/images/') ? signedPath(session, path, '') : path
+}
+
+// Keep the numeric session prefix for trial routing, but separate the MAC domains.
+const videoSuffix = '&video=1'
+export function signVideo(session, id) {
+  return signedPath(session, '/api/images/' + id, videoSuffix)
 }
 
 export function replacementImages(sql, authorId, now, images, previous) {
@@ -40,7 +50,7 @@ export function replacementImages(sql, authorId, now, images, previous) {
   return { paths: JSON.stringify(paths), removed, uploads }
 }
 
-export function readImage(sql, url, path, metadataOnly = false) {
+export function mediaSession(sql, url, path, video = false) {
   const access = new URLSearchParams(url.slice(path.length)).get('access')
   const match = /^(\d{1,16})\.([a-f0-9]{64})$/.exec(access)
   const session =
@@ -52,10 +62,19 @@ export function readImage(sql, url, path, metadataOnly = false) {
       Date.now(),
     )
   check(
-    session && timingSafeEqual(signature(session.imageKey, path), Buffer.from(match[2], 'hex')),
-    '图片访问凭证无效，请刷新页面',
+    session &&
+      timingSafeEqual(
+        signature(session.imageKey, path + (video ? videoSuffix : '')),
+        Buffer.from(match[2], 'hex'),
+      ),
+    video ? '视频访问凭证无效，请刷新页面' : '图片访问凭证无效，请刷新页面',
     403,
   )
+  return session
+}
+
+export function readImage(sql, url, path, metadataOnly = false) {
+  const session = mediaSession(sql, url, path)
   const id = path.slice('/api/images/'.length)
   const image = sql.get(
     `WITH blocked AS (${blockedEvents})

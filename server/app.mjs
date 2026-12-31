@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { login, logout, authenticated } from './community.mjs'
 import { readImage } from './image-access.mjs'
+import { readVideo } from './video.mjs'
 import { chatRequest } from './chat.mjs'
 import { withImageMetadata } from './image-index.mjs'
 import { openDatabase } from './database.mjs'
@@ -118,6 +119,16 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
       }
       if (path.startsWith('/api/images/')) {
         check(['GET', 'HEAD'].includes(req.method), '不支持的请求方式', 405)
+        const query = new URLSearchParams(req.url.slice(path.length))
+        if (query.get('video') === '1') {
+          check(!query.has('delivery'), '视频请求无效')
+          const video = sql.transaction(false, () =>
+            readVideo(sql, req.url, path, req.method, req.headers.range),
+          )
+          res.writeHead(video.status, video.headers)
+          res.end(video.body)
+          return
+        }
         const image = sql.transaction(false, () => readImage(sql, req.url, path))
         res.writeHead(200, { 'Content-Type': image.mime })
         res.end(image.data)

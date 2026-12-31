@@ -4,7 +4,9 @@ import type { Reply } from './model'
 
 // Drafts survive list reordering and filters, but never outlive the current
 // identity or enter persistent storage.
-export const commentDrafts = reactive(new Map<string, string>())
+// Share the pending flag too, so remounting a story cannot submit the same draft twice.
+type CommentDraft = { text: string; code: string; sending: boolean }
+export const commentDrafts = reactive(new Map<string, CommentDraft>())
 watch([() => state.me.id, () => state.me.active], () => commentDrafts.clear(), { flush: 'sync' })
 
 export const repliesByEntry = computed(() => {

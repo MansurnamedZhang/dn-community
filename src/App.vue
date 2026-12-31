@@ -5,7 +5,11 @@ import { refresh, now, phase, isShared, setForeground, state } from './lib/store
 import { onLaunch } from '@dcloudio/uni-app'
 import { cleanupWeixinImages } from './lib/weixinImage'
 import { restoreWechat } from './lib/identity'
-onLaunch(() => cleanupWeixinImages())
+import { cleanupPostVideos } from './lib/postPlayback'
+onLaunch(() => {
+  cleanupWeixinImages()
+  cleanupPostVideos()
+})
 // #endif
 
 let interval: ReturnType<typeof setInterval> | undefined

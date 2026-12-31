@@ -154,9 +154,9 @@ function pickChannel(name: string) {
   channel.value = channel.value === name ? '' : name
   emit('navigate', 'community')
 }
-const feed = ref<{ writePath: () => string }>()
+const feed = ref<{ chooseWrite: () => void }>()
 function write() {
-  if (props.page === 'community' && feed.value) return go(feed.value.writePath())
+  if (props.page === 'community' && feed.value) return feed.value.chooseWrite()
   const selected = channel.value ? '&category=' + encodeURIComponent(channel.value) : ''
   const kind = selectedTab.value === 'showcase' ? 'listing' : props.page === 'events' ? 'event' : 'topic'
   go('/pages/write?kind=' + kind + selected)

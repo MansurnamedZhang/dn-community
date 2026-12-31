@@ -4,6 +4,7 @@ import { act, detail, eventTime, member, openChat, state, timeAgo, unreadCount }
 import DnIcon from '@/components/Icon.vue'
 import Avatar from '@/components/Avatar.vue'
 import MemberName from '@/components/MemberName.vue'
+import TopicFollows from './TopicFollows.vue'
 import ChatPicker from '@/components/ChatPicker.vue'
 import ChatBlockButton from '@/components/ChatBlockButton.vue'
 import { compactPreview } from '@/lib/share'
@@ -225,6 +226,7 @@ async function markAllRead() {
         </view>
       </view>
       <view class="panel notifications">
+        <TopicFollows v-if="state.topicTools" inbox />
         <view class="row filters">
           <button
             v-for="option in filters"

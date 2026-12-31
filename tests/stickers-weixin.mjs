@@ -132,7 +132,7 @@ export async function weixinRoom(store, kind, id) {
     })
     return exports
   }
-  modules['./stickers.js'] = load('room/stickers')
+  modules['../lib/stickers.js'] = load('lib/stickers')
   modules['./chatOutbox.js'] = scope.run(() => load('lib/chatOutbox'))
   modules['../lib/useChat.js'] = load('lib/useChat')
   load('room/StickerPicker')
@@ -202,7 +202,7 @@ export async function weixinRoom(store, kind, id) {
         codes,
       )
       for (const row of rows) {
-        assert.equal(row[srcKey], modules['./stickers.js'].readSticker(row[codeKey]).src)
+        assert.equal(row[srcKey], modules['../lib/stickers.js'].readSticker(row[codeKey]).src)
       }
     },
     async burst(code, before) {

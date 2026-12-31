@@ -11,7 +11,7 @@ import ChatBlockButton from '@/components/ChatBlockButton.vue'
 import ShareCard from '@/components/ShareCard.vue'
 import { readCard } from '@/lib/share'
 import StickerPicker from './StickerPicker.vue'
-import { readSticker } from './stickers'
+import { readSticker } from '@/lib/stickers'
 // #ifdef H5
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
 import PageBar from '@/components/web/PageBar.vue'

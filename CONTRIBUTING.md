@@ -56,6 +56,8 @@ npm start
 | 现场入驻与登录 | `src/components/Gate.vue`、`AdmissionDesk.vue`、`src/pages/access.vue`、`src/lib/identity.ts`、`server/identity.mjs`、`cloud/wechat-login.mjs` | 现场入驻码、申请审核、微信绑定和电脑登录，详见[身份指南](docs/identity.md) |
 | 成员与消息 | `src/components/Inbox.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
 | 会话与交换 | `src/room/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
+| 话题与动态 | `src/components/PostFeedTools.vue`、`src/pages/write.vue`、`server/topic-engagement.mjs` | [关注、反馈和采纳](docs/topics-media.md)、本机草稿、重复提交 |
+| 视频和讨论表情 | `src/lib/postMedia.ts`、`src/lib/stickers.ts`、`server/video.mjs` | 粘贴、视频分段读取、旧版本查看评论 |
 | 文字与表情发送 | `src/room/ChatComposer.ts`、`src/room/StickerPicker.vue`、`src/lib/chatOutbox.ts`、`server/chat.mjs` | 排队、回执、重试去重、换账号和重新入群时清理待发消息 |
 | 分享和登录回跳 | `src/components/ShareSheet.vue`、`src/components/ShareCard.vue`、`src/lib/shareTarget.ts`、`src/pages/share.vue` | 外部预览只用通用信息，站内卡片按接收者权限显示 |
 | 分享海报 | `src/components/SharePoster.vue`、`src/lib/poster.ts`、`posterPhoto.ts`、`posterDraw.ts` | 活动和话题默认展示摘要，简介和活动地点可编辑或隐藏。动态和橱窗仅原作者可选摘要。配图在本机处理 |
@@ -105,6 +107,8 @@ node tests/trial-client.mjs
 npm run test:share
 npm run test:chat
 npm run test:stickers
+npm run test:topics
+npm run test:media
 npm run test:cross
 ```
 

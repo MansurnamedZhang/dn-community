@@ -79,59 +79,35 @@
               {{ m }}
             </button>
           </view>
-          <button v-bind="keyboardButton" class="row compose" @tap="write">
+          <button v-bind="keyboardButton" class="row compose" @tap="chooseWrite">
             <WebIcon name="pen-line" :size="16" />
-            {{ mode === 1 ? '发动态' : '发话题' }}
+            {{ mode === 2 ? '发布' : mode === 1 ? '发动态' : '发话题' }}
           </button>
         </view>
-        <view class="feed-tools">
-          <TopicFilters
-            v-if="mode === 0"
-            :filters="filters"
-            @type="selectType"
-            @status="topicStatus = $event"
-          />
-          <view class="row order">
-            <button
-              v-bind="keyboardButton"
-              v-for="(o, i) in ['最新发布', '热门讨论']"
-              :key="o"
-              :class="{ sorted: sort === i }"
-              :aria-pressed="i === sort"
-              @tap="sort = i"
-            >
-              {{ o }}
-            </button>
-          </view>
-        </view>
+        <PostFeedTools
+          :filters="filters"
+          :empty="empty"
+          @type="selectType"
+          @status="topicStatus = $event"
+          @relation="relation = $event"
+          @order="order = $event"
+          @switch="mode = $event"
+          @fold="collapsed = !collapsed"
+          @reading="setReading"
+          @refresh="showNew"
+          @clear="clearFilters"
+          @write="chooseWrite"
+        />
         <StoryItem
-          v-for="item in posts.slice(0, limit)"
+          v-for="item in visible"
           :key="item.id"
           :item="item"
           :comments="repliesByEntry.get(item.id) || []"
           @filter="emit('filter', $event)"
         />
-        <button v-bind="keyboardButton" v-if="posts.length > limit" class="more" @tap="limit += 16">
+        <button v-bind="keyboardButton" v-if="posts.length > visible.length" class="more" @tap="loadMore">
           查看更多
         </button>
-        <view v-if="!posts.length" class="empty">
-          <WebIcon name="messages-square" :size="30" color="#64917d" />
-          <view v-if="mode === 0 && topicType !== 'all'">暂无符合筛选条件的话题</view>
-          <view v-else>
-            {{ mode === 2 ? '还没有参与讨论' : '还没有' + channel + (mode === 1 ? '动态' : '话题') }}
-          </view>
-          <button
-            v-bind="keyboardButton"
-            v-if="topicStatus !== 'all'"
-            class="more"
-            @tap="topicStatus = 'all'"
-          >
-            查看全部进度
-          </button>
-          <button v-bind="keyboardButton" v-else class="more" @tap="write">
-            {{ mode === 1 ? '分享第一条动态' : '发起话题' }}
-          </button>
-        </view>
       </view>
     </view>
     <view class="side">
@@ -167,6 +143,7 @@
           发起活动
         </button>
       </view>
+      <TopicFollows v-if="state.topicTools" />
       <view v-if="people.length" class="panel partners">
         <view class="between">
           <text class="section-title">认识伙伴</text>
@@ -201,7 +178,8 @@ import ShareTrigger from '@/components/ShareTrigger.vue'
 import { priceLabel } from '@/lib/money'
 import { cover, upcoming } from '@/lib/events'
 import { repliesByEntry } from '@/lib/webReplies'
-import TopicFilters from '../TopicFilters.vue'
+import TopicFollows from '@/components/TopicFollows.vue'
+import PostFeedTools from '../PostFeedTools.vue'
 import { useTopicFeed } from '../useTopicFeed'
 import WebIcon from './WebIcon.vue'
 import StoryItem from './StoryItem.vue'
@@ -214,8 +192,6 @@ const props = defineProps<{ channel: string }>()
 const emit = defineEmits<{ events: [day?: number]; navigate: [tab: string]; filter: [channel: string] }>()
 const modes = ['社区话题', '新鲜动态', '我参与的']
 const mode = ref(0),
-  sort = ref(0),
-  limit = ref(16),
   slide = ref(0)
 const featured = computed(() => upcoming.value.slice(0, 3))
 const current = computed(() => featured.value[slide.value])
@@ -249,35 +225,26 @@ function announcement() {
 const launch = () => go('/pages/write?kind=event')
 const {
   posts,
+  visible,
+  loadMore,
+  setReading,
+  showNew,
   filters,
-  type: topicType,
+  empty,
+  order,
+  relation,
+  collapsed,
   status: topicStatus,
   selectType,
   writePath,
-} = useTopicFeed(
-  state,
-  mode,
-  () => props.channel,
-  (entry) => (sort.value ? entry.likes.length + 2 * (repliesByEntry.value.get(entry.id)?.length || 0) : 0),
-)
-defineExpose({ writePath })
-function write() {
-  go(writePath())
+  chooseWrite,
+  reset,
+} = useTopicFeed(state, mode, () => props.channel, go)
+defineExpose({ writePath, chooseWrite })
+function clearFilters() {
+  reset()
+  if (props.channel) emit('filter', props.channel)
 }
-watch(
-  () => props.channel,
-  (name) => {
-    if (!name || (mode.value === 0 && topicType.value !== 'all')) return
-    const entries = state.entries.filter((e) => e.kind !== 'event' && e.category === name)
-    const preferred = mode.value === 1 ? 'note' : 'topic'
-    if (mode.value === 2 || entries.some((e) => e.kind === preferred)) return
-    mode.value = entries.some((e) => e.kind === 'note') ? 1 : 0
-  },
-  { immediate: true },
-)
-watch([mode, sort, () => props.channel, topicType, topicStatus], () => {
-  limit.value = 16
-})
 </script>
 <style scoped>
 .layout {
@@ -500,35 +467,11 @@ watch([mode, sort, () => props.channel, topicType, topicStatus], () => {
   border-radius: 4px;
   background: #157654;
 }
-.mode:hover,
-.order button:hover {
+.mode:hover {
   color: #126b50;
 }
 .compose {
   font-size: 13px;
-}
-.feed-tools {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 10px;
-  margin: 14px 26px 0;
-}
-.order {
-  gap: 4px;
-  min-height: 32px;
-}
-.order button {
-  color: #79877f;
-  font-size: 13px;
-  padding: 4px 10px;
-  border-radius: 7px;
-}
-.order button.sorted {
-  color: #126b50;
-  font-weight: 600;
-  background: #eaf4ed;
 }
 .more {
   margin: 20px auto;
@@ -667,9 +610,6 @@ watch([mode, sort, () => props.channel, topicType, topicStatus], () => {
   }
   .tabs {
     padding: 0 18px;
-  }
-  .feed-tools {
-    margin: 14px 18px 0;
   }
   .modes {
     gap: 18px;

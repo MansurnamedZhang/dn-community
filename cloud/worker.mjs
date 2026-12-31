@@ -3,6 +3,7 @@ import { authenticated, login, logout } from '../server/community.mjs'
 import { currentSession, sessionHash } from '../server/access.mjs'
 import { ApiError, check } from '../server/input.mjs'
 import { readImage } from '../server/image-access.mjs'
+import { readVideo } from '../server/video.mjs'
 import { withImageMetadata } from '../server/image-index.mjs'
 import { mirrorBatch, resumePausedMirrors } from '../server/image-mirror.mjs'
 import { addDelivery, deliveryConfig, deliveryTicket } from './image-delivery.mjs'
@@ -181,6 +182,11 @@ export class CommunityHub extends DurableObject {
       }
       if (path.startsWith('/api/images/')) {
         check(['GET', 'HEAD'].includes(request.method), '请求方式有误', 405)
+        if (url.searchParams.get('video') === '1') {
+          check(!url.searchParams.has('delivery'), '视频请求无效')
+          const video = readVideo(sql, path + url.search, path, request.method, request.headers.get('Range'))
+          return new Response(video.body, { status: video.status, headers: { ...headers, ...video.headers } })
+        }
         if (url.searchParams.has('delivery')) {
           check(request.method === 'GET' && url.searchParams.get('delivery') === '1', '图片请求无效')
           const weixin =
@@ -312,7 +318,7 @@ export class CommunityHub extends DurableObject {
       const imageChange =
         path === '/api/action' &&
         (['editEvent', 'editEventProgram', 'editListing', 'remove', 'resolve'].includes(data.type) ||
-          (['create', 'createEvent', 'createTopic', 'createListing'].includes(data.type) &&
+          (['create', 'createEvent', 'createTopic', 'createVideoPost', 'createListing'].includes(data.type) &&
             data.images?.length > 0))
       return this.snapshot(result, request, imageChange)
     } catch (error) {

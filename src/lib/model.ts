@@ -154,12 +154,25 @@ export interface EventAdmission {
   mine?: EventRequest
   requests?: EventRequest[]
 }
+export interface TopicEngagement {
+  follow?: 'result' | 'progress'
+  summary?: string
+  updatedAt?: number
+  handlerId?: string
+  acceptedId?: string
+  responded?: boolean
+  responseCount?: number
+  interestIds?: string[]
+}
 export interface Entry {
   id: string
   authorId: string
   kind: Kind
   category: string
   topic?: Topic
+  engagement?: TopicEngagement
+  clientPostId?: string
+  video?: string
   title: string
   body: string
   createdAt: number
@@ -291,6 +304,8 @@ export interface ClosedPayment {
   closedAt: number
 }
 export interface Snapshot {
+  topicTools?: boolean
+  videoPosts?: boolean
   blockedIds: string[]
   unavailableDirectIds: string[]
   chatReports: ChatReport[]

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { clip } from './post-video-fixture.mjs'
 import { computed, effectScope, nextTick, normalizeClass, reactive, ref, unref, watch } from 'vue'
 
 const read = (path) => readFileSync(new URL('../.qa/mp-shared/' + path, import.meta.url), 'utf8')
@@ -26,6 +27,7 @@ function binding(css, attribute, index = 0, source = tags) {
 
 const identity = (value) => value
 const vendor = {
+  onHide() {},
   computed,
   reactive,
   ref,
@@ -50,11 +52,25 @@ const uni = {
   getStorageSync: (key) => storage.get(key),
   removeStorageSync: (key) => storage.delete(key),
 }
-for (const name of ['model', 'money', 'topics', 'eventTemplates', 'eventDrafts', 'eventRules']) {
+for (const name of [
+  'model',
+  'money',
+  'topics',
+  'postDrafts',
+  'photos',
+  'postPlayback',
+  'postMedia',
+  'eventTemplates',
+  'eventDrafts',
+  'eventRules',
+]) {
   const exports = {}
   runInNewContext(read('lib/' + name + '.js'), {
     exports,
     require(id) {
+      if (id === './postPlayback.js') return libraries['../lib/postPlayback.js']
+      if (id === './photos.js') return libraries['../lib/photos.js']
+      if (id === './topics.js') return libraries['../lib/topics.js']
       if (id === './model.js') return libraries['../lib/model.js']
       assert.equal(id, '../common/vendor.js')
       return { index: uni }
@@ -111,7 +127,6 @@ async function withEditor(changes, test, query = { kind: 'event', id: event.id }
   const modules = {
     ...libraries,
     '../lib/store.js': store,
-    '../lib/photos.js': { releasePhoto() {} },
     '../common/vendor.js': {
       ...vendor,
       index: uni,
@@ -450,6 +465,94 @@ await withEditor(
   create,
 )
 storage.clear()
+
+// The mini program emits dynamic field bindings. Drive those generated bindings
+// directly to exercise the post and activity composers on the same page.
+await withEditor(
+  {},
+  async ({ state, input, get, calls }) => {
+    state.topicTools = true
+    input('headline', '共享工位的屏幕不亮')
+    input('body', '换了连接线仍然没有信号，想请管理员帮忙。')
+    await get('save-post', 'bindtap')()
+    assert.equal(storage.size, 1)
+    await get('preview-post', 'bindtap')()
+    assert.ok(get('post-preview', 'wx:elif'))
+    assert.equal(calls.length, 0)
+  },
+  { kind: 'topic', topicType: 'feedback', category: encodeURIComponent('邻里互助') },
+)
+await withEditor(
+  {},
+  async ({ state, get, save, calls }) => {
+    state.topicTools = true
+    await get('restore-post', 'bindtap')()
+    assert.equal(get('headline'), '共享工位的屏幕不亮')
+    await save()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].type, 'createTopic')
+    assert.equal(calls[0].category, '邻里互助')
+    assert.equal(calls[0].topicType, 'feedback')
+    assert.match(calls[0].clientPostId, /^post_[A-Za-z0-9_-]+$/)
+    assert.equal(storage.size, 0)
+  },
+  { kind: 'note' },
+)
+await withEditor(
+  {},
+  async ({ state, input, get, save, calls }) => {
+    state.topicTools = true
+    assert.ok(get('add-note-title', 'wx:if'))
+    input('body', '今天的咖啡角很热闹')
+    await save()
+    assert.equal(calls[0].kind, 'note')
+    assert.equal(calls[0].title, '')
+    assert.equal(calls[0].body, '今天的咖啡角很热闹')
+    assert.equal(storage.size, 0)
+  },
+  { kind: 'note' },
+)
+console.log(
+  'PASS compiled WeChat topic draft, preview, category recovery, publication receipt and titleless note',
+)
+
+uni.arrayBufferToBase64 = (data) => Buffer.from(data).toString('base64')
+let choices = 0
+uni.chooseMedia = (options) => {
+  choices++
+  assert.equal(options.mediaType[0], 'video')
+  options.success({ tempFiles: [{ tempFilePath: 'wxfile://local.mp4', size: clip.length }] })
+}
+uni.getFileSystemManager = () => ({
+  readFile({ filePath, success }) {
+    assert.equal(filePath, 'wxfile://local.mp4')
+    success({ data: Uint8Array.from(clip).buffer })
+  },
+})
+await withEditor(
+  {},
+  async ({ state, input, get, save, calls }) => {
+    state.topicTools = true
+    state.videoPosts = true
+    input('body', '看看今天的创作')
+    get('add-movie', 'bindtap')()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(choices, 1)
+    assert.equal(get('post-movie', 'src', 1), 'wxfile://local.mp4')
+    await get('save-post', 'bindtap')()
+    assert.doesNotMatch(JSON.stringify([...storage]), /wxfile:|video\/mp4|base64/)
+    get('remove-video', 'bindtap')()
+    get('add-movie', 'bindtap')()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(choices, 2)
+    await save()
+    assert.equal(calls[0].type, 'createVideoPost')
+    assert.equal(calls[0].video, 'data:video/mp4;base64,' + clip.toString('base64'))
+    assert.equal(storage.size, 0)
+  },
+  { kind: 'note' },
+)
+console.log('PASS compiled WeChat video selection, temporary draft privacy, removal and media submit')
 
 function exerciseBlocks() {
   let component

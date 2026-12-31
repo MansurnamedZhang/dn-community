@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Entry, TopicStatus } from '@/lib/model'
+import type { Entry, Reply, TopicStatus } from '@/lib/model'
 import { eventTime, member, state } from '@/lib/store'
+import DnIcon from '@/components/Icon.vue'
 import MemberName from '@/components/MemberName.vue'
 import {
   canUpdateTopic,
@@ -15,12 +16,32 @@ import {
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
 
-const props = defineProps<{ entry: Entry; saved: number; busy: boolean; reporting: boolean }>()
-const emit = defineEmits<{ progress: [version: number, status: TopicStatus, note: string] }>()
+const props = defineProps<{
+  entry: Entry
+  accepted?: Reply
+  saved: number
+  busy: boolean
+  reporting: boolean
+}>()
+const emit = defineEmits<{
+  progress: [version: number, status: TopicStatus, note: string]
+  claim: [claimed: boolean]
+  jump: [commentId: string]
+  reopen: []
+}>()
 const type = computed(() => topicTypeOf(props.entry))
 const status = computed(() => props.entry.topic?.status)
 const version = computed(() => props.entry.topic?.version ?? 0)
 const editable = computed(() => canUpdateTopic(props.entry, state.me))
+const handler = computed(() => props.entry.engagement?.handlerId)
+const canClaim = computed(
+  () =>
+    state.topicTools === true &&
+    type.value === 'feedback' &&
+    editable.value &&
+    isTopicOpen(props.entry) &&
+    (!handler.value || handler.value === state.me.id),
+)
 const updates = computed(() => props.entry.topic?.updates || [])
 const expanded = ref(false)
 const records = computed(() => {
@@ -113,10 +134,58 @@ function press(event: KeyboardEvent) {
         <text>{{ labels[step] }}</text>
       </view>
     </view>
+    <view
+      v-if="state.topicTools === true && type === 'feedback' && (handler || canClaim)"
+      class="between handler-row"
+    >
+      <view v-if="handler" class="row handler-name">
+        <text class="meta-label">跟进人</text>
+        <view class="actor cut"><MemberName :user="member(handler)" /></view>
+      </view>
+      <text v-else>暂未认领</text>
+      <button
+        v-if="canClaim"
+        class="topic-claim"
+        role="button"
+        tabindex="0"
+        :disabled="busy"
+        @tap="emit('claim', !handler)"
+      >
+        {{ handler ? '取消认领' : '认领反馈' }}
+      </button>
+    </view>
+    <view v-if="accepted" class="accepted-answer">
+      <view class="row answer-author">
+        <DnIcon name="circle-check" color="green" :size="30" />
+        <text class="meta-label">已采纳</text>
+        <view class="actor cut"><MemberName :user="member(accepted.authorId)" /></view>
+      </view>
+      <slot name="answer">
+        <text class="record-note" user-select>{{ accepted.body }}</text>
+      </slot>
+      <view class="between answer-actions">
+        <button class="answer-jump" role="button" tabindex="0" @tap="emit('jump', accepted.id)">
+          查看原回答
+        </button>
+        <button
+          v-if="entry.authorId === state.me.id"
+          class="topic-reopen"
+          role="button"
+          tabindex="0"
+          :disabled="busy"
+          @tap="emit('reopen')"
+        >
+          取消采纳并重开
+        </button>
+      </view>
+    </view>
     <view class="timeline">
       <view v-for="item in records" :key="item.id" class="progress-record">
         <view class="row record-meta">
-          <view class="actor cut"><MemberName :user="member(item.actorId)" /></view>
+          <view class="actor cut">
+            <MemberName v-if="item.actorId" :user="member(item.actorId)" />
+            <text v-else>系统</text>
+          </view>
           <text>{{ item.action }}</text>
           <text class="stamp">{{ eventTime(item.createdAt) }}</text>
         </view>
@@ -163,6 +232,9 @@ function press(event: KeyboardEvent) {
         </button>
       </view>
       <view v-if="!conflict && !draft.status" class="progress-conflict">请重新选择上方的进度。</view>
+      <view v-if="accepted && draft.status === 'seeking'" class="progress-conflict">
+        重开将取消采纳，原回答会保留。
+      </view>
       <textarea
         v-if="!reporting"
         v-model="note"
@@ -196,6 +268,55 @@ function press(event: KeyboardEvent) {
 .progress-heading {
   font-size: 29rpx;
   font-weight: 650;
+}
+.handler-row,
+.answer-actions,
+.progress-heading {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.handler-row {
+  margin: -6px 0 10px;
+  color: #506b5e;
+}
+.handler-name,
+.answer-author {
+  min-width: 0;
+  gap: 7px;
+}
+.meta-label {
+  flex: none;
+}
+.topic-claim {
+  padding: 5px 12px;
+  border: 1px solid #c4ded1;
+  background: #fff;
+  color: #106446;
+  border-radius: 9px;
+  font-weight: 600;
+}
+.accepted-answer {
+  margin: 12px 0;
+  padding: 12px 14px 4px;
+  background: #fff;
+  border-left: 3px solid #238566;
+  border-radius: 4px 10px 10px 4px;
+}
+.answer-author,
+.answer-actions {
+  color: #126b50;
+  font-weight: 600;
+}
+.answer-author .actor {
+  color: #254239;
+}
+.answer-jump,
+.topic-reopen {
+  padding: 8px 0;
+}
+.answer-actions .topic-reopen {
+  font-weight: 500;
+  color: #53665d;
 }
 .feedback-stages {
   display: flex;

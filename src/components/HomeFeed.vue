@@ -62,14 +62,26 @@
             :key="m"
             class="mode tap"
             :class="{ active: i === mode }"
-            @tap="chooseMode(i)"
+            role="button"
+            tabindex="0"
+            :aria-pressed="i === mode"
+            @tap="mode = i"
+            @keydown.enter.prevent="mode = i"
+            @keydown.space.prevent="mode = i"
           >
             {{ m }}
           </view>
         </view>
-        <view class="row tap quick" @tap="write">
+        <view
+          class="row tap quick"
+          role="button"
+          tabindex="0"
+          @keydown.enter.prevent="chooseWrite"
+          @keydown.space.prevent="chooseWrite"
+          @tap="chooseWrite"
+        >
           <DnIcon name="plus" color="green" :size="30" />
-          {{ mode === 1 ? '发动态' : '发话题' }}
+          {{ mode === 2 ? '发布' : mode === 1 ? '发动态' : '发话题' }}
         </view>
       </view>
       <scroll-view scroll-x class="topics" :show-scrollbar="false">
@@ -79,39 +91,50 @@
             v-for="cat in allCategories"
             :key="cat"
             :class="{ current: category === cat }"
+            role="button"
+            tabindex="0"
+            :aria-pressed="category === cat"
             @tap="category = cat"
+            @keydown.enter.prevent="category = cat"
+            @keydown.space.prevent="category = cat"
           >
             {{ cat }}
           </view>
         </view>
       </scroll-view>
       <view class="stream">
-        <TopicFilters
-          v-if="mode === 0"
+        <PostFeedTools
           :filters="filters"
+          :empty="empty"
           @type="selectType"
           @status="topicStatus = $event"
+          @relation="relation = $event"
+          @order="order = $event"
+          @switch="mode = $event"
+          @fold="collapsed = !collapsed"
+          @reading="setReading"
+          @refresh="showNew"
+          @clear="clearFilters"
+          @write="chooseWrite"
         />
-        <StreamItem v-for="post in posts" :key="post.id" :item="post" @filter="setFilter" />
-        <view v-if="!posts.length" class="empty">
-          <view v-if="mode === 0 && topicType !== 'all'">暂无符合筛选条件的话题</view>
-          <view v-else>
-            还没有{{ category === '全部' ? '' : category
-            }}{{ mode === 0 ? '话题' : mode === 1 ? '动态' : '的讨论' }}
-          </view>
-          <button
-            v-if="topicStatus !== 'all'"
-            class="empty-action"
-            role="button"
-            tabindex="0"
-            @tap="topicStatus = 'all'"
-            @keydown.enter.prevent="topicStatus = 'all'"
-            @keydown.space.prevent="topicStatus = 'all'"
-          >
-            查看全部进度
-          </button>
-          <button v-else class="empty-action" @tap="write">写下第一条</button>
-        </view>
+        <StreamItem
+          v-for="post in visible"
+          :key="post.id"
+          :item="post"
+          :count="replies.get(post.id)?.count || 0"
+          @filter="setFilter"
+        />
+        <button
+          v-if="posts.length > visible.length"
+          class="more"
+          role="button"
+          tabindex="0"
+          @tap="loadMore"
+          @keydown.enter.prevent="loadMore"
+          @keydown.space.prevent="loadMore"
+        >
+          查看更多
+        </button>
       </view>
     </view>
     <view class="side">
@@ -151,7 +174,7 @@ import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 import SmartCover from './SmartCover.vue'
 import StreamItem from './StreamItem.vue'
-import TopicFilters from './TopicFilters.vue'
+import PostFeedTools from './PostFeedTools.vue'
 import { useTopicFeed } from './useTopicFeed'
 import { categories } from '@/lib/model'
 import { eventTime, detail, go, state } from '@/lib/store'
@@ -164,13 +187,28 @@ const slide = ref(0)
 const category = ref('全部')
 const {
   posts,
+  visible,
+  loadMore,
+  setReading,
+  showNew,
   filters,
-  type: topicType,
+  empty,
+  order,
+  relation,
+  collapsed,
   status: topicStatus,
   selectType,
   writePath,
-} = useTopicFeed(state, mode, () => (category.value === '全部' ? '' : category.value))
-defineExpose({ writePath })
+  chooseWrite,
+  reset,
+  replies,
+  popularity,
+} = useTopicFeed(state, mode, () => (category.value === '全部' ? '' : category.value), go)
+defineExpose({ writePath, chooseWrite })
+function clearFilters() {
+  reset()
+  category.value = '全部'
+}
 const allCategories = ['全部', ...categories]
 const featured = computed(() => upcoming.value.slice(0, 3))
 watch(
@@ -185,16 +223,8 @@ function onSlide(e: { detail: { current: number } }) {
 function openDay(day?: number) {
   emit('events', day)
 }
-function chooseMode(index: number) {
-  mode.value = index
-  category.value = '全部'
-  selectType('all')
-}
 function setFilter(name: string) {
   category.value = category.value === name ? '全部' : name
-}
-function write() {
-  go(writePath())
 }
 function announcement() {
   uni.showModal({
@@ -206,11 +236,9 @@ function announcement() {
   })
 }
 const ranked = computed(() => {
-  const count = new Map<string, number>()
-  for (const c of state.comments) count.set(c.entryId, (count.get(c.entryId) || 0) + 1)
   return state.entries
     .filter((e) => e.kind === 'topic')
-    .map((e) => ({ ...e, score: e.likes.length + (count.get(e.id) || 0) * 2 }))
+    .map((e) => ({ id: e.id, title: e.title, score: popularity(e) }))
     .filter((e) => e.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 4)
@@ -437,10 +465,11 @@ const ranked = computed(() => {
     padding: 0;
   }
 }
-.empty-action {
-  font-size: 26rpx;
+.more {
+  padding: 16px;
+  font-size: 14px;
   color: #167450;
-  margin-top: 20rpx;
+  margin: 0 auto;
 }
 .side {
   display: none;

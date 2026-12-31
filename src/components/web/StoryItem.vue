@@ -1,11 +1,11 @@
 <template>
-  <view class="post" @tap="detail(item.id)">
+  <view class="post" :class="{ moment: item.kind === 'note' }" @tap="detail(item.id)">
     <view class="between byline">
       <button v-bind="keyboardButton" class="row author" @tap.stop="person(item.authorId)">
         <Avatar :user="author" :size="68" />
         <view class="cut"><MemberName :user="author" /></view>
       </button>
-      <text class="time">{{ timeAgo(item.createdAt) }}</text>
+      <text class="time">{{ timeAgo(item.createdAt) }}{{ item.kind === 'note' ? ' · 动态' : '' }}</text>
       <button v-bind="keyboardButton" class="channel" @tap.stop="emit('filter', item.category)">
         # {{ item.category }}
       </button>
@@ -14,9 +14,11 @@
     <button v-bind="keyboardButton" class="headline" v-if="item.title" @tap.stop="detail(item.id)">
       {{ item.title }}
     </button>
-    <view class="copy" v-if="item.body">{{ item.body }}</view>
-    <TopicLatest v-if="preview?.note" :note="preview.note" />
+    <NoteText v-if="item.kind === 'note' && item.body" :text="item.body" />
+    <view v-else-if="item.body" class="copy">{{ item.body }}</view>
+    <TopicLatest v-if="preview?.note" :note="preview.note" :summary="preview.summary" />
     <PhotoGallery v-if="item.images.length" :urls="item.images" />
+    <PostVideo v-if="item.video" :entry-id="item.id" :path="item.video" />
     <view class="row actions">
       <button
         v-bind="keyboardButton"
@@ -54,59 +56,113 @@
       </button>
       <ShareTrigger :item="item" />
     </view>
-    <view class="inline" v-if="expanded" @tap.stop>
-      <view v-for="r in comments.slice(-3)" :key="r.id" class="reply">
+    <view class="inline" v-if="expanded" @tap.stop @keydown.esc="pickerOpen = false">
+      <view v-for="r in recent" :key="r.id" class="reply">
         <button v-bind="keyboardButton" class="reply-name" @tap="person(r.authorId)">
           <MemberName :user="member(r.authorId)" />
         </button>
         <text v-if="r.replyTo" class="in-reply">回复 {{ targetName(r.replyTo) }}</text>
-        <text>{{ r.body }}</text>
+        <text v-if="r.text" :class="{ 'with-sticker': r.code }">{{ r.text }}</text>
+        <StickerArt v-if="r.code" :code="r.code" size="compact" />
       </view>
       <button v-bind="keyboardButton" v-if="comments.length" class="read-more" @tap="detail(item.id)">
         查看全部 {{ comments.length }} 条评论
         <WebIcon name="chevron-right" :size="15" />
       </button>
-      <view class="row editor">
-        <input
-          v-model="body"
-          aria-label="快速评论"
-          placeholder="写下评论…"
-          :maxlength="500"
-          :disabled="sending"
-          @confirm="send"
-        />
-        <button v-bind="keyboardButton" :disabled="sending || !body.trim()" @tap="send">发送</button>
-      </view>
+      <template v-if="state.me.active">
+        <view v-if="sticker" class="row pending-sticker">
+          <StickerArt :code="code" size="pending" />
+          <text>{{ sticker.label }}</text>
+          <button
+            v-bind="keyboardButton"
+            class="remove-sticker"
+            aria-label="移除表情"
+            :disabled="sending"
+            @tap="updateDraft(body, '')"
+          >
+            <WebIcon name="x" :size="16" />
+          </button>
+        </view>
+        <view class="row quick-editor">
+          <button
+            v-bind="keyboardButton"
+            class="comment-sticker-toggle"
+            :class="{ active: pickerOpen || code }"
+            aria-label="表情包"
+            :aria-expanded="pickerOpen"
+            :disabled="sending"
+            @tap="pickerOpen = !pickerOpen"
+          >
+            <WebIcon name="smile" :size="23" />
+          </button>
+          <view class="row editor">
+            <input
+              v-model="body"
+              aria-label="快速评论"
+              :placeholder="code ? '也可以配上文字…' : '写下评论…'"
+              :maxlength="1000"
+              :disabled="sending"
+              :focus="focusInput"
+              :confirm-hold="true"
+              @blur="focusInput = false"
+              @keydown.enter="onEnter"
+            />
+            <button v-bind="keyboardButton" class="send" :disabled="!canSend" @tap="send">发送</button>
+          </view>
+        </view>
+        <view v-if="length > 500" class="limit" role="alert">
+          请删减 {{ length - 500 }} 字{{ code && length - 500 <= code.length + 1 ? '或移除表情' : '' }}
+        </view>
+        <StickerPicker :open="pickerOpen" :busy="sending" :selected="code" @send="selectSticker" />
+      </template>
     </view>
   </view>
 </template>
 <script setup lang="ts">
 import { keyboardButton } from '@/lib/webLayout'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { state, detail, member, person, act, timeAgo } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import MemberName from '@/components/MemberName.vue'
 import PhotoGallery from '../PhotoGallery.vue'
+import PostVideo from '../PostVideo.vue'
 import TopicBadges from '../TopicBadges.vue'
+import NoteText from '@/components/NoteText.vue'
 import TopicLatest from '../TopicLatest.vue'
 import { topicPreview } from '../useTopicFeed'
 import type { Entry, Reply } from '@/lib/model'
 import { isSaved, toggleSaved } from '@/lib/webSaved'
 import { commentDrafts } from '@/lib/webReplies'
+import { commentParts, makeComment, commentLength, readSticker } from '@/lib/stickers'
+import StickerPicker from '@/room/StickerPicker.vue'
+import StickerArt from '@/room/StickerArt.vue'
 import Avatar from '../Avatar.vue'
 import WebIcon from './WebIcon.vue'
 const props = defineProps<{ item: Entry; comments: Reply[] }>()
 const emit = defineEmits<{ filter: [name: string] }>()
+const recent = computed(() => props.comments.slice(-3).map((r) => ({ ...r, ...commentParts(r.body) })))
+const draft = computed(() => commentDrafts.get(props.item.id))
+const sending = computed(() => !!draft.value?.sending)
+const code = computed(() => draft.value?.code || '')
+const sticker = computed(() => readSticker(code.value))
 const body = computed({
-  get: () => commentDrafts.get(props.item.id) || '',
-  set: (value: string) => {
-    if (value) commentDrafts.set(props.item.id, value)
-    else commentDrafts.delete(props.item.id)
-  },
+  get: () => draft.value?.text || '',
+  set: (text: string) => updateDraft(text, code.value),
 })
-const expanded = ref(!!body.value),
-  sending = ref(false),
-  busy = ref(false)
+const length = computed(() => commentLength(body.value, code.value))
+const canSend = computed(() => state.me.active && !sending.value && length.value > 0 && length.value <= 500)
+const expanded = ref(!!draft.value)
+const pickerOpen = ref(false)
+const focusInput = ref(false)
+const busy = ref(false)
+watch(
+  [expanded, () => state.me.id, () => state.me.active],
+  () => {
+    pickerOpen.value = false
+    focusInput.value = false
+  },
+  { flush: 'sync' },
+)
 const author = computed(() => member(props.item.authorId))
 const preview = computed(() => topicPreview(props.item))
 const liked = computed(() => props.item.likes.includes(state.me.id))
@@ -123,18 +179,35 @@ async function like() {
     busy.value = false
   }
 }
+function updateDraft(text: string, code: string) {
+  if (sending.value || !state.me.active) return
+  if (text || code) commentDrafts.set(props.item.id, { text, code, sending: false })
+  else commentDrafts.delete(props.item.id)
+}
+function selectSticker(value: string) {
+  if (!state.me.active || !pickerOpen.value || sending.value || !readSticker(value)) return
+  updateDraft(body.value, value)
+  pickerOpen.value = false
+  focusInput.value = true
+}
+// H5 emits confirm on keyup, which can belong to the picker that just focused this input.
+function onEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  void send()
+}
 async function send() {
-  if (!body.value.trim() || sending.value) return
-  sending.value = true
+  const entryId = props.item.id
+  const submitted = draft.value
+  if (!submitted || !canSend.value) return
+  submitted.sending = true
+  pickerOpen.value = false
   try {
-    const submitted = body.value
-    if (
-      (await act('comment', { entryId: props.item.id, body: submitted.trim() })) &&
-      submitted === body.value
-    )
-      body.value = ''
+    const body = makeComment(submitted.text, submitted.code)
+    const result = await act('comment', { entryId, body })
+    if (result && commentDrafts.get(entryId) === submitted) commentDrafts.delete(entryId)
   } finally {
-    sending.value = false
+    submitted.sending = false
   }
 }
 </script>
@@ -196,6 +269,11 @@ async function send() {
   white-space: normal;
   word-break: break-word;
 }
+.moment .headline {
+  font-size: 15px;
+  margin-bottom: -6px;
+  color: #365c4d;
+}
 .copy {
   margin-top: 7px;
   line-height: 1.8;
@@ -254,17 +332,62 @@ async function send() {
   margin-right: 6px;
   color: #718278;
 }
+.with-sticker {
+  margin-right: 8px;
+}
 .read-more {
   display: flex;
   align-items: center;
   font-size: 13px;
   margin-bottom: 12px;
 }
-.editor {
-  gap: 12px;
+.pending-sticker {
+  width: fit-content;
+  max-width: 100%;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: white;
+  border: 1px solid #d8e8de;
+  font-size: 13px;
+  color: #416455;
 }
+.remove-sticker,
+.comment-sticker-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #537165;
+}
+.remove-sticker {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #f2f6f4;
+}
+.comment-sticker-toggle {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+.remove-sticker:hover,
+.comment-sticker-toggle:hover,
+.comment-sticker-toggle.active {
+  color: #126b50;
+  background: #e2f1e8;
+}
+.quick-editor,
+.editor {
+  gap: 8px;
+}
+.editor,
 .editor input {
   flex: 1;
+  min-width: 0;
+}
+.editor input {
   color: #192d26;
   font-size: 14px;
   padding: 0 13px;
@@ -273,13 +396,23 @@ async function send() {
   background: white;
   border: 1px solid #d8e1da;
 }
-.editor button {
+.editor input:focus-within {
+  border-color: #55967b;
+}
+.send {
+  flex: none;
   background: #126b50;
   color: white;
   padding: 0 18px;
   line-height: 36px;
   font-size: 14px;
   border-radius: 9px;
+}
+.limit {
+  margin-top: 6px;
+  text-align: right;
+  color: #954c17;
+  font-size: 12px;
 }
 @media (max-width: 1190px) {
   .post {
@@ -290,6 +423,16 @@ async function send() {
   }
 }
 @media (max-width: 480px) {
+  .inline {
+    padding: 10px;
+  }
+  .send {
+    padding: 0 12px;
+  }
+  .editor input {
+    padding: 0 8px;
+    font-size: 16px;
+  }
   .actions {
     gap: 4px 8px;
     flex-wrap: wrap;

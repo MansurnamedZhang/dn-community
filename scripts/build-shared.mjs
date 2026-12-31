@@ -40,7 +40,7 @@ if (process.argv.slice(2).some((arg) => arg !== (review ? '--review-local' : '--
   X-Frame-Options: DENY
   X-Robots-Tag: noindex, nofollow
   Permissions-Policy: microphone=(), geolocation=(), payment=()
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss: ${cdnOrigin}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' wss: ${cdnOrigin}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
 /sw.js
   Cache-Control: no-cache
   Service-Worker-Allowed: /

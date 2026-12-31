@@ -229,9 +229,9 @@ if (windowWidth && capsule.left > 0 && capsule.left < windowWidth) {
   menuInset = windowWidth - capsule.left + 8 + 'px'
 }
 // #endif
-const feed = ref<{ writePath: () => string }>()
+const feed = ref<{ chooseWrite: () => void }>()
 function publish() {
-  if (page.value === 'community' && feed.value) return go(feed.value.writePath())
+  if (page.value === 'community' && feed.value) return feed.value.chooseWrite()
   go('/pages/write?kind=' + (inShowcase.value ? 'listing' : page.value === 'events' ? 'event' : 'topic'))
 }
 function switchTab(key: string) {

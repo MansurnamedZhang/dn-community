@@ -95,6 +95,19 @@ export function publication(input, authorId, now) {
     '请选择有效的话题类型',
   )
   check(Array.isArray(images) && images.length <= 3, '最多上传 3 张图片')
+  check(
+    [
+      'engagement',
+      'handlerId',
+      'summary',
+      'acceptedId',
+      'interestIds',
+      'responseCount',
+      'responded',
+      'follow',
+    ].every((k) => !Object.hasOwn(input, k)),
+    '发布时不能指定话题互动信息',
+  )
   const entry = {
     id: randomUUID(),
     authorId,

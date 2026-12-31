@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
+import { exerciseEngagement } from './topic-journey.mjs'
 import { runtimeSite } from './runtime.mjs'
 import { weixinFixture } from './weixin-fixture.mjs'
 
@@ -165,6 +166,7 @@ try {
   )
   assert.equal(unread(commented, id).length, 1)
   assert.deepEqual(find(commented, id).topic, topic)
+  await exerciseEngagement({ page, site, store, until, web, discussion: id, feedback: entryId })
   store.logout()
   await until(() => mp.events.includes('logout') && !mp.sockets.size && !mp.waits.size, 'MP logout')
   assert.equal(store.phase.value, 'login')

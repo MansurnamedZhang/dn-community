@@ -1,10 +1,12 @@
 import { signImage } from './image-access.mjs'
+import { videoSchema, attachVideos } from './video.mjs'
 import { imageIndexSchema } from './image-index.mjs'
 import { imageMirrorSchema } from './image-mirror.mjs'
 import { listingSchema, listingsFor } from './listings.mjs'
 import { feeSchema, attachFees, releasedTitleFallback } from './event-fees.mjs'
 import { chatSchema, chatSummaries, safetySnapshot } from './chat.mjs'
 import { closureSchema } from './account-closure.mjs'
+import { engagementSchema, attachEngagement } from './topic-engagement.mjs'
 import { topicSchema, attachTopics, insertTopic } from './topics.mjs'
 import { badgeSchema, attachBadges } from './member-badges.mjs'
 import { eventControlSchema, attachEventControls, lockEventFee } from './event-management.mjs'
@@ -59,6 +61,7 @@ export const schema = `
     startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER
   );
   ${topicSchema}
+  ${videoSchema}
   ${listingSchema}
   ${feeSchema}
   CREATE TABLE IF NOT EXISTS images (
@@ -89,6 +92,7 @@ export const schema = `
     createdAt INTEGER NOT NULL, entryId TEXT REFERENCES entries ON DELETE SET NULL, read INTEGER NOT NULL,
     removed INTEGER NOT NULL DEFAULT 0
   );
+  ${engagementSchema}
   CREATE INDEX IF NOT EXISTS comments_by_entry ON comments(entryId,createdAt DESC);
   CREATE TABLE IF NOT EXISTS notice_actors (
     noticeId TEXT NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
@@ -237,6 +241,8 @@ export function snapshot(sql, current, sessionHash) {
   attachEventControls(sql, me, byId)
   attachFees(sql, me, byId)
   attachTopics(sql, byId)
+  attachVideos(sql, byId, session)
+  attachEngagement(sql, byId, me.id)
   for (const { entryId, userId } of sql.all('SELECT * FROM likes ORDER BY rowid')) {
     byId.get(entryId)?.likes.push(userId)
   }
@@ -315,6 +321,8 @@ export function snapshot(sql, current, sessionHash) {
   const { announcement } = sql.get('SELECT announcement FROM settings')
   return {
     me,
+    topicTools: true,
+    videoPosts: true,
     members,
     entries,
     ...(closedPayments.length ? { closedPayments } : {}),

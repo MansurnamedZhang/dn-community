@@ -100,7 +100,10 @@ async function seed() {
     const { title, sizes } = fixture
     stage = 'publish ' + title
     await page.locator('.feed .compose').click()
-    if (fixture.note) await page.locator('.kind-note').click()
+    if (fixture.note) {
+      await page.locator('.kind-note').click()
+      await page.locator('.add-note-title').click()
+    }
     await page.locator('.headline input').fill(title)
     await page.locator('.body textarea').fill('周末去湖边散步，分享沿途的风景。')
     const [chooser] = await Promise.all([

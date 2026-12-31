@@ -2,9 +2,17 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { insertMember, insertComment, insertEntry, insertNotice, snapshot } from './repository.mjs'
 import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, sessionHash } from './access.mjs'
 import { check, text, profile, publication } from './input.mjs'
+import { insertVideo, videoUpload } from './video.mjs'
 import { hideMemberListings, listingAction } from './listings.mjs'
 import { membershipChanged, safetyAction } from './chat.mjs'
 import { closeAccount, isClosed } from './account-closure.mjs'
+import {
+  canContact,
+  clearTopicRelations,
+  handleEngagement,
+  postReceipt,
+  removeAccepted,
+} from './topic-engagement.mjs'
 import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
 import { revokePairs } from './identity-pair.mjs'
@@ -143,7 +151,7 @@ export function authenticated(sql, authorization, input, { shared = false, class
   if (!input) return { state: snapshot(sql, me, hash) }
   check(me.active, '成员资格已停用，请联系管理员', 403)
   if (input.type === 'closeAccount') {
-    closeAccount(sql, me, input, Date.now())
+    closeAccount(sql, me, input, Date.now(), notify)
     return { closed: true }
   }
   // Only the old WeChat app sees ID 1 instead of the real selection. A
@@ -275,6 +283,7 @@ function setMembership(sql, me, input, now, shared) {
     }
     return
   }
+  clearTopicRelations(sql, id)
   clearBadge(sql, id)
   revokePairs(sql, id)
   if (shared) sql.run('DELETE FROM access_codes WHERE memberId=?', id)
@@ -345,6 +354,7 @@ function notifyReporters(sql, entryId, commentId = null, listing = false) {
 function removeComment(sql, me, commentId) {
   const comment = findComment(sql, commentId)
   requireAuthor(me, comment)
+  removeAccepted(sql, me.id, notify, Date.now(), comment.id)
   notifyReporters(sql, comment.entryId, comment.id)
   sql.run('UPDATE comments SET parentRemoved=1 WHERE replyTo=?', comment.id)
   sql.run('DELETE FROM comments WHERE id=?', comment.id)
@@ -459,6 +469,10 @@ export function applyAgentAction(sql, me, input) {
 function act(sql, me, input, shared) {
   const now = Date.now()
   const { type, entryId } = input
+  check(
+    !Object.hasOwn(input, 'videos') && (type === 'createVideoPost' || !Object.hasOwn(input, 'video')),
+    '请使用视频发布入口上传一个 MP4 视频',
+  )
   if (['announcement', 'membership', 'setBadge', 'setEventHidden', 'invite', 'resolve'].includes(type)) {
     check(me.role === 'admin', '仅管理员可操作', 403)
   }
@@ -474,11 +488,27 @@ function act(sql, me, input, shared) {
       return listingAction(sql, me, input, now)
     case 'createEvent':
     case 'createTopic':
+    case 'createVideoPost':
     case 'create': {
+      if (type === 'createVideoPost') {
+        check(['topic', 'note'].includes(input.kind), '仅话题和动态支持视频')
+        check(input.clientPostId !== undefined, '缺少发布编号')
+      }
       const { entry, uploads } = publication(input, me.id, now)
       if (type === 'createEvent') check(entry.kind === 'event', '请选择活动')
       if (type === 'createTopic') check(entry.topic?.status, '请选择需要跟进的话题类型')
+      const video = type === 'createVideoPost' ? videoUpload(input.video, uploads) : undefined
+      const receipt = postReceipt(sql, entry, uploads, input.clientPostId, video)
+      if (receipt?.entryId) return { entryId: receipt.entryId }
       insertEntry(sql, entry)
+      if (receipt)
+        sql.run(
+          'INSERT INTO post_receipts VALUES(?,?,?,?)',
+          me.id,
+          input.clientPostId,
+          entry.id,
+          receipt.fingerprint,
+        )
       saveFee(sql, entry, input)
       if (type === 'createEvent' || input.program !== undefined) {
         saveProgram(sql, entry, input, now)
@@ -489,8 +519,15 @@ function act(sql, me, input, shared) {
       for (const file of uploads) {
         sql.run('INSERT INTO images VALUES(?,?,?,?)', file.id, entry.id, file.mime, file.data)
       }
+      if (video) insertVideo(sql, entry.id, video)
       return { entryId: entry.id }
     }
+    case 'topicSummary':
+    case 'topicClaim':
+    case 'topicFollow':
+    case 'topicRespond':
+    case 'topicAccept':
+      return handleEngagement(sql, me, findEntry(sql, entryId), input, now, notify)
     case 'topicPin':
     case 'topicProgress':
       return handleTopic(sql, me, findEntry(sql, entryId), input, now, notify)
@@ -560,7 +597,7 @@ function act(sql, me, input, shared) {
       check(!entry.hidden, '活动已下架', 409)
       if (!sql.run('DELETE FROM likes WHERE entryId=? AND userId=?', entry.id, me.id).changes) {
         sql.run('INSERT INTO likes VALUES(?,?)', entry.id, me.id)
-        if (entry.authorId !== me.id)
+        if (entry.authorId !== me.id && (entry.kind === 'event' || canContact(sql, me.id, entry.authorId)))
           notify(sql, entry.authorId, `${me.name} 赞了你的内容`, entry.id, false, me.id)
       }
       return
@@ -580,7 +617,7 @@ function act(sql, me, input, shared) {
         replyTo: parent?.id,
       })
       const target = parent?.authorId ?? entry.authorId
-      if (target !== me.id)
+      if (target !== me.id && (entry.kind === 'event' || canContact(sql, me.id, target)))
         notify(
           sql,
           target,

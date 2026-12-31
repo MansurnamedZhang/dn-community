@@ -1,4 +1,4 @@
-// These exact codes are stored as ordinary chat text. Never reuse one for
+// These exact codes are stored as ordinary chat and comment text. Never reuse one for
 // a different picture. Older clients and moderation tools can read it as-is.
 function sticker(id: string, character: '营宝儿' | '见见' | 'DN', label: string) {
   return {
@@ -63,4 +63,29 @@ export const stickerPacks = [
 const byCode = new Map(stickerPacks.flatMap((pack) => pack.items.map((item) => [item.code, item] as const)))
 export function readSticker(body: string) {
   return byCode.get(body)
+}
+
+// A comment may include one sticker on its own final line. Older clients,
+// notifications and reports can always show the original human-readable code.
+// Do not interpret a code embedded in prose, a URL or a user-supplied path.
+export function commentParts(body: string) {
+  const start = body.lastIndexOf('\n') + 1
+  const item = readSticker(body.slice(start))
+  return item ? { text: start ? body.slice(0, start - 1) : '', code: item.code } : { text: body, code: '' }
+}
+
+export function makeComment(text: string, code: string) {
+  const body = text.trim()
+  if (!readSticker(code)) return body
+  return body ? body + '\n' + code : code
+}
+
+// Match the server's code point count, including the separator and saved code.
+export function commentLength(text: string, code: string) {
+  return [...makeComment(text, code)].length
+}
+
+export function commentSummary(body: string) {
+  const { text, code } = commentParts(body)
+  return code ? [text, '[表情] ' + readSticker(code)!.label].filter(Boolean).join(' ') : body
 }

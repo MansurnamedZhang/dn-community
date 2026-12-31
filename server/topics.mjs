@@ -1,3 +1,4 @@
+import { notifyTopic, recordTopicChange } from './topic-engagement.mjs'
 import { check, text } from './input.mjs'
 import { canUpdateTopic, nextTopicStatuses, topicStatusLabels } from '../src/lib/topics.ts'
 
@@ -50,6 +51,7 @@ export function insertTopic(sql, entryId, topic) {
 
 export function attachTopics(sql, byId) {
   for (const { entryId, type, status, version, pinnedAt } of sql.all('SELECT * FROM topics')) {
+    if (!byId.has(entryId)) continue
     byId.get(entryId).topic = {
       type,
       version,
@@ -58,8 +60,12 @@ export function attachTopics(sql, byId) {
       ...(pinnedAt !== null && { pinnedAt }),
     }
   }
-  for (const { entryId, ...update } of sql.all('SELECT * FROM topic_updates ORDER BY id')) {
-    byId.get(entryId).topic.updates.push(update)
+  // Negative IDs mark automatic reopenings. All ordinary update IDs remain unchanged.
+  for (const { entryId, ...update } of sql.all(`SELECT id,entryId,actorId,status,note,createdAt FROM (
+    SELECT *,id AS sortId,0 AS automatic FROM topic_updates
+    UNION ALL SELECT -id,entryId,'','seeking','采纳的回答已移除，问题重新开放',createdAt,afterId,id FROM topic_auto_reopens
+    ) ORDER BY sortId,automatic`)) {
+    byId.get(entryId)?.topic?.updates.push(update)
   }
 }
 
@@ -106,8 +112,14 @@ export function handleTopic(sql, me, entry, input, now, notify) {
   const note = text(input.note, '进展说明', 200, !changed)
   sql.run('UPDATE topics SET status=?,version=version+1 WHERE entryId=?', status, entry.id)
   appendUpdate(sql, entry.id, me.id, status, note, now)
-  if (entry.authorId !== me.id) {
-    const message = changed ? `已更新为「${topicStatusLabels[status]}」` : '有新进展'
-    notify(sql, entry.authorId, `你的话题「${entry.title}」${message}`, entry.id)
-  }
+  recordTopicChange(sql, entry.id, now)
+  if (changed && status === 'seeking')
+    sql.run('UPDATE topic_details SET acceptedId=NULL WHERE entryId=?', entry.id)
+  if (changed && status === 'resolved' && topic.type === 'feedback')
+    sql.run('UPDATE topic_details SET handlerId=NULL WHERE entryId=?', entry.id)
+  const message = changed ? '已更新为「' + topicStatusLabels[status] + '」' : '有新进展'
+  const terminal = (value) => value === 'resolved' || value === 'closed'
+  notifyTopic(sql, entry, me.id, notify, message, {
+    result: changed && (terminal(topic.status) || terminal(status)),
+  })
 }

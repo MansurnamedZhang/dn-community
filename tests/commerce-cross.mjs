@@ -26,6 +26,8 @@ const renderHelpers = {
   p: identity,
   t: String,
 }
+const stickers = {}
+runInNewContext(read('lib/stickers.js'), { exports: stickers })
 const money = {}
 runInNewContext(read('lib/money.js'), { exports: money })
 
@@ -63,6 +65,7 @@ function checkPaidDetail(store, entry, hostActive) {
     ['../lib/store.js', session],
     ['../lib/events.js', events],
     ['../lib/money.js', money],
+    ['../lib/stickers.js', stickers],
     ['../lib/topics.js', {}],
     ['../lib/share.js', { compactPreview: identity, usePageShare: () => ({ sharing: ref(false) }) }],
   ])
