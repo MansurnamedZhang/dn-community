@@ -66,6 +66,7 @@ function checkPaidDetail(store, entry, hostActive) {
     ['../lib/events.js', events],
     ['../lib/money.js', money],
     ['../lib/stickers.js', stickers],
+    ['../lib/commentAnchor.js', { useCommentAnchor: () => () => {} }],
     ['../lib/topics.js', {}],
     ['../lib/share.js', { compactPreview: identity, usePageShare: () => ({ sharing: ref(false) }) }],
   ])

@@ -2,7 +2,7 @@
   <!-- #ifdef H5 -->
   <PageBar :title="entry ? labels[entry.kind] + '详情' : '社区详情'" :from-share="fromShare" />
   <!-- #endif -->
-  <view v-if="entry" class="page detail">
+  <view v-if="entry" class="page detail" @touchstart="cancelCommentFocus">
     <button
       v-if="fromShare"
       class="row share-home"
@@ -753,6 +753,7 @@ watch(hiddenEvent, (hidden) => {
 })
 // #ifdef MP-WEIXIN
 import { onShareAppMessage } from '@dcloudio/uni-app'
+import { useCommentAnchor } from '@/lib/commentAnchor'
 onShareAppMessage(shareMessage)
 // #endif
 const group = computed(() => state.chats.find((c) => c.kind === 'event' && c.targetId === id.value))
@@ -1063,14 +1064,18 @@ function scrollDiscussion(selector: string, duration: number, offsetTop = 0) {
   // #endif
   uni.pageScrollTo({ selector, duration, offsetTop })
 }
-watch(
-  () => byId.value.has(highlight.value),
-  async (found) => {
-    if (!found) return
-    await nextTick()
-    scrollDiscussion('#comment-' + highlight.value, 220, -65)
-  },
-)
+const commentTarget = () => (byId.value.has(highlight.value) ? highlight.value : '')
+let cancelCommentFocus: (() => void) | undefined
+// #ifdef MP-WEIXIN
+cancelCommentFocus = useCommentAnchor(commentTarget)
+// #endif
+// #ifdef H5
+watch(commentTarget, async (found) => {
+  if (!found) return
+  await nextTick()
+  scrollDiscussion('#comment-' + highlight.value, 220, -65)
+})
+// #endif
 const replyTo = ref('')
 const target = computed(() => byId.value.get(replyTo.value))
 const draft = ref('')

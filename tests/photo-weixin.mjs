@@ -158,7 +158,10 @@ try {
   const cdnImages = Object.fromEntries(
     [currentPath, meta.preview, meta.thumb].map((path) => {
       const id = path.split('?')[0].split('/').at(-1)
-      return [id, 'https://images.example.invalid/dn-v1/' + id + '.bin?sign=' + 'd'.repeat(32) + '&t=1893456000']
+      return [
+        id,
+        'https://images.example.invalid/dn-v1/' + id + '.bin?sign=' + 'd'.repeat(32) + '&t=1893456000',
+      ]
     }),
   )
   const initial = tested.refresh(true)
@@ -191,6 +194,8 @@ try {
   deps['./store.js'] = store
   deps['../lib/imageSources.js'] = moduleFromBuild('lib/imageSources.js', deps)
   deps['../lib/photoVisibility.js'] = { usePhotoVisibility: () => ({ visible }) }
+  let layoutNotices = 0
+  deps['../lib/commentAnchor.js'] = { usePhotoResizeNotice: () => () => layoutNotices++ }
   const leases = new Set()
   deps['../lib/imageCache.js'] = {
     ...cache,
@@ -211,7 +216,7 @@ try {
   const markup = readFileSync(resolve(root, 'components/PhotoGallery.wxml'), 'utf8')
   const loop = markup.match(/wx:for="\{\{(\w+)\}\}"/)[1]
   const prop = (key) => markup.match(new RegExp(key + '="\\{\\{photo\\.(\\w+)\\}\\}"'))[1]
-  const props = reactive({ urls: [currentPath] })
+  const props = reactive({ urls: [currentPath], detail: false })
   const render = component.setup(props)
   const first = () => render(props, {})[loop][0]
   const src = () => first()[prop('src')]
@@ -308,6 +313,19 @@ try {
   assert.equal(preview.urls.length, 2)
   assert.equal(preview.urls[1], '/static/art/coffee.png')
   assert.ok(disk.get(preview.current).equals(data))
+  assert.equal(layoutNotices, 0, 'feed images must not reposition a detail page')
+  props.urls = ['/static/art/coffee.png']
+  props.detail = true
+  await nextTick()
+  await call('bindload', { detail: { width: 720, height: 960 } })
+  assert.equal(layoutNotices, 1, 'a legacy detail photo changed its placeholder ratio')
+  await call('bindload', { detail: { width: 720, height: 960 } })
+  assert.equal(layoutNotices, 1, 'ignore duplicate load events')
+  props.urls = ['/static/art/lake.png']
+  await nextTick()
+  await call('binderror')
+  assert.equal(layoutNotices, 2, 'a failed detail photo collapsed to the retry row')
+  props.detail = false
   // Clicking retry during a stalled transfer must issue a new request before the first is released.
   props.urls = []
   await nextTick()

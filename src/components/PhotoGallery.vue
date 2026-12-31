@@ -47,6 +47,10 @@ import { invalidatePhoto, toast } from '@/lib/store'
 import { imageSources } from '@/lib/imageSources'
 import { acquireImage } from '@/lib/imageCache'
 import { usePhotoVisibility } from '@/lib/photoVisibility'
+// #ifdef MP-WEIXIN
+import { usePhotoResizeNotice } from '@/lib/commentAnchor'
+const notifyResize = usePhotoResizeNotice()
+// #endif
 // #ifdef H5
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
@@ -125,7 +129,12 @@ function loaded(photo: Photo, event: Event) {
   const { width, height } = (event as CustomEvent<{ width: number; height: number }>).detail
   if (!(width > 0 && height > 0)) return failed(photo)
   clearTimeout(photo.timeout)
-  if (!photo.hasRatio) photo.ratio = width / height
+  if (!photo.hasRatio && photo.ratio !== width / height) {
+    photo.ratio = width / height
+    // #ifdef MP-WEIXIN
+    if (props.detail && single.value) notifyResize?.()
+    // #endif
+  }
   photo.status = 'ready'
 }
 
@@ -133,6 +142,10 @@ function failed(photo: Photo, event?: Event) {
   if (!active(photo, event)) return
   clearTimeout(photo.timeout)
   photo.status = 'failed'
+  // #ifdef MP-WEIXIN
+  // The retry row is shorter than the placeholder and can shift replies up.
+  if (props.detail && single.value) notifyResize?.()
+  // #endif
   photo.src = ''
   photo.release?.(true)
   photo.release = undefined

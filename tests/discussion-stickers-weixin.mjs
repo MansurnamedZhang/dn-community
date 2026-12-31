@@ -109,6 +109,7 @@ async function exercise(kind, scope) {
       index: { ...uni, pageScrollTo: ({ selector }) => scrolls.push(selector) },
       onLoad: (fn) => (onLoad = fn),
     },
+    '../lib/commentAnchor.js': { useCommentAnchor: () => () => {} },
     '../lib/topics.js': topics,
     '../lib/events.js': { advancedSignup: () => false, attendeeCount: () => 0, eventRange: String },
     '../lib/money.js': {},

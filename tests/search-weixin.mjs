@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { computed, reactive } from 'vue'
+import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue'
 
 const root = resolve(import.meta.dirname, '..', process.env.UNI_OUTPUT_DIR || 'dist/build/mp-weixin')
 const read = (file) => readFileSync(resolve(root, file), 'utf8')
-function load(file, modules = {}) {
+function load(file, modules = {}, globals = {}) {
   const exports = {}
   runInNewContext(read('lib/' + file + '.js'), {
+    ...globals,
     exports,
     require(key) {
       assert.ok(Object.hasOwn(modules, key), key)
@@ -90,3 +91,126 @@ state.comments = []
 state.entries[0].hidden = false
 assert.equal(search('下午').length, 0)
 console.log('PASS WeChat comment previews, visibility, live removal, stickers and literal matches')
+
+// Simulate the native viewport separately from Vue's state updates. A measurement
+// may arrive after another image, a user gesture, or a different page becomes active.
+function anchorFixture() {
+  const scope = effectScope()
+  const id = ref('')
+  const jumps = []
+  const providers = new Map()
+  let ready,
+    hide,
+    unload,
+    timer,
+    measure,
+    now = 0
+  const vendor = {
+    ref,
+    watch,
+    nextTickMP: nextTick,
+    onReady(fn) {
+      ready = fn
+    },
+    onHide(fn) {
+      hide = fn
+    },
+    onUnload(fn) {
+      unload = fn
+    },
+    provide: (key, fn) => providers.set(key, fn),
+    inject: (key) => providers.get(key),
+    index: {
+      getWindowInfo: () => ({ windowHeight: 720 }),
+      pageScrollTo: (opts) => jumps.push(opts.selector),
+      createSelectorQuery: () => ({
+        select(selector) {
+          assert.equal(selector, jumps.at(-1))
+          return this
+        },
+        boundingClientRect() {
+          return this
+        },
+        exec(fn) {
+          measure = (top) => fn([{ top, bottom: top + 120 }])
+        },
+      }),
+    },
+  }
+  const anchor = load(
+    'commentAnchor',
+    { '../common/vendor.js': vendor },
+    {
+      Date: { now: () => now },
+      setTimeout(fn) {
+        assert.ok(!timer)
+        return (timer = fn)
+      },
+      clearTimeout(fn) {
+        if (fn === timer) timer = undefined
+      },
+    },
+  )
+  const touch = scope.run(() => anchor.useCommentAnchor(() => id.value))
+  return {
+    id,
+    jumps,
+    ready,
+    hide,
+    unload,
+    touch,
+    resize: anchor.usePhotoResizeNotice(),
+    pending: () => !!timer,
+    expire: () => {
+      now += 15000
+    },
+    sample() {
+      const fn = timer
+      timer = undefined
+      measure = undefined
+      fn()
+      assert.ok(measure)
+      return measure
+    },
+    close: () => scope.stop(),
+  }
+}
+for (const stop of ['touch', 'hide', 'unload', 'removed', 'expired']) {
+  const a = anchorFixture()
+  a.id.value = 'c1'
+  await nextTick()
+  assert.deepEqual(a.jumps, [])
+  a.ready()
+  await new Promise(setImmediate)
+  assert.deepEqual(a.jumps, ['#comment-c1'])
+  a.sample()(100)
+  assert.equal(a.jumps.length, 1, 'no scroll while visible')
+  a.resize()
+  a.resize()
+  a.sample()(800)
+  assert.equal(a.jumps.length, 2, 'image pushed the comment below the fold')
+  a.resize()
+  a.sample()(-120)
+  assert.equal(a.jumps.length, 3, 'a late image error moved the reply above the viewport')
+  a.resize()
+  const stale = a.sample()
+  if (stop === 'removed') {
+    a.id.value = ''
+    await nextTick()
+  } else if (stop === 'expired') a.expire()
+  else a[stop]()
+  stale(800)
+  a.resize()
+  assert.equal(a.pending(), false, stop)
+  assert.equal(a.jumps.length, 3, stop)
+  a.close()
+}
+const index = read('pages/index.wxml')
+assert.ok(index.indexOf('search-header') >= 0 && index.indexOf('search-header') < index.indexOf('search-cap'))
+assert.match(index, /search-cap[^]*?<\/view>\s*<\/view>\s*<\/view>\s*<view [^>]*search-list/)
+assert.match(index, /mp-header[^>]*search-header|search-header[^>]*mp-header/)
+const styles = read('pages/index.wxss')
+assert.match(styles, /min-width:\s*860px\)\s*\{[^{]*\.mp-header[^{]*\{[^}]*position:sticky/)
+assert.match(styles, /\.search-header[^{]*\{[^}]*position:sticky[^}]*top:0[^}]*background:/)
+assert.match(read('pages/detail.wxml'), /class="page detail [^"]+"[^>]*bindtouchstart=/)
+console.log('PASS WeChat sticky search header, image reflow, touch, removal, hide and unload')

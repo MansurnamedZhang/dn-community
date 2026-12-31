@@ -11,105 +11,113 @@
   />
   <!-- #endif -->
   <view v-else class="root">
-    <view class="top" :style="{ paddingTop: barHeight + 'px' }">
-      <view class="header between" :style="{ paddingRight: menuInset }">
-        <view
-          class="row wordmark tap"
-          role="button"
-          tabindex="0"
-          aria-label="DN营里见 · 杭州创营 OPC 社区"
-          @tap="switchTab('community')"
-          @keydown.enter.prevent="switchTab('community')"
-          @keydown.space.prevent="switchTab('community')"
-        >
-          <image src="/static/art/mark.png" mode="aspectFit" class="brand-img" aria-hidden="true" />
-          <view>
-            <view class="row brand">
-              营里见
-              <view
-                v-if="isShared"
-                class="sync-state"
-                :class="syncStatus"
-                :aria-label="syncStatus === 'live' ? '实时连接正常' : '正在连接'"
-              />
-            </view>
-            <view class="opc">杭州创营 OPC 社区</view>
-          </view>
-        </view>
-        <view class="navigation" aria-label="社区导航">
+    <!-- #ifdef MP-WEIXIN -->
+    <view class="mp-header" :class="{ 'search-header': searching }">
+      <!-- #endif -->
+      <view class="top" :style="{ paddingTop: barHeight + 'px' }">
+        <view class="header between" :style="{ paddingRight: menuInset }">
           <view
-            v-for="tab in tabs"
-            :key="tab.key"
-            class="nav-item tap"
+            class="row wordmark tap"
             role="button"
             tabindex="0"
-            :aria-label="tab.key === 'write' ? '发布' : tab.name"
-            :aria-pressed="page === tab.key"
-            :class="{ selected: page === tab.key, create: tab.key === 'write' }"
-            @tap="switchTab(tab.key)"
-            @keydown.enter.prevent="switchTab(tab.key)"
-            @keydown.space.prevent="switchTab(tab.key)"
+            aria-label="DN营里见 · 杭州创营 OPC 社区"
+            @tap="switchTab('community')"
+            @keydown.enter.prevent="switchTab('community')"
+            @keydown.space.prevent="switchTab('community')"
           >
-            <view class="nav-symbol">
-              <DnIcon
-                :name="tab.icon"
-                :size="tab.key === 'write' ? 48 : 43"
-                :color="tab.key === 'write' ? 'white' : page === tab.key ? 'green' : 'muted'"
-              />
-              <view v-if="tab.key === 'inbox' && unread" class="red-dot" />
+            <image src="/static/art/mark.png" mode="aspectFit" class="brand-img" aria-hidden="true" />
+            <view>
+              <view class="row brand">
+                营里见
+                <view
+                  v-if="isShared"
+                  class="sync-state"
+                  :class="syncStatus"
+                  :aria-label="syncStatus === 'live' ? '实时连接正常' : '正在连接'"
+                />
+              </view>
+              <view class="opc">杭州创营 OPC 社区</view>
             </view>
-            <text class="nav-label">{{ tab.name }}</text>
           </view>
-        </view>
-        <view class="row tools">
-          <button
-            class="showcase-link"
-            role="button"
-            tabindex="0"
-            :class="{ current: inShowcase }"
-            @tap="switchTab('showcase')"
-            @keydown.enter.prevent="switchTab('showcase')"
-            @keydown.space.prevent="switchTab('showcase')"
-          >
-            小橱窗
-          </button>
-          <button
-            class="icon-button"
-            aria-label="搜索社区"
-            role="button"
-            tabindex="0"
-            @tap="toggleSearch"
-            @keydown.enter.prevent="toggleSearch"
-            @keydown.space.prevent="toggleSearch"
-          >
-            <DnIcon :name="searching ? 'x' : 'search'" :size="40" />
-          </button>
-          <button class="primary desktop-publish" @tap="publish()">
-            <DnIcon name="plus" color="white" :size="34" />
-            发布
-          </button>
-          <view class="desktop-avatar tap" @tap="switchTab('account')">
-            <Avatar :user="state.me" :size="70" />
+          <view class="navigation" aria-label="社区导航">
+            <view
+              v-for="tab in tabs"
+              :key="tab.key"
+              class="nav-item tap"
+              role="button"
+              tabindex="0"
+              :aria-label="tab.key === 'write' ? '发布' : tab.name"
+              :aria-pressed="page === tab.key"
+              :class="{ selected: page === tab.key, create: tab.key === 'write' }"
+              @tap="switchTab(tab.key)"
+              @keydown.enter.prevent="switchTab(tab.key)"
+              @keydown.space.prevent="switchTab(tab.key)"
+            >
+              <view class="nav-symbol">
+                <DnIcon
+                  :name="tab.icon"
+                  :size="tab.key === 'write' ? 48 : 43"
+                  :color="tab.key === 'write' ? 'white' : page === tab.key ? 'green' : 'muted'"
+                />
+                <view v-if="tab.key === 'inbox' && unread" class="red-dot" />
+              </view>
+              <text class="nav-label">{{ tab.name }}</text>
+            </view>
+          </view>
+          <view class="row tools">
+            <button
+              class="showcase-link"
+              role="button"
+              tabindex="0"
+              :class="{ current: inShowcase }"
+              @tap="switchTab('showcase')"
+              @keydown.enter.prevent="switchTab('showcase')"
+              @keydown.space.prevent="switchTab('showcase')"
+            >
+              小橱窗
+            </button>
+            <button
+              class="icon-button"
+              aria-label="搜索社区"
+              role="button"
+              tabindex="0"
+              @tap="toggleSearch"
+              @keydown.enter.prevent="toggleSearch"
+              @keydown.space.prevent="toggleSearch"
+            >
+              <DnIcon :name="searching ? 'x' : 'search'" :size="40" />
+            </button>
+            <button class="primary desktop-publish" @tap="publish()">
+              <DnIcon name="plus" color="white" :size="34" />
+              发布
+            </button>
+            <view class="desktop-avatar tap" @tap="switchTab('account')">
+              <Avatar :user="state.me" :size="70" />
+            </view>
           </view>
         </view>
       </view>
-    </view>
-    <view v-if="isShared && syncStatus === 'offline'" class="disconnected" role="status">
-      实时连接暂时中断，正在重连。请在提交前确认网络。
-    </view>
-    <view v-if="searching" class="search-cap">
-      <view class="row search-bar">
-        <DnIcon name="search" color="muted" :size="36" />
-        <input
-          v-model="query"
-          class="query"
-          placeholder="搜索活动、话题、评论、橱窗或发起人"
-          focus
-          confirm-type="search"
-        />
-        <view v-if="query" class="tap" @tap="query = ''"><DnIcon name="x" color="muted" :size="30" /></view>
+      <view v-if="isShared && syncStatus === 'offline'" class="disconnected" role="status">
+        实时连接暂时中断，正在重连。请在提交前确认网络。
       </view>
-      <view v-if="query.trim()" class="search-results">
+      <view v-if="searching" class="search-cap">
+        <view class="row search-bar">
+          <DnIcon name="search" color="muted" :size="36" />
+          <input
+            v-model="query"
+            class="query"
+            placeholder="搜索活动、话题、评论、橱窗或发起人"
+            focus
+            confirm-type="search"
+          />
+          <view v-if="query" class="tap" @tap="query = ''"><DnIcon name="x" color="muted" :size="30" /></view>
+        </view>
+      </view>
+      <!-- #ifdef MP-WEIXIN -->
+    </view>
+    <!-- #endif -->
+    <view v-if="searching && query.trim()" class="search-list">
+      <view class="search-results">
         <view v-if="!results.length" class="empty">没有找到相关内容，换个关键词试试</view>
         <view
           v-for="result in results"
@@ -205,6 +213,9 @@ const results = computed(() => searchContent(query.value))
 let barHeight = 0
 let menuInset = ''
 // #ifdef MP-WEIXIN
+watch(query, () => {
+  if (searching.value) uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+})
 const capsule = uni.getMenuButtonBoundingClientRect()
 barHeight = Math.max(0, capsule.top - 4)
 const windowWidth = uni.getWindowInfo?.()?.windowWidth
@@ -372,10 +383,14 @@ onShow(() => {
   height: 17rpx;
   border: 3rpx solid white;
 }
-.search-cap {
+.search-cap,
+.search-list {
   margin: 0 auto;
   max-width: 840px;
   padding: 30rpx 32rpx 0;
+}
+.search-list {
+  padding-top: 20rpx;
 }
 .search-bar,
 .search-results {
@@ -389,9 +404,6 @@ onShow(() => {
   margin-left: 20rpx;
   flex: 1;
   font-size: 28rpx;
-}
-.search-results {
-  margin-top: 20rpx;
 }
 .hit {
   gap: 20rpx;
@@ -417,6 +429,12 @@ onShow(() => {
   }
 }
 /* #ifdef MP-WEIXIN */
+.search-header {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  background: #f4f7f4;
+}
 .header {
   height: 46px;
   padding-right: 106px;
@@ -462,7 +480,8 @@ onShow(() => {
 }
 /* #endif */
 @media screen and (min-width: 860px) {
-  .top {
+  .top,
+  .mp-header {
     position: sticky;
     top: 0;
     z-index: 12;
