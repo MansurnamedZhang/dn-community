@@ -67,3 +67,9 @@ id_ed25519
 *.log
 project.private.config.json
 .DS_Store
+# Standalone web gateway renders and local install/rollback material
+/scripts/nginx/web/*
+!/scripts/nginx/web/install.py
+!/scripts/nginx/web/*.conf.template
+__pycache__/
+*.py[cod]
