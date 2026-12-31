@@ -105,7 +105,175 @@ const olderUnreadPage = () => [
   ...Array.from({ length: 30 }, (_, i) => message(i + 2, '回复')),
 ]
 
+const sticker = '[表情·营宝儿·搞定啦]'
+function submit(room, body) {
+  if (body === sticker) assert.ok(room.send(body))
+  else {
+    room.draft.value = body
+    assert.ok(room.send())
+  }
+  return room.messages.value.at(-1).id
+}
+
 for (const kind of ['direct', 'event']) {
+  for (const [order, body, { pushFirst, away, extra, modern } = {}] of [
+    ['文字推送先到', '收到', { pushFirst: true }],
+    ['文字回执先到', '收到'],
+    ['表情推送先到', sticker, { pushFirst: true }],
+    ['表情回执先到', sticker],
+    ['离页后成功再跨页加载', '收到', { away: true }],
+    ['连续两次确认', sticker, { extra: true }],
+    ['现代接口按编号确认', '收到', { modern: true }],
+  ]) {
+    test(kind + ' ' + order + '，移除后发成功的同文消息不阻止先发失败项重试', async (t) => {
+      const history = [message(1, '原有消息')]
+      const { room, sends, summary, hide, show } = await fixture(t, kind, history, { legacy: !modern })
+      async function confirm(send, push = false) {
+        const id = history.length + 1
+        assert.equal(send.input.body, body)
+        const sent = message(id, body)
+        if (modern) sent.clientId = send.input.clientId
+        history.push(sent)
+        if (push) await room.reload()
+        send.resolve(modern ? { id, message: sent } : { id })
+        await tick()
+      }
+      const first = submit(room, body)
+      submit(room, body)
+      sends[0].reject(gatewayError())
+      await tick()
+      assert.notEqual(sends[0].input.clientId, sends[1].input.clientId)
+      if (away) {
+        hide()
+        await tick()
+      }
+      await confirm(sends[1], pushFirst)
+      if (extra) {
+        submit(room, body)
+        await confirm(sends[2], true)
+      }
+      if (away) {
+        for (let id = 3; id <= 32; id++) history.push(message(id, '其他消息', 'peer'))
+        await show()
+        assert.ok(room.hasMore.value)
+        await room.loadOlder()
+      }
+      summary.removedIds = [2]
+      await tick()
+      const count = extra ? 3 : 2
+      assert.equal(sends.length, count)
+      assert.ok(room.messages.value.some((row) => row.id === 2 && row.removed))
+      assert.ok(
+        [...room.messages.value, ...room.pendingChecks.value].some((row) => row.id === first && !row.removed),
+        '第一条失败消息仍应提供手动重试入口',
+      )
+      assert.ok(room.retrySend(first), '移除已确认的同文消息不能阻止重试第一条')
+      assert.equal(sends.length, count + 1)
+      assert.deepEqual(sends.at(-1).input, sends[0].input)
+      await confirm(sends.at(-1))
+      assert.deepEqual(
+        Array.from(room.messages.value, (row) => row.id),
+        history.map((row) => row.id),
+      )
+      assert.equal(room.messages.value.filter((row) => row.body === body).length, count - 1)
+      assert.equal(room.pendingChecks.value.length, 0)
+    })
+  }
+
+  test(kind + ' 旧接口首条已写入但回执丢失，后发同文未写入时不抢占历史记录', async (t) => {
+    const history = [message(1, '原有消息')]
+    const { room, sends, summary } = await fixture(t, kind, history, { legacy: true })
+    const first = submit(room, '你好')
+    const second = submit(room, '你好')
+    history.push(message(2, '你好'))
+    sends[0].reject(gatewayError())
+    await tick()
+    sends[1].reject(gatewayError())
+    await tick()
+    summary.removedIds = [2]
+    await tick()
+    assert.equal(room.retrySend(first), false)
+    assert.ok(room.retrySend(second))
+    assert.equal(sends.length, 3)
+    assert.deepEqual(sends[2].input, sends[1].input)
+    history.push(message(3, '你好'))
+    sends[2].resolve({ id: 3 })
+    await tick()
+    assert.deepEqual(
+      Array.from(room.messages.value, (row) => row.id),
+      [1, 2, 3],
+    )
+    assert.ok(room.messages.value[1].removed)
+    assert.equal(room.pendingChecks.value[0].id, first)
+  })
+
+  test(kind + ' 旧接口限流后手动重试超时，重进不认领同文成功项', async (t) => {
+    const history = [message(1, '原有消息')]
+    const { room, sends, summary, hide, show } = await fixture(t, kind, history, { legacy: true })
+    const id = submit(room, '收到')
+    sends[0].reject(Object.assign(new Error('限流'), { status: 429 }))
+    await tick()
+    submit(room, '收到')
+    history.push(message(2, '收到'))
+    sends[1].resolve({ id: 2 })
+    await tick()
+    assert.ok(room.retrySend(id))
+    sends[2].reject(gatewayError())
+    await tick()
+    hide()
+    await tick()
+    await show()
+    summary.removedIds = [2]
+    await tick()
+    assert.ok(room.retrySend(id))
+    assert.equal(sends.length, 4)
+    assert.deepEqual(sends[3].input, sends[0].input)
+    history.push(message(3, '收到'))
+    sends[3].resolve({ id: 3 })
+    await tick()
+    assert.deepEqual(
+      Array.from(room.messages.value, (row) => row.id),
+      [1, 2, 3],
+    )
+    assert.equal(room.messages.value[1].removed, true)
+    assert.equal(room.pendingChecks.value.length, 0)
+  })
+
+  for (const removed of [0, 1]) {
+    test(kind + ' 旧接口同文两次丢回执，移除第' + (removed + 1) + '条后仅另一条可按原编号重试', async (t) => {
+      const history = [message(1, '原有消息')]
+      const { room, sends, summary } = await fixture(t, kind, history, { legacy: true })
+      const ids = [submit(room, sticker), submit(room, sticker)]
+      for (let i = 0; i < ids.length; i++) {
+        history.push(message(i + 2, sticker))
+        sends[i].reject(gatewayError())
+        await tick()
+      }
+      const unresolved = () =>
+        [...room.messages.value, ...room.pendingChecks.value].filter((row) => ids.includes(row.id))
+      const unresolvedIds = () => new Set(unresolved().map((row) => row.id))
+      assert.deepEqual(unresolvedIds(), new Set(ids))
+      summary.removedIds = [2 + removed]
+      await tick()
+      assert.equal(sends.length, 2)
+      assert.deepEqual(unresolvedIds(), new Set(ids))
+      assert.equal(room.retrySend(ids[removed]), false)
+      assert.ok(room.retrySend(ids[1 - removed]))
+      assert.equal(sends.length, 3)
+      assert.deepEqual(sends[2].input, sends[1 - removed].input)
+      sends[2].resolve({ id: 3 - removed })
+      await tick()
+      assert.deepEqual(
+        unresolved().map((row) => row.id),
+        [ids[removed]],
+      )
+      assert.deepEqual(
+        Array.from(room.messages.value, (row) => row.id).filter((id) => id > 0),
+        [1, 2, 3],
+      )
+    })
+  }
+
   for (const status of [408, 200]) {
     test(kind + ' 旧接口回执异常 ' + status + '，疑似匹配被移除后不恢复原文', async (t) => {
       const history = [message(1, '原有消息')]

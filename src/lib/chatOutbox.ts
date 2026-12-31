@@ -34,6 +34,10 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
   let closed = false
   let knownTail = 0
   const key = kind + ':' + targetId
+  // A confirmed write may leave the queue before history arrives. Keep its
+  // ID excluded only for overlapping attempts with the same body. Once a
+  // pending attempt leaves the box its exclusions can be collected with it.
+  const otherReceipts = new WeakMap<Outgoing, Set<number>>()
 
   // No page listening is different from a visible, genuinely empty conversation.
   function visibleTail() {
@@ -46,32 +50,57 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
     }
   }
 
-  // A legacy match is a display hint only. Preserve it even when the
-  // original history row is later replaced with an anonymous placeholder.
-  function noteLegacyMessages(messages: ChatMessage[]) {
-    if (!rows.value.length || !messages.length) return
-    const used = new Set(rows.value.map((job) => job.legacyCandidate))
-    for (const message of messages) {
+  // Legacy rows are display hints only. Match in queue order: a read for
+  // a lost reply can finish while the next identical send is in flight.
+  function suggest(id: number, body: string) {
+    let match: Outgoing | undefined
+    for (const job of rows.value) {
+      if (job.serverId === id || job.legacyCandidate === id) return
       if (
-        message.clientId ||
-        message.removed ||
-        message.type !== 'text' ||
-        message.senderId !== senderId ||
-        used.has(message.id)
+        job.serverId ||
+        job.legacyCandidate ||
+        job.sentAfter === undefined ||
+        id <= job.sentAfter ||
+        job.body !== body ||
+        otherReceipts.get(job)?.has(id)
       )
         continue
-      const match = rows.value.find(
-        (job) =>
-          !job.legacyCandidate &&
-          job.sentAfter !== undefined &&
-          message.id > job.sentAfter &&
-          (job.delivery === 'sending' || job.uncertain) &&
-          message.body === job.body,
+      if (!match && (job.delivery === 'sending' || job.uncertain)) match = job
+    }
+    if (match) match.legacyCandidate = id
+  }
+
+  function recordReceipt(owner: Outgoing, id: number) {
+    knownTail = Math.max(knownTail, id)
+    const hint = owner.legacyCandidate
+    owner.serverId = id
+    owner.legacyCandidate = undefined
+    for (const job of rows.value) {
+      if (
+        job === owner ||
+        job.serverId ||
+        job.body !== owner.body ||
+        job.sentAfter === undefined ||
+        job.sentAfter >= id
       )
-      if (match) {
-        match.legacyCandidate = message.id
-        used.add(message.id)
-      }
+        continue
+      if (job.legacyCandidate === id) job.legacyCandidate = undefined
+      // Even a definite rejection (e.g. 429) may be retried later and lose
+      // its new reply. That retry must still exclude this confirmed ID.
+      const excluded = otherReceipts.get(job) ?? new Set<number>()
+      excluded.add(id)
+      otherReceipts.set(job, excluded)
+    }
+    // When two identical rows arrived before this reply, the provisional
+    // match may actually belong to another outstanding send.
+    if (hint !== undefined && hint !== id) suggest(hint, owner.body)
+  }
+
+  function noteLegacyMessages(messages: ChatMessage[]) {
+    if (!rows.value.length || !messages.length) return
+    for (const message of messages) {
+      if (!message.clientId && !message.removed && message.type === 'text' && message.senderId === senderId)
+        suggest(message.id, message.body)
     }
   }
 
@@ -150,11 +179,10 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
           if (!valid()) break
           // A push may already have confirmed this message while the HTTP
           // response was still in transit. Never resurrect a removed message.
-          if (response.id) knownTail = Math.max(knownTail, response.id)
+          if (response.id) recordReceipt(item, response.id)
           if (!rows.value.includes(item)) continue
           if (!response.id) throw new Error('未收到发送确认')
           item.delivery = 'accepted'
-          item.serverId = response.id
           for (const observer of listeners) observer.accepted(response.message, response.id)
         } catch (error) {
           if (!valid()) break
