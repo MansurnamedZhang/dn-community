@@ -9,6 +9,7 @@
     "dev": "uni -p h5",
     "build:web": "uni build -p h5 && node scripts/pwa.mjs",
     "build:shared": "node scripts/build-shared.mjs",
+    "build:android": "node scripts/build-android.mjs",
     "test:shared": "node tests/shared-ui.mjs",
     "test:recovery": "node tests/page-recovery-ui.mjs",
     "build:mp:shared": "node scripts/build-mp-shared.mjs",
@@ -44,7 +45,7 @@
     "test:ui": "node tests/ui.mjs",
     "test:calendar": "node tests/calendar-ui.mjs",
     "test:desktop": "node tests/desktop-ui.mjs",
-    "test:mobile": "node tests/mobile-install-ui.mjs && node tests/mobile-navigation-ui.mjs"
+    "test:mobile": "node tests/mobile-install-ui.mjs && node tests/mobile-navigation-ui.mjs && node tests/android-gate-ui.mjs && node tests/mobile-event-keyboard.mjs && node tests/web-access-ui.mjs"
   },
   "dependencies": {
     "@cf-wasm/photon": "0.4.2",

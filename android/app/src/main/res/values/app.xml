@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">营里见</string>
+    <string name="picker_unavailable">无法打开系统文件选择器</string>
+    <string name="picker_invalid">无法读取所选文件，请重新选择</string>
+    <string name="map_unavailable">无法打开地图，请复制地址查询</string>
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F6F7F4</item>
+        <item name="android:statusBarColor">#F6F7F4</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:navigationBarColor">#F6F7F4</item>
+    </style>
+</resources>
