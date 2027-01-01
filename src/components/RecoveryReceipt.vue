@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import DnIcon from '@/components/Icon.vue'
+import { protectPageDraft } from '@/lib/pageRecovery'
 import { keyboardButton } from '@/lib/webLayout'
 
 const props = defineProps<{ code: string }>()
 defineEmits<{ done: [] }>()
 const copyStatus = ref('')
+protectPageDraft(() => !!props.code)
 
 async function copy() {
   try {

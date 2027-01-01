@@ -1,8 +1,10 @@
 import { onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
 import { commentDrafts } from './webReplies'
+import { currentBuild, fetchBuild } from './webBuild'
+import { hasPendingWebWork } from './store'
+import { hasPendingChatJobs } from './chatOutbox'
 
 type RecoveryState = 'checking' | 'updating' | 'update' | 'offline' | 'network' | 'unavailable' | 'draft'
-const versionId = /^[a-f0-9]{16}$/
 const retryKey = 'dn-recovered-build:'
 const draftGuards = new Set<() => boolean>()
 
@@ -13,7 +15,8 @@ export function protectPageDraft(hasChanges: () => boolean) {
 }
 
 // The previous route can be kept alive in a detached DOM tree. Never persist form values.
-function hasDraft() {
+export function hasDraft() {
+  if (hasPendingWebWork() || hasPendingChatJobs()) return true
   if (commentDrafts.size || [...draftGuards].some((pending) => pending())) return true
   const roots = new Set<ParentNode>([document])
   for (const page of getCurrentPages()) {
@@ -27,9 +30,15 @@ function hasDraft() {
       'textarea, input:not([type="hidden"]):not([type="search"])',
     )
     for (const field of fields) {
-      if (field.value && !field.closest('.gate, .search, .global-search')) return true
+      // Admin registers its own comparison against the saved announcement.
+      if (field.value && !field.closest('.search, .global-search, .admin .announcement')) return true
     }
-    if (root.querySelector('[contenteditable="true"]:not(:empty)')) return true
+    if (
+      root.querySelector(
+        '[contenteditable="true"]:not(:empty), .agent-token, .device-code, .pair-pin, .pair-code',
+      )
+    )
+      return true
   }
   return false
 }
@@ -83,40 +92,30 @@ export function usePageRecovery(error: unknown) {
       state.value = 'offline'
       return
     }
-    const current = document.querySelector<HTMLMetaElement>('meta[name="dn-build"]')?.content
-    if (!current || !versionId.test(current) || !isResourceFailure(error)) {
+    const current = currentBuild()
+    if (!current || !isResourceFailure(error) || navigator.userAgent.includes('DNCommunityAndroid/')) {
       state.value = 'unavailable'
       return
     }
     const probe = new AbortController()
     controller = probe
-    const timeout = setTimeout(() => probe.abort(), 5000)
-    let latest: unknown
+    let latest: string
     try {
-      const response = await fetch('/version.json', {
-        signal: probe.signal,
-        credentials: 'omit',
-        cache: 'no-store',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-      })
-      if (response.status >= 500) throw Error('Version check failed')
-      if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
-        latest = (await response.json())?.version
-      }
+      latest = await fetchBuild(probe)
     } catch (failure) {
       if (controller === probe) {
-        state.value = !navigator.onLine ? 'offline' : failure instanceof SyntaxError ? 'unavailable' : 'network'
+        state.value = !navigator.onLine
+          ? 'offline'
+          : failure instanceof SyntaxError
+            ? 'unavailable'
+            : 'network'
       }
       return
-    } finally {
-      clearTimeout(timeout)
     }
     if (controller !== probe || location.href !== target) return
     if (hasDraft()) state.value = 'draft'
     else if (!navigator.onLine) state.value = 'offline'
-    else if (typeof latest !== 'string' || !versionId.test(latest) || latest === current)
-      state.value = 'unavailable'
+    else if (!latest || latest === current) state.value = 'unavailable'
     else if (!claimReload(latest)) state.value = 'update'
     else {
       state.value = 'updating'

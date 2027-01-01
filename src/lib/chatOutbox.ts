@@ -32,6 +32,13 @@ type Observer = {
 let localId = 0
 const boxes = new Map<string, ReturnType<typeof makeBox>>()
 
+export function hasPendingChatJobs() {
+  for (const box of boxes.values()) {
+    if (box.rows.value.some((row) => row.delivery !== 'accepted')) return true
+  }
+  return false
+}
+
 function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
   const senderId = state.me.id
   const session = chatSession()

@@ -6,6 +6,7 @@ import { priceLabel } from '@/lib/money'
 import { confirm, eventTime, member, now, person, refresh, state, toast } from '@/lib/store'
 import MemberName from '@/components/MemberName.vue'
 // #ifdef H5
+import { protectPageDraft } from '@/lib/pageRecovery'
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
 
@@ -60,6 +61,10 @@ const applying = computed(
 
 const role = ref('')
 const answers = ref<string[][]>([])
+// #ifdef H5
+// Only the local application is editable. The host can collapse it without discarding answers.
+protectPageDraft(() => applying.value && (!!role.value || answers.value.some((items) => items.some(Boolean))))
+// #endif
 const expanded = ref(false)
 const answerId = ref('')
 const limit = ref(8)

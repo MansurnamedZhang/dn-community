@@ -19,6 +19,13 @@ async function resize(page, width) {
 
 async function checkSearch(page) {
   const input = await namedField(page, '.finder input', '搜索活动、话题、评论、橱窗或成员')
+  assert.ok(
+    await input.evaluate(
+      (el) =>
+        getComputedStyle(el).borderTopWidth === '0px' && el.clientWidth === el.parentElement.clientWidth,
+    ),
+    'The native search field should fill the styled search box without a second border',
+  )
   const home = page.locator('.navigation .nav-item').first()
   await home.focus()
   await page.keyboard.press('Control+k')

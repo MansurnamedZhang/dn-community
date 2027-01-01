@@ -9,7 +9,7 @@ import * as vue from 'vue'
 import { policies } from '../src/lib/policy.ts'
 
 // Exercise the actual setup functions without a browser, live account or build output.
-function fixture(t, file) {
+function fixture(t, file, props = {}) {
   const source = readFileSync(new URL('../src/' + file + '.vue', import.meta.url), 'utf8')
   const script = compileScript(parse(source).descriptor, { id: 'test' })
   const { code } = transformSync(script.content, { loader: 'ts', format: 'cjs' })
@@ -31,8 +31,10 @@ function fixture(t, file) {
     isWeixinClient: true,
   }
   const noop = () => {}
+  const guards = []
   const modules = {
     vue,
+    '@/lib/pageRecovery': { protectPageDraft: (guard) => guards.push(guard) },
     '@/lib/store': store,
     '@/lib/identity': identity,
     '@/lib/policy': { policies },
@@ -48,13 +50,52 @@ function fixture(t, file) {
     uni: { getMenuButtonBoundingClientRect: () => ({ top: 30 }) },
   })
   const scope = vue.effectScope()
-  const page = scope.run(() => module.exports.default.setup({}, { emit: noop, expose: noop }))
+  const page = scope.run(() => module.exports.default.setup(props, { emit: noop, expose: noop }))
   t.after(() => {
     page.dispose?.()
     scope.stop()
   })
-  return { store, identity, page }
+  return { store, identity, page, hasDraft: () => guards.some((guard) => guard()) }
 }
+
+test('一次性备用码仍在展示时阻止更新', (t) => {
+  const props = { code: 'test-only' }
+  const { hasDraft } = fixture(t, 'components/RecoveryReceipt', props)
+  assert.equal(hasDraft(), true)
+  props.code = ''
+  assert.equal(hasDraft(), false)
+})
+
+test('切换登录、收起详情或提交状态未确定时保护入驻草稿，待审核后放行', (t) => {
+  const { page, hasDraft } = fixture(t, 'pages/access')
+  page.step.value = 'form'
+  assert.equal(hasDraft(), false)
+  page.form.bio = '介绍'
+  assert.equal(page.detailsOpen.value, false)
+  assert.equal(hasDraft(), true)
+  page.form.bio = ''
+  page.form.kind = '常驻'
+  page.recoverAccount()
+  assert.equal(page.recovering.value, true)
+  assert.equal(hasDraft(), true)
+  page.step.value = 'processing'
+  assert.equal(hasDraft(), true)
+  page.step.value = 'pending'
+  assert.equal(hasDraft(), false)
+})
+
+test('切换到临时码登录仍保护未提交的入驻信息，清空后可更新', (t) => {
+  const { page, hasDraft } = fixture(t, 'components/Gate')
+  assert.equal(hasDraft(), false)
+  page.name.value = '新成员'
+  page.code.value = 'test-invite'
+  page.pairing.value = true
+  assert.equal(hasDraft(), true)
+  page.code.value = ''
+  assert.equal(hasDraft(), true)
+  page.name.value = ''
+  assert.equal(hasDraft(), false)
+})
 
 test('新入驻不继承本机同意，拒绝或失败不记录，原账号可用登录码找回', async (t) => {
   const { store, page } = fixture(t, 'components/Gate')

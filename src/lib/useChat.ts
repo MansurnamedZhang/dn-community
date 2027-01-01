@@ -610,6 +610,13 @@ export function useChat() {
     }
     void refresh(true)
   })
+  // Keep the cached copy from blocking updates once the user erases a restored draft.
+  watch(draft, (text) => {
+    if (!text && active.value && mayRead.value && owner === membership.value && !denied.value) {
+      const room = currentRoom()
+      if (chatDraft(room)) saveChatDraft(room, '')
+    }
+  })
   function hide() {
     // The inbox stays mounted under the room on both platforms. Update its
     // preview once on departure, not on each keystroke in a long conversation.

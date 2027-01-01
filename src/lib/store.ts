@@ -131,6 +131,17 @@ export function loginGuard() {
   return () => before === withdrawal() && String(uni.getStorageSync(SESSION) || '') === token
 }
 // #ifdef H5
+// Account, admission and chat mutations can run in parallel outside act()'s queue.
+// Observe completion without serializing them or making refresh wait for them.
+let webWrites = 0
+function trackWebWrite(work: Promise<unknown>) {
+  webWrites++
+  const finish = () => {
+    webWrites--
+  }
+  void work.then(finish, finish)
+}
+
 // Older sessions cannot prove which client created them. A member can
 // explicitly exchange a still-valid legacy identity on this browser.
 export const legacyMember = ref('')
@@ -211,6 +222,7 @@ export async function agentKeys(
   let data: (AgentResult & { error?: string }) | undefined
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 15000)
+  if (action !== 'list') webWrites++
   try {
     const response = await fetch('/api/agent/keys', {
       method: 'POST',
@@ -226,6 +238,7 @@ export async function agentKeys(
   } catch {
     throw new Error('无法连接社区，请刷新授权列表核对结果。')
   } finally {
+    if (action !== 'list') webWrites--
     clearTimeout(timer)
   }
   if (generation !== epoch || !state.me.active || !state.agentAccess || !current())
@@ -410,6 +423,10 @@ export function unreadCount() {
 
 type DraftRoom = Pick<ChatCommand, 'kind' | 'targetId' | 'joinVersion'>
 const drafts = reactive(new Map<string, { value: string; updatedAt: number }>())
+export function hasPendingWebWork() {
+  return manualLogin || queuedWrites > 0 || webWrites > 0 || drafts.size > 0
+}
+
 const draftKey = (room: DraftRoom) =>
   room.kind === 'event' ? 'e' + room.joinVersion + ':' + room.targetId : 'd:' + room.targetId
 
@@ -501,7 +518,10 @@ function signOut(withdrawConsent: boolean) {
   invalidateLogin(withdrawConsent)
   clearApplications()
   if (isShared.value) uni.setStorageSync('dn-explicit-logout', true)
-  if (token)
+  if (token) {
+    // #ifdef H5
+    webWrites++
+    // #endif
     uni.request({
       url: base + '/api/logout',
       method: 'POST',
@@ -509,7 +529,13 @@ function signOut(withdrawConsent: boolean) {
       timeout: 5000,
       header: { ...clientHeaders, 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       fail: () => toast('本机已退出，暂时无法通知服务端'),
+      // #ifdef H5
+      complete() {
+        webWrites--
+      },
+      // #endif
     })
+  }
   clearSession()
   returnToGate(true)
 }
@@ -621,7 +647,24 @@ export async function identityRpc(
   if (guest && manualLogin) throw new Error('正在登录，请稍候')
   if (guest && (token || uni.getStorageSync(SESSION)) && op !== 'capabilities')
     throw new Error('本机已登录，请勿重复入驻')
-  const reply = await request(guest ? 'login' : 'action', { ...fields, type: 'identity', op }, { current })
+  const pending = request(guest ? 'login' : 'action', { ...fields, type: 'identity', op }, { current })
+  // #ifdef H5
+  if (
+    ![
+      'capabilities',
+      'profile',
+      'pairInspect',
+      'pairPoll',
+      'pairCodeStatus',
+      'venueInspect',
+      'venuePoll',
+      'venueList',
+      'venueShow',
+    ].includes(op)
+  )
+    trackWebWrite(pending)
+  // #endif
+  const reply = await pending
   const { token: _credential, state: _snapshot, ...result } = reply
   return result
 }
@@ -988,7 +1031,9 @@ export async function webAccountRpc(op: string, data: Record<string, string>): P
   const current = loginGuard()
   if (guest) manualLogin = true
   try {
-    const result = await request(guest ? 'login' : 'action', { type: 'webAccount', op, ...data }, { current })
+    const pending = request(guest ? 'login' : 'action', { type: 'webAccount', op, ...data }, { current })
+    if (!guest && op !== 'info') trackWebWrite(pending)
+    const result = await pending
     if (guest) {
       if (!result.token || !result.state?.me?.active) throw new Error('登录失败，请重试')
       return
@@ -1149,7 +1194,7 @@ export async function chatRequest(input: ChatCommand): Promise<ChatPage | ChatRe
   if (!state.me.active || !token) throw new Error('请先登录社区')
   const generation = epoch
   const owner = state.me.id
-  const data = await new Promise<{
+  const response = new Promise<{
     chat?: ChatPage | ChatReply
     error?: string
     status: number
@@ -1168,6 +1213,9 @@ export async function chatRequest(input: ChatCommand): Promise<ChatPage | ChatRe
       },
     })
   })
+  // A read receipt writes the last seen message ID even when no content is sent.
+  if (!['list', 'reveal'].includes(input.op)) trackWebWrite(response)
+  const data = await response
   if (generation !== epoch || owner !== state.me.id || !state.me.active) throw new Error('当前身份已变更')
   if (data.status === 401) {
     clearSession()

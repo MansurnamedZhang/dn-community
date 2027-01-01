@@ -19,6 +19,7 @@ import { confirm } from '@/lib/store'
 import type { ShareTarget } from '@/lib/shareTarget'
 // #ifdef H5
 import { pendingShare } from '@/lib/identity'
+import { protectPageDraft } from '@/lib/pageRecovery'
 import { parseTarget, sharePath } from '@/lib/shareTarget'
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
@@ -87,6 +88,10 @@ const step = ref<
   'loading' | 'form' | 'pair' | 'processing' | 'pending' | 'joined' | 'failed' | keyof typeof outcomes
 >('loading')
 const choosing = computed(() => phase.value === 'login' && !pairing.value && step.value === 'form')
+// #ifdef H5
+// Collapsed details, account login and a slow submission can all hide the editable draft.
+protectPageDraft(() => (choosing.value || step.value === 'processing') && Object.values(form).some(Boolean))
+// #endif
 const needsReview = computed(() => info.value?.mode === 'review')
 const outcome = computed(() =>
   step.value in outcomes ? outcomes[step.value as keyof typeof outcomes] : undefined,

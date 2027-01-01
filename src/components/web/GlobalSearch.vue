@@ -226,7 +226,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
   min-width: 0;
   height: 100%;
 }
-.query input {
+.query [type='search'] {
   width: 100%;
   padding: 0;
   border: 0;
@@ -237,7 +237,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
   height: 100%;
   background: transparent;
 }
-.query input::-webkit-search-cancel-button {
+.query [type='search']::-webkit-search-cancel-button {
   display: none;
 }
 .searchbox:focus-within {

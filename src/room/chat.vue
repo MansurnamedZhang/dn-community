@@ -28,6 +28,7 @@ import StickerPicker from './StickerPicker.vue'
 import { readSticker } from '@/lib/stickers'
 // #ifdef H5
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
+import { protectPageDraft } from '@/lib/pageRecovery'
 import PageBar from '@/components/web/PageBar.vue'
 import ChatComposer from './ChatComposer'
 const desktop = useDesktop()
@@ -63,6 +64,10 @@ const {
   reload,
   markVisible,
 } = useChat()
+// #ifdef H5
+// Reporting replaces the composer before onHide copies the draft to the inbox.
+protectPageDraft(() => !!draft.value)
+// #endif
 const group = computed(() => kind.value === 'event')
 const blocked = computed(() => !group.value && state.blockedIds.includes(targetId.value))
 const available = computed(() => mayRead.value && !denied.value)

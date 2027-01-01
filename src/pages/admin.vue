@@ -68,10 +68,18 @@ const showDesk = computed(() => {
 const search = ref('')
 const invite = ref('')
 const loginCode = ref<{ memberId: string; code: string; expires: number; version: number }>()
+let inviteCopied = false
+let loginCopied = false
 const registeredId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const announcement = ref('')
 // #ifdef H5
-protectPageDraft(() => allowed.value && announcement.value !== state.announcement)
+protectPageDraft(
+  () =>
+    allowed.value &&
+    (announcement.value !== state.announcement ||
+      (!!invite.value && !inviteCopied) ||
+      (!!loginCode.value && !loginCopied)),
+)
 // #endif
 const pending = ref(false)
 const editing = ref<{ adminId: string; memberId: string; version: number }>()
@@ -162,7 +170,10 @@ async function generate() {
     : '请先保存当前邀请码。生成后将只显示新码，尚未使用的旧码仍然有效。'
   if (invite.value && !(await confirm('生成新邀请码？', message))) return
   const result = await request('invite')
-  if (result?.invite) invite.value = result.invite
+  if (result?.invite) {
+    inviteCopied = false
+    invite.value = result.invite
+  }
 }
 
 function canReissue(user: Member) {
@@ -272,13 +283,22 @@ async function generateLoginCode(user: Member) {
   const expires = Date.now() + 10 * 60_000
   const result = await request('invite', { memberId: user.id })
   if (!result?.invite || state.me.id !== ownerId || !owner.value) return
+  loginCopied = false
   loginCode.value = { memberId: user.id, code: result.invite, expires, version }
   await nextTick()
   uni.pageScrollTo({ selector: '#login-code-owner', duration: 200 })
 }
 
 function copyCode(code?: string) {
-  if (code) uni.setClipboardData({ data: code, fail: () => toast('复制失败，请长按手动复制') })
+  if (!code) return
+  uni.setClipboardData({
+    data: code,
+    success() {
+      if (code === invite.value) inviteCopied = true
+      if (code === loginCode.value?.code) loginCopied = true
+    },
+    fail: () => toast('复制失败，请长按手动复制'),
+  })
 }
 
 async function setMembership(user: Member) {

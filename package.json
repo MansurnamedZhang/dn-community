@@ -12,6 +12,7 @@
     "build:android": "node scripts/build-android.mjs",
     "test:shared": "node tests/shared-ui.mjs",
     "test:recovery": "node tests/page-recovery-ui.mjs",
+    "test:update": "node tests/web-update-ui.mjs",
     "build:mp:shared": "node scripts/build-mp-shared.mjs",
     "test:mp:shared": "node scripts/check-mp.mjs --shared && node tests/identity-scope-worker.mjs",
     "review:local": "node scripts/review-local.mjs",

@@ -651,6 +651,17 @@ test('历史页比摘要先返回，使用同一事务的未读起点，旧成�
   assert.equal(room.send('不能再发'), false)
 })
 
+test('重进会话后清空草稿，无需离开即可解除更新保护', async (t) => {
+  const { room, hide, show, saveDraft } = await fixture(t, 'direct', [message(1, '你好', 'peer')])
+  room.draft.value = '留到下次'
+  hide()
+  await show()
+  assert.equal(room.draft.value, '留到下次')
+  room.draft.value = ''
+  await tick()
+  assert.equal(saveDraft.mock.calls.at(-1).arguments[1], '')
+})
+
 test('连续输入不逐字刷新后台会话预览，离开时只保存最终文本，发出后清空', async (t) => {
   const { room, hide, show, saveDraft, sends } = await fixture(t, 'direct', [message(1, '你好', 'peer')])
   for (let i = 0; i < 500; i++) room.draft.value += '字'

@@ -3,6 +3,9 @@ import App from './App.vue'
 
 // #ifdef H5
 import PageLoadError from './components/web/PageLoadError.vue'
+import { h, render } from 'vue'
+import WebUpdateNotice from './components/web/WebUpdateNotice.vue'
+import { startWebUpdates } from './lib/webUpdate'
 import { initWebInstall } from './lib/webInstall'
 import { initWebSurface } from './lib/webSurface'
 
@@ -18,8 +21,17 @@ async function registerWorker() {
     // Some embedded browsers expose serviceWorker but disable registration.
   }
 }
-if (!apk && import.meta.env.PROD && typeof window !== 'undefined' && window.isSecureContext)
-  void registerWorker()
+if (!apk && import.meta.env.PROD && typeof window !== 'undefined') {
+  if (window.isSecureContext) void registerWorker()
+  if (import.meta.env.VITE_DN_MODE === 'shared') {
+    // The page stack can start at a deep link. Keep one prompt outside the
+    // router so back navigation and cached pages never duplicate it.
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    render(h(WebUpdateNotice), host)
+    startWebUpdates()
+  }
+}
 // #endif
 
 export function createApp() {

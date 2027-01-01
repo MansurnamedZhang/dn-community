@@ -53,6 +53,7 @@ function fixture(t) {
   scope.run(() => runInNewContext(code, { module, require: (name) => modules[name] }))
   const { roomOutbox } = module.exports
   return {
+    hasPendingChatJobs: module.exports.hasPendingChatJobs,
     state,
     sends,
     direct: () => roomOutbox('direct', 'other'),
@@ -63,6 +64,32 @@ function fixture(t) {
     },
   }
 }
+
+test('网页更新保护跨会话排队、发送和失败的消息，收到回执后无需等待历史同步', async (t) => {
+  const { direct, event, hasPendingChatJobs, sends } = fixture(t)
+  const room = direct()
+  observe(t, room)
+  assert.equal(hasPendingChatJobs(), false)
+  room.enqueue('第一条')
+  assert.equal(hasPendingChatJobs(), true)
+  room.enqueue('第二条')
+  room.reconcile([sends[0].message(1)])
+  assert.equal(room.rows.value[0].delivery, 'queued')
+  assert.equal(hasPendingChatJobs(), true)
+  sends[0].accept(1)
+  await tick()
+  sends[1].accept(2)
+  await tick()
+  assert.equal(room.rows.value[0].delivery, 'accepted')
+  assert.equal(hasPendingChatJobs(), false)
+  const group = event()
+  group.enqueue('待重试')
+  sends[2].reject(new Error('断网'))
+  await tick()
+  assert.equal(hasPendingChatJobs(), true)
+  group.dismiss(group.rows.value[0].id)
+  assert.equal(hasPendingChatJobs(), false)
+})
 
 test('连续点击相同文本各有独立编号，前一条确认后才按序发送下一条', async (t) => {
   const { direct, sends } = fixture(t)

@@ -364,6 +364,7 @@ import { recoverWeb, signInWeb } from '@/lib/webAccount'
 import { legacyMember, confirmLegacyAccount } from '@/lib/store'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { initWebInstall } from '@/lib/webInstall'
+import { protectPageDraft } from '@/lib/pageRecovery'
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
 import studio from './web/studio-window-560.webp'
 import studioLarge from './web/studio-window-1080.webp'
@@ -488,6 +489,8 @@ const returning = ref(preferLogin),
 // Keep the venue form unavailable until this login attempt has settled.
 if (props.embedded) watch(busy, (value) => emit('loginBusy', value), { flush: 'sync' })
 // #ifdef H5
+// The six-digit panel temporarily replaces the form without clearing its values.
+protectPageDraft(() => phase.value === 'login' && !!(name.value || code.value))
 // A long, expanded install guide can otherwise leave the new form's back button above the viewport.
 if (!props.embedded && isShared.value && typeof window !== 'undefined') {
   watch(

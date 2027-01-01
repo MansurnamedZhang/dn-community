@@ -23,6 +23,7 @@ import DeviceCode from '@/components/DeviceCode.vue'
 // #endif
 // #ifdef H5
 import { useDeskViewState } from '@/lib/deskViewState'
+import { checkWebUpdate, webUpdate } from '@/lib/webUpdate'
 import DevicePair from '@/components/DevicePair.vue'
 import InstallGuide from '@/components/InstallGuide.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
@@ -272,6 +273,26 @@ async function signOut() {
           <DnIcon name="chevron-right" color="muted" :size="34" />
         </view>
       </view>
+      <!-- #ifdef H5 -->
+      <view v-if="isShared && webUpdate.current" class="panel between web-version">
+        <view>
+          <view class="version-name">网页版本</view>
+          <view class="version-id">{{ webUpdate.current.slice(0, 8) }}</view>
+        </view>
+        <view class="version-action">
+          <button
+            class="web-update-check"
+            v-bind="keyboardButton"
+            :disabled="webUpdate.checking || webUpdate.applying"
+            @tap="checkWebUpdate(true)"
+          >
+            <WebIcon name="rotate-ccw" :size="15" />
+            {{ webUpdate.checking ? '检查中…' : webUpdate.target ? '查看更新' : '检查更新' }}
+          </button>
+          <view v-if="webUpdate.status" class="version-status" role="status">{{ webUpdate.status }}</view>
+        </view>
+      </view>
+      <!-- #endif -->
       <view class="panel policy-menu">
         <button
           v-for="item in policies"
@@ -516,6 +537,48 @@ async function signOut() {
   margin-top: 16px;
   padding: 4px 16px;
 }
+/* #ifdef H5 */
+.web-version {
+  margin-top: 16px;
+  padding: 12px 16px;
+  gap: 8px;
+}
+.version-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.version-id {
+  margin-top: 3px;
+  color: #617469;
+  font:
+    13px/1.4 ui-monospace,
+    monospace;
+}
+.version-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+.web-update-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: 6px;
+  padding: 0 14px;
+  border-radius: 22px;
+  color: #126b50;
+  background: #eaf5ef;
+  font-size: 14px;
+  font-weight: 600;
+}
+.version-status {
+  margin-top: 4px;
+  color: #52695f;
+  font-size: 12px;
+}
+/* #endif */
 .policy-label {
   gap: 10px;
 }

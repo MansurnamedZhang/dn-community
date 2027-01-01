@@ -239,6 +239,7 @@ import InstallGuide from '@/components/InstallGuide.vue'
 import { nextTick } from 'vue'
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
 import { provideDeskViewState } from '@/lib/deskViewState'
+import { invalidateUpdateConfirmation } from '@/lib/webUpdate'
 import AccountSecurity from '@/components/AccountSecurity.vue'
 const apk = navigator.userAgent.includes('DNCommunityAndroid/')
 const desktop = useDesktop()
@@ -265,6 +266,7 @@ const tabs = [
   { key: 'account', name: '我的', icon: 'user-round' },
 ]
 const page = ref('community')
+watch([page, phase, () => state.me.id], invalidateUpdateConfirmation, { flush: 'sync' })
 provideDeskViewState(page)
 // Reset only when the guest gate is replaced. Preserve a returning member's scroll on back.
 watch(
