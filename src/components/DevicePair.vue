@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
+import DeviceCode from '@/components/DeviceCode.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { identityRequest } from '@/lib/identity'
 import { chatSession, loginGuard, phase, state } from '@/lib/store'
 import { keyboardButton } from '@/lib/webLayout'
 
 const dialog = ref<HTMLDialogElement>()
+const method = ref<6 | 12>(6)
 const code = ref('')
 const pin = ref('')
 const device = ref('')
@@ -57,6 +59,7 @@ function reset(abandon = true) {
 
 function close() {
   reset()
+  method.value = 6
   if (dialog.value?.close) dialog.value.close()
   else dialog.value?.removeAttribute('open')
 }
@@ -128,7 +131,8 @@ async function poll(active: Attempt) {
 }
 
 async function generate() {
-  if (!dialog.value?.hasAttribute('open') || result.value || (attempt && !code.value)) return
+  if (method.value !== 6 || !dialog.value?.hasAttribute('open') || result.value || (attempt && !code.value))
+    return
   if (attempt && !attempt.valid()) return close()
   // Retire the old grant even if the replacement request fails before reaching
   // the server. Cancellation is scoped to that grant, never to the new one.
@@ -187,6 +191,14 @@ function open() {
   void generate()
 }
 
+function selectMethod(digits: 6 | 12) {
+  if (method.value === digits || pin.value || deciding.value || result.value) return
+  // Release the six-digit grant before showing the separate, single-use code.
+  method.value = digits
+  if (digits === 12) reset()
+  else void generate()
+}
+
 async function decide(approve: boolean) {
   const active = attempt
   if (!active?.proof || deciding.value || !visible()) return
@@ -239,6 +251,26 @@ onBeforeUnmount(() => {
         <WebIcon name="x" />
       </button>
     </view>
+    <view v-if="!pin && !result" class="row pair-methods" role="group" aria-label="选择登录方式">
+      <button
+        v-bind="keyboardButton"
+        class="pair-method-6"
+        :aria-pressed="method === 6"
+        @tap="selectMethod(6)"
+      >
+        6 位码
+      </button>
+      <button
+        v-bind="keyboardButton"
+        class="pair-method-12"
+        :aria-pressed="method === 12"
+        @tap="selectMethod(12)"
+      >
+        12 位码
+      </button>
+    </view>
+    <!-- Keep the in-flight request lock across switches, never a hidden code. -->
+    <DeviceCode :inactive="method !== 12" />
     <template v-if="result">
       <view class="pair-result" role="status">{{ result }}</view>
       <button v-bind="keyboardButton" class="primary pair-dismiss" @tap="close">完成</button>
@@ -263,17 +295,17 @@ onBeforeUnmount(() => {
     <template v-else-if="code || error">
       <view v-if="error" role="alert" class="pair-error">{{ error }}</view>
       <template v-else>
-        <view class="pair-instructions">在另一台设备上选择「已有账号 → 6 位码登录」，输入下方数字。</view>
+        <view class="pair-instructions">在新设备选择「6 位码登录」，输入下方数字。</view>
         <view class="pair-code">{{ code }}</view>
         <view class="pair-time pair-countdown" role="timer">{{ remaining }} 秒后过期</view>
-        <view>请勿转发。输入后，回到这里核对并确认登录。</view>
+        <view class="pair-note">输入后，回到这里核对设备并确认登录。请勿转发。</view>
       </template>
       <button v-bind="keyboardButton" class="secondary pair-regenerate" @tap="generate">
         <WebIcon name="rotate-ccw" :size="16" />
         重新生成
       </button>
     </template>
-    <view v-else role="status">正在生成 6 位码…</view>
+    <view v-else-if="method === 6" role="status">正在生成 6 位码…</view>
   </dialog>
 </template>
 
@@ -325,6 +357,31 @@ onBeforeUnmount(() => {
   margin-right: -10px;
   justify-content: center;
   color: #526a5e;
+}
+.pair-methods {
+  gap: 4px;
+  margin: 10px 0 16px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #eff4f0;
+}
+.pair-methods button {
+  flex: 1;
+  min-height: 44px;
+  line-height: 44px;
+  border-radius: 11px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #526a5e;
+}
+.pair-methods button[aria-pressed='true'] {
+  background: #fff;
+  color: #126b50;
+  box-shadow: 0 1px 4px #123b2821;
+}
+.pair-note {
+  color: #526a5e;
+  font-size: 13px;
 }
 .pair-code,
 .pair-pin {

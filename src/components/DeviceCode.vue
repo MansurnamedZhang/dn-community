@@ -2,6 +2,9 @@
 import { onUnmounted, ref, watch } from 'vue'
 import { act, now, toast } from '@/lib/store'
 import DnIcon from '@/components/Icon.vue'
+
+const props = defineProps<{ inactive?: boolean }>()
+
 // #ifdef MP-WEIXIN
 import { scanAccess, webOrigin } from '@/lib/identity'
 
@@ -18,41 +21,53 @@ async function scan() {
   try {
     await scanAccess()
   } catch (reason) {
-    if (!disposed) toast(reason instanceof Error ? reason.message : '扫码失败，请重试')
+    if (!dismissed) toast(reason instanceof Error ? reason.message : '扫码失败，请重试')
   } finally {
     scanning.value = false
   }
 }
 // #endif
 // #ifdef H5
-import { useDesktop } from '@/lib/webLayout'
+import { keyboardButton } from '@/lib/webLayout'
 import { state } from '@/lib/store'
 import WebIcon from '@/components/web/WebIcon.vue'
 
-const desktop = useDesktop()
+const feedback = ref('')
 // #endif
 
 const code = ref('')
 const busy = ref(false)
 let expires = 0
 let timer: ReturnType<typeof setTimeout> | undefined
-let disposed = false
+let dismissed = false
 
 function clearCode() {
   clearTimeout(timer)
   code.value = ''
+  // #ifdef H5
+  feedback.value = ''
+  // #endif
+}
+
+function dismiss() {
+  dismissed = true
+  clearCode()
 }
 
 // #ifdef H5
+watch(
+  () => props.inactive,
+  (inactive) => {
+    if (inactive) dismiss()
+  },
+  { flush: 'sync' },
+)
 // Clear a displayed grant before accepting any fresh code carried in the
 // same response as a role change. Do not dispose an in-flight request.
 watch(() => state.me.role, clearCode, { flush: 'sync' })
 // #endif
 
-onUnmounted(() => {
-  disposed = true
-  clearCode()
-})
+onUnmounted(dismiss)
 // The app updates its clock on resume, even if the timer was suspended.
 watch(now, () => {
   if (code.value && Date.now() >= expires) clearCode()
@@ -62,13 +77,20 @@ async function generate() {
   // #ifdef MP-WEIXIN
   if (scanning.value) return
   // #endif
-  if (busy.value) return
+  if (busy.value || props.inactive) return
   busy.value = true
+  dismissed = false
   clearCode()
   expires = Date.now() + 10 * 60_000
   try {
     const result = await act('deviceCode')
-    if (disposed || !result?.invite) return
+    if (dismissed) return
+    if (!result?.invite) {
+      // #ifdef H5
+      feedback.value = '暂时无法生成登录码，请稍后重试。'
+      // #endif
+      return
+    }
     const remaining = expires - Date.now()
     if (remaining <= 0) return toast('登录码已过期，请重新生成')
     code.value = result.invite
@@ -78,17 +100,28 @@ async function generate() {
   }
 }
 
-function copy() {
+async function copy() {
   if (!code.value || Date.now() >= expires) {
     clearCode()
     return toast('登录码已过期，请重新生成')
   }
+  // #ifdef MP-WEIXIN
   uni.setClipboardData({ data: code.value, fail: () => toast('复制失败，请长按登录码手动复制') })
+  // #endif
+  // #ifdef H5
+  const value = code.value
+  try {
+    await navigator.clipboard.writeText(value)
+    if (code.value === value) feedback.value = '登录码已复制。'
+  } catch {
+    if (code.value === value) feedback.value = '请长按或选中登录码，手动复制。'
+  }
+  // #endif
 }
 </script>
 
 <template>
-  <view class="panel device">
+  <view v-if="!props.inactive" class="panel device">
     <!-- #ifdef MP-WEIXIN -->
     <view v-if="webOrigin" class="between website">
       <text class="website-address" user-select>{{ webOrigin }}</text>
@@ -105,23 +138,7 @@ function copy() {
     </button>
     <!-- #endif -->
     <!-- #ifdef H5 -->
-    <button
-      class="between device-generate"
-      role="button"
-      tabindex="0"
-      :disabled="busy"
-      @tap="generate"
-      @keydown.enter.prevent="generate"
-      @keydown.space.prevent="generate"
-    >
-      <WebIcon v-if="desktop" name="monitor-smartphone" :size="20" />
-      {{ busy ? '正在生成登录码…' : code ? '重新生成 12 位登录码' : '在另一台设备登录 · 12 位码' }}
-      <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
-    </button>
-    <view class="device-info">
-      在新设备选择「已有账号 → 12 位登录码」，输入这里生成的码。要授权 6
-      位码登录，请点本页顶部的「登录其他设备」。
-    </view>
+    <view class="device-info">在新设备选择「已有账号 → 12 位登录码」，输入生成的登录码。</view>
     <!-- #endif -->
     <template v-if="code">
       <view class="between issued">
@@ -138,8 +155,26 @@ function copy() {
           复制
         </button>
       </view>
+      <!-- #ifdef MP-WEIXIN -->
       <view class="privacy">仅限本人使用，请勿转发。10 分钟内有效，仅可使用一次，重新生成后旧码失效。</view>
+      <!-- #endif -->
     </template>
+    <!-- #ifdef H5 -->
+    <view v-if="feedback" class="device-feedback" role="status">{{ feedback }}</view>
+    <view class="privacy">
+      无需原设备确认。10 分钟内仅可使用一次，请勿转发。{{ code ? '重新生成后旧码失效。' : '' }}
+    </view>
+    <button
+      v-bind="keyboardButton"
+      class="device-generate"
+      :class="code ? 'secondary' : 'primary'"
+      :disabled="busy"
+      @tap="generate"
+    >
+      <WebIcon v-if="code" name="rotate-ccw" :size="16" />
+      {{ busy ? '正在生成…' : code ? '重新生成' : '生成 12 位登录码' }}
+    </button>
+    <!-- #endif -->
     <!-- #ifdef MP-WEIXIN -->
     <view class="scan-section">
       <button class="between device-scan" :disabled="scanning || busy" @tap="scan">
@@ -262,41 +297,49 @@ function copy() {
 }
 /* #endif */
 /* #ifdef H5 */
-@media screen and (min-width: 960px) {
-  .device {
-    margin-top: 20px;
-    padding: 14px 22px 20px;
-  }
-  .device-generate {
-    width: 100%;
-    justify-content: flex-start;
-    gap: 10px;
-    font-size: 15px;
-    color: #126b50;
-  }
-  .device-generate :deep(.glyph) {
-    margin-left: auto;
-    transition: transform 150ms ease;
-  }
-  .device-generate:hover :deep(.glyph) {
-    transform: translateX(3px);
-  }
-  .device-info,
-  .privacy {
-    font-size: 13px;
-    line-height: 1.7;
-  }
-  .issued {
-    margin: 16px 0 10px;
-    padding: 4px 16px;
-  }
-  .device-code {
-    font-size: 19px;
-    letter-spacing: 2px;
-  }
-  .device-copy:hover {
-    text-decoration: underline;
-  }
+.device.panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+.device-info {
+  color: inherit;
+}
+.device-generate {
+  width: 100%;
+  margin-top: 14px;
+  padding: 8px 12px;
+  font-size: 15px;
+}
+.device-generate.primary {
+  color: #fff;
+}
+.device-generate.secondary {
+  color: #254239;
+}
+.issued {
+  margin: 14px 0;
+  border: 1px solid #cde5d6;
+  background: #eef7f1;
+  color: #126b50;
+}
+.device-code {
+  min-width: 0;
+  font-size: clamp(16px, 5vw, 20px);
+}
+.device-copy {
+  min-width: 44px;
+  justify-content: center;
+}
+.privacy,
+.device-feedback {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #526a5e;
+}
+.device-feedback {
+  color: #126b50;
 }
 /* #endif */
 </style>

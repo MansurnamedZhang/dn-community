@@ -140,10 +140,14 @@ async function exercise(mobile) {
     await grant.click()
     await page.locator('.uni-modal__btn_default').click()
     checkRole((await api(origin, 'state', member.token)).state.me, 'member')
-    const code = peer.locator('.account .device-code')
+    await peer.locator('.account .device-pair').click()
+    const panel = peer.locator('dialog.device-pair-dialog[open]')
+    await panel.locator('.pair-method-12').click()
+    const generate = panel.locator('.device-generate')
+    const code = panel.locator('.device-code')
     if (mobile) {
       // The old, already displayed device code must disappear on promotion.
-      await peer.locator('.account .device-generate').click()
+      await generate.click()
       await code.waitFor()
       await change(grant, 'admin', 0)
       await code.waitFor({ state: 'detached' })
@@ -154,13 +158,15 @@ async function exercise(mobile) {
         if (route.request().postDataJSON()?.type === 'deviceCode') pending.resolve(route)
         else return route.continue()
       })
-      await peer.locator('.account .device-generate').click()
+      await generate.click()
       const request = await pending.promise
       await change(grant, 'admin', 0)
       await request.continue()
       await code.waitFor()
       assert.equal((await code.innerText()).trim().length, 12)
     }
+    await panel.locator('.device-pair-close').click()
+    await panel.waitFor({ state: 'hidden' })
     await revoke.waitFor()
     await row.locator('.badge-admin').waitFor()
     await checkLayout(page, layout + ' promoted member')

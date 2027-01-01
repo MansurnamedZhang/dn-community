@@ -64,6 +64,10 @@ async function check(page, stage) {
     '.pair-state',
     '.device-pair',
     dialog,
+    '.pair-methods',
+    '.device-generate',
+    '.issued',
+    '.device-code',
     '.pair-input',
     '.pair-submit',
     '.pair-pin',
@@ -184,6 +188,7 @@ async function match(phone, peer, issued, device, stage) {
   assert.ok(summary.includes(name) && summary.includes(device), 'Wrong account or target device')
   assert.ok((await panel.locator('.pair-pin').innerText()).trim() === pin, 'Comparison differs on phone')
   assert.equal(await panel.locator('input:visible').count(), 0)
+  assert.equal(await panel.locator('.pair-methods').count(), 0, 'Do not switch while confirming a login')
   await panel.locator('.pair-approve').waitFor()
   await panel.locator('.pair-deny').waitFor()
   await check(phone, stage + '-summary')
@@ -203,7 +208,7 @@ async function cancel(phone, pc) {
   await phone.locator(dialog + ' .pair-error').waitFor()
   await phone.unroute('**/api/action', denyGeneration)
   await phone.locator(dialog + ' .device-pair-close').click()
-  const previous = await issue(phone, 'pc-original')
+  const previous = await switchMethods(phone)
   const refreshed = await issue(phone, 'pc-regenerated', true)
   await entry(pc, 'pc')
   await invalid(pc, previous.code, 'pc-superseded')
@@ -261,6 +266,45 @@ async function decide(phone, peer, issued, approve, stage) {
   }
 }
 
+async function switchMethods(phone) {
+  const panel = phone.locator(dialog)
+  assert.equal(await phone.locator('.account .device-pair').count(), 1)
+  assert.equal(await phone.locator('.account .device').count(), 0, 'No second card below the history')
+  const initial = await issue(phone, 'default-320')
+  assert.equal(await panel.locator('.pair-method-6').getAttribute('aria-pressed'), 'true')
+  const revoked = await clickFor(phone, dialog + ' .pair-method-12', 'pairCodeCancel')
+  assert.ok(revoked.ok() && revoked.request().postDataJSON().grant === initial.grant)
+  assert.equal(await panel.locator('.pair-method-12').getAttribute('aria-pressed'), 'true')
+  assert.equal(await panel.locator('.pair-code,.device-code').count(), 0)
+  await check(phone, 'direct-320')
+  await panel.locator('.device-generate').click()
+  const issued = panel.locator('.device-code')
+  assert.ok(/^[A-F0-9]{12}$/.test((await issued.innerText()).trim()))
+  await check(phone, 'direct-issued-320')
+
+  // Exercise copy without putting a test credential on the system clipboard.
+  await phone.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        async writeText(value) {
+          if (value !== document.querySelector('.device-code').textContent.trim()) throw Error('Wrong code')
+        },
+      },
+    })
+  })
+  await panel.locator('.device-copy').click()
+  await panel.locator('.device-feedback').filter({ hasText: '已复制' }).waitFor()
+  await phone.evaluate(() => delete navigator.clipboard)
+  const fresh = await clickFor(phone, dialog + ' .pair-method-6', 'pairCodeCreate')
+  const { grant, code } = await fresh.json()
+  assert.ok(fresh.ok() && grant && grant !== initial.grant && code !== initial.code)
+  assert.ok((await panel.locator('.pair-code').innerText()).trim() === code)
+  assert.equal(await panel.locator('.device-code,.device-generate,.device-feedback').count(), 0)
+  await check(phone, 'pc-original-code')
+  return { grant, code }
+}
+
 async function verifySession(page, memberId) {
   // End the old document so its live refresh cannot satisfy the new session check.
   await page.goto('about:blank')
@@ -270,6 +314,49 @@ async function verifySession(page, memberId) {
   ])
   const { me } = (await response.json()).state
   assert.ok(me.active && me.id === memberId && me.name === name, 'Unexpected session after reload')
+}
+
+async function memberPhone(invite, width) {
+  const phone = await open(width, true)
+  await phone.locator('.join-mode').click()
+  await phone.locator('.gate-code input').fill(invite)
+  await phone.locator('.gate-name input').fill(name)
+  await phone.locator('.policy-consent').click()
+  const joined = await clickFor(phone, '.gate-submit', 'join')
+  const { me } = (await joined.json()).state
+  assert.equal(me.role, 'member')
+  await phone.locator('.sync-state.live').waitFor()
+  await phone.locator('.nav-item').filter({ hasText: '我的' }).click()
+  await phone.locator('.account .device-pair').scrollIntoViewIfNeeded()
+  return { phone, me }
+}
+
+async function delayedCode(invite) {
+  const { phone } = await memberPhone(invite, 390)
+  const panel = phone.locator(dialog)
+  const generate = panel.locator('.device-generate')
+  const held = Promise.withResolvers()
+  await phone.route('**/api/action', (route) => {
+    if (route.request().postDataJSON().type === 'deviceCode') held.resolve(route)
+    else return route.continue()
+  })
+  await issue(phone, 'slow-390')
+  await panel.locator('.pair-method-12').click()
+  await generate.click()
+  const request = await held.promise
+  await panel.locator('.pair-method-6').click()
+  await panel.locator('.pair-code').waitFor()
+  await panel.locator('.pair-method-12').click()
+  assert.ok(await generate.evaluate((button) => button.hasAttribute('disabled')))
+  await phone.keyboard.press('Escape')
+  await panel.waitFor({ state: 'hidden' })
+  await issue(phone, 'reopen-390')
+  await panel.locator('.pair-method-12').click()
+  assert.ok(await generate.evaluate((button) => button.hasAttribute('disabled')))
+  await request.continue()
+  await panel.locator('.device-generate:not([disabled])').waitFor()
+  assert.equal(await phone.locator('.device-code').count(), 0, 'Late code leaked into reopened dialog')
+  await phone.context().close()
 }
 
 try {
@@ -283,18 +370,9 @@ try {
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     ],
   })
-  const [invite] = await webInvites(site, 1)
-  const phone = await open(320, true)
-  await phone.locator('.join-mode').click()
-  await phone.locator('.gate-code input').fill(invite)
-  await phone.locator('.gate-name input').fill(name)
-  await phone.locator('.policy-consent').click()
-  const joined = await clickFor(phone, '.gate-submit', 'join')
-  const { me } = (await joined.json()).state
-  assert.equal(me.role, 'member')
-  await phone.locator('.sync-state.live').waitFor()
-  await phone.locator('.nav-item').filter({ hasText: '我的' }).click()
-  await phone.locator('.account .device-pair').scrollIntoViewIfNeeded()
+  const [invite, slowInvite] = await webInvites(site, 2)
+  await delayedCode(slowInvite)
+  const { phone, me } = await memberPhone(invite, 320)
   await check(phone, 'standalone-320-account')
 
   phone.on('request', (request) => {
@@ -334,7 +412,7 @@ try {
   for (const page of [pc, mobile, phone]) await verifySession(page, me.id)
   assert.deepEqual(errors, [])
   console.log(
-    'PASS standalone H5 six-digit login, wrong code, cancel, deny, PC and mobile approval, 320/375px',
+    'PASS H5 6/12-digit switch, slow request, wrong code, cancel, deny, PC and mobile approval, 320/375/390px',
   )
 } catch (error) {
   console.error(

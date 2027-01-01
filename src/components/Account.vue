@@ -18,7 +18,9 @@ import { attendeeCount, eventRange, status as eventStatus } from '@/lib/events'
 import { paymentLabels, priceLabel } from '@/lib/money'
 import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
+// #ifdef MP-WEIXIN
 import DeviceCode from '@/components/DeviceCode.vue'
+// #endif
 // #ifdef H5
 import { useDeskViewState } from '@/lib/deskViewState'
 import DevicePair from '@/components/DevicePair.vue'
@@ -192,7 +194,7 @@ async function signOut() {
     <view class="title heading between">
       {{ heading }}
       <!-- #ifdef H5 -->
-      <DevicePair v-if="isShared && state.me.active" :key="state.me.id" />
+      <DevicePair v-if="isShared && state.me.active" :key="state.me.id + ':' + deviceCodeVersion" />
       <!-- #endif -->
     </view>
     <view class="owner">
@@ -396,7 +398,9 @@ async function signOut() {
           </view>
         </view>
       </view>
-      <DeviceCode v-if="isShared" :key="state.me.id + ':' + deviceCodeVersion" />
+      <!-- #ifdef MP-WEIXIN -->
+      <DeviceCode v-if="isShared" :key="state.me.id" />
+      <!-- #endif -->
       <button
         v-if="isShared && state.me.active && state.agentAccess"
         class="panel row agent-open"

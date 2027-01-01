@@ -342,8 +342,17 @@ async function reviewJoin(admin, url) {
 }
 
 async function recoverAfterVenueExpiry(url, { phone, id }) {
-  await phone.locator('.device-generate').click()
-  const code = (await phone.locator('.device-code').innerText()).trim()
+  await phone.locator('.account .device-pair').click()
+  const panel = phone.locator('dialog.device-pair-dialog[open]')
+  await panel.locator('.pair-code').waitFor()
+  assert.equal(await panel.locator('.device-generate').count(), 0)
+  await panel.locator('.pair-method-12').click()
+  const generate = panel.locator('.device-generate')
+  await generate.waitFor()
+  assert.equal(await panel.locator('.pair-code,.device-code').count(), 0)
+  await generate.click()
+  const code = (await panel.locator('.device-code').innerText()).trim()
+  assert.ok(/^[A-F0-9]{12}$/.test(code))
   const guest = await open(url, true, undefined, true)
   await guest.locator('.access-recover').click()
   await guest.locator('.gate.embedded .web-code-mode').click()
@@ -368,9 +377,11 @@ async function recoverAfterVenueExpiry(url, { phone, id }) {
   assert.equal(await back.locator('.venue-submit').count(), 0)
   await back.context().close()
   console.log('PASS venue expiry preserves device login but blocks returning to the expired form')
+  // Keep the issued code on screen so the next login exercises regeneration.
+  return panel
 }
 
-async function clearDraftAfterSync(url, { phone }) {
+async function clearDraftAfterSync(url, panel) {
   const guest = await open(url)
   await guest.locator('.venue-more').click()
   const draft = [
@@ -386,15 +397,20 @@ async function clearDraftAfterSync(url, { phone }) {
   assert.equal(await guest.locator('.venue-kind.chosen').count(), 1)
   await guest.route('**/api/state', (route) => route.abort('internetdisconnected'))
   const sibling = await open(origin, true, guest.context())
-  const previous = await phone.locator('.device-code').textContent()
-  await phone.locator('.device-generate').click()
+  const phone = panel.page()
+  const previous = await panel.locator('.device-code').textContent()
+  await panel.locator('.device-generate').click()
   await phone.waitForFunction((old) => {
-    const code = document.querySelector('.device-code')?.textContent
+    const code = document.querySelector('dialog.device-pair-dialog[open] .device-code')?.textContent
     return code && code !== old
   }, previous)
+  const code = (await panel.locator('.device-code').innerText()).trim()
+  assert.ok(/^[A-F0-9]{12}$/.test(code))
+  await panel.locator('.device-pair-close').click()
+  await phone.locator('.device-code').waitFor({ state: 'detached' })
   await sibling.locator('.login-mode').click()
   await sibling.locator('.web-code-mode').click()
-  await sibling.locator('.gate-code input').fill((await phone.locator('.device-code').innerText()).trim())
+  await sibling.locator('.gate-code input').fill(code)
   await sibling.locator('.gate-submit').click()
   await show(guest, '.gate-offline')
   await account(sibling)
@@ -714,8 +730,8 @@ try {
   const member = await directJoin(await create(admin, 'dynamic', '周末开放日', 1))
   await tap(admin, '新建入驻码')
   const paper = await create(admin, 'review', '前台申请登记', 2)
-  await recoverAfterVenueExpiry(paper, member)
-  await clearDraftAfterSync(paper, member)
+  const panel = await recoverAfterVenueExpiry(paper, member)
+  await clearDraftAfterSync(paper, panel)
   const reviewer = await reviewJoin(admin, paper)
   await withdrawBetweenPolls(reviewer, member)
   await pair(member)

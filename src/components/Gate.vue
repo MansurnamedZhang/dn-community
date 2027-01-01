@@ -183,8 +183,8 @@
             @forgot="setWebMethod('recover')"
           />
           <view v-else-if="returning" class="info login-help">
-            请输入 12 位登录码，可在已登录设备的「我的 →
-            在另一台设备登录」生成，也可由社区负责人核实身份后补发。10 分钟内有效，请勿转发。
+            在已登录设备的「我的 → 登录其他设备 → 12 位码」生成，或由社区负责人核实身份后补发。 10
+            分钟内有效，请勿转发。
           </view>
           <view v-else class="info onsite">
             请向社区管理员领取邀请码，或用手机扫描前台入驻码。动态码可直接加入，纸质码需工作人员审核。
@@ -214,7 +214,7 @@
           </view>
           <view v-if="returning" class="info login-help">
             <view class="other-device-tip">
-              其他已登录网页可在「我的 → 在另一台设备登录」取码。若已全部退出，请联系管理员。
+              在已登录的网页点「我的 → 登录其他设备 → 12 位码」取码。若已全部退出，请联系管理员。
             </view>
           </view>
           <!-- #endif -->
