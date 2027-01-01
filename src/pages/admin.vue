@@ -249,6 +249,7 @@ async function resolve(report: Report, remove: boolean) {
   const entry = reportedEntry(report)
   const event = entry?.kind === 'event' ? entry : undefined
   const version = event && remove ? (event.eventVersion ?? 0) : entry?.topic?.version
+  const postVersion = entry?.postVersion
   const target = listing ? '橱窗内容' : report.commentId ? '评论' : event ? '活动' : '发布内容'
   const current = listing
     ? (listing.updatedAt > report.createdAt ? '举报后内容有更新。' : '') +
@@ -263,13 +264,16 @@ async function resolve(report: Report, remove: boolean) {
         '当前活动「' +
         event.title +
         '」\n'
-      : entry?.topic && remove
-        ? '话题及其进度记录和评论将一起删除。'
-        : ''
+      : (entry && (entry.editedAt ?? 0) > report.createdAt
+          ? '举报后内容有更新。当前内容：' +
+            [entry.title, entry.body].filter(Boolean).join(' · ').slice(0, 80) +
+            '\n'
+          : '') + (entry?.topic && remove ? '话题及其进度记录和评论将一起删除。' : '')
   const message =
     current + (remove ? '移除后无法恢复，举报人将收到处理通知。' : '本次举报将办结，并通知举报人。')
   if (!(await confirm((remove ? '移除' : '保留') + '该' + target + '？', message))) return
-  if (await request('resolve', { reportId: report.id, remove, updatedAt, version })) toast('举报已处理')
+  if (await request('resolve', { reportId: report.id, remove, updatedAt, version, postVersion }))
+    toast('举报已处理')
 }
 </script>
 

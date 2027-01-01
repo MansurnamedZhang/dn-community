@@ -86,10 +86,18 @@ export function eventFields(input, now, previousDeadline) {
   return { startsAt, deadline, capacity, location: text(input.location, '地点', 80) }
 }
 
-export function publication(input, authorId, now) {
-  const { kind, category, images = [] } = input
-  check(['event', 'note', 'topic'].includes(kind), '请选择内容类型')
+export function publicationFields({ kind, category, title, body }) {
   check(categories.includes(category), '请选择有效分类')
+  return {
+    category,
+    title: text(title, '标题', 60, kind !== 'note'),
+    body: text(body, '正文', 2000, kind !== 'event'),
+  }
+}
+
+export function publication(input, authorId, now) {
+  const { kind, images = [] } = input
+  check(['event', 'note', 'topic'].includes(kind), '请选择内容类型')
   check(
     input.topicType === undefined || (kind === 'topic' && topicTypes.includes(input.topicType)),
     '请选择有效的话题类型',
@@ -112,9 +120,7 @@ export function publication(input, authorId, now) {
     id: randomUUID(),
     authorId,
     kind,
-    category,
-    title: text(input.title, '标题', 60, kind !== 'note'),
-    body: text(input.body, '正文', 2000, kind !== 'event'),
+    ...publicationFields(input),
     createdAt: now,
     attendees: [],
     likes: [],

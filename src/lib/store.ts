@@ -81,6 +81,7 @@ const emptyMember: Member = {
 const empty = (): Snapshot => ({
   topicTools: false,
   videoPosts: false,
+  postEditing: false,
   blockedIds: [],
   unavailableDirectIds: [],
   chatReports: [],
@@ -184,13 +185,14 @@ const recentlyDenied = new Map<string, { until: number; through: number }>()
 // An edit submits a replacement list. Preserve the author's exact server order
 // even while an individual file cannot be displayed. Never use this as a fetch list.
 const listingDrafts = new Map<string, string[]>()
-const eventDrafts = new Map<string, string[]>()
+const entryDrafts = new Map<string, string[]>()
 export function listingPhotoDraft(item: Listing) {
   return (listingDrafts.get(item.id) ?? item.images).slice()
 }
-export function eventPhotoDraft(item: Entry) {
-  return (eventDrafts.get(item.id) ?? item.images).slice()
+export function postPhotoDraft(item: Entry) {
+  return (entryDrafts.get(item.id) ?? item.images).slice()
 }
+export const eventPhotoDraft = postPhotoDraft
 function syncPhotos(next: Snapshot) {
   const urls: string[] = []
   if (next.me.active) {
@@ -382,7 +384,7 @@ function clearSession() {
   pendingDirect.clear()
   recentlyDenied.clear()
   listingDrafts.clear()
-  eventDrafts.clear()
+  entryDrafts.clear()
   clearImageCache()
   // A different tab may already have exchanged a login code for a new session.
   if (String(uni.getStorageSync(SESSION) || '') === token) {
@@ -572,7 +574,10 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
     uni.request({
       url: base + '/api/' + path,
       method: data ? 'POST' : 'GET',
-      timeout: path === 'action' && data?.type === 'createVideoPost' ? 45000 : 12000,
+      timeout:
+        path === 'action' && (data?.type === 'createVideoPost' || (data?.type === 'editPost' && data.video))
+          ? 45000
+          : 12000,
       header: {
         ...clientHeaders,
         'Content-Type': 'application/json',
@@ -665,6 +670,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
             ...result.state,
             topicTools: result.state.topicTools === true,
             videoPosts: result.state.videoPosts === true,
+            postEditing: result.state.postEditing === true,
             eventRefunds: result.state.eventRefunds ?? [],
             closedPayments: result.state.closedPayments ?? [],
             blockedIds: result.state.blockedIds ?? [],
@@ -682,14 +688,13 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
             pendingDirect.clear()
           } else pruneDrafts(next)
           listingDrafts.clear()
-          eventDrafts.clear()
+          entryDrafts.clear()
           if (next.me.active) {
             for (const item of next.listings) {
               if (item.authorId === next.me.id) listingDrafts.set(item.id, item.images.slice())
             }
             for (const item of next.entries) {
-              if (item.kind === 'event' && item.authorId === next.me.id)
-                eventDrafts.set(item.id, item.images.slice())
+              if (item.authorId === next.me.id) entryDrafts.set(item.id, item.images.slice())
             }
           }
           // Older in-flight snapshots still carry other revocations and writes.

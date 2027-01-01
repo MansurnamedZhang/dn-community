@@ -5,7 +5,10 @@
         <Avatar :user="author" :size="68" />
         <view class="cut"><MemberName :user="author" /></view>
       </button>
-      <text class="time">{{ timeAgo(item.createdAt) }}{{ item.kind === 'note' ? ' · 动态' : '' }}</text>
+      <text class="time">
+        {{ timeAgo(item.createdAt) }}{{ item.kind === 'note' ? ' · 动态' : ''
+        }}{{ item.editedAt ? ' · 已编辑' : '' }}
+      </text>
       <button v-bind="keyboardButton" class="channel" @tap.stop="emit('filter', item.category)">
         # {{ item.category }}
       </button>

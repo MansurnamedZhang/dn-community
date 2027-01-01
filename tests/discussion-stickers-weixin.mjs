@@ -102,6 +102,7 @@ async function exercise(kind, scope) {
   let fail = false
   const calls = []
   const scrolls = []
+  const routes = []
   const page = load('pages/detail', {
     ...components,
     '../common/vendor.js': {
@@ -120,6 +121,7 @@ async function exercise(kind, scope) {
       now: ref(100),
       eventTime: String,
       timeAgo: String,
+      go: (path) => routes.push(path),
       toast() {},
       member: (id) => ({ id, name: id, active: true }),
       async act(type, data) {
@@ -251,6 +253,30 @@ async function exercise(kind, scope) {
     const answer = render({}, {})[bindings('pages/detail')('sticker-art', 'u-p')]
     assert.equal(answer?.size, 'compact')
     checkArt(answer, second)
+  }
+
+  if (kind === 'topic' || kind === 'note') {
+    // Exercise the actual visibility expression and captured tap handler, not just the API.
+    const controls = bindings('pages/detail')
+    const edit = (attr) => render({}, {})[controls('edit-post', attr)]
+    state.postEditing = true
+    state.me.role = 'admin'
+    assert.ok(!edit('wx:if'), 'moderators cannot rewrite another author')
+    state.me.id = entry.authorId
+    state.me.role = 'member'
+    assert.ok(edit('wx:if'))
+    const tapEdit = edit('bindtap')
+    tapEdit()
+    assert.deepEqual(routes, ['/pages/write?kind=' + kind + '&id=' + entry.id])
+    state.postEditing = false
+    assert.ok(!edit('wx:if'), 'older service cannot handle post edits')
+    tapEdit()
+    state.postEditing = true
+    state.me.active = false
+    assert.ok(!edit('wx:if'))
+    tapEdit()
+    assert.equal(routes.length, 1)
+    console.log('PASS compiled WeChat detail edit visibility and routing:', kind)
   }
 
   if (kind === 'event') {

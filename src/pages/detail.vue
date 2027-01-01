@@ -42,8 +42,8 @@
             <view class="name"><MemberName :user="author" wrap /></view>
             <view class="hint entry-time">
               <text>{{ isEvent ? '发起于' : '发布于' }} {{ timeAgo(entry.createdAt) }}</text>
-              <text v-if="isEvent && entry.editedAt" class="updated">
-                更新于 {{ timeAgo(entry.editedAt) }}
+              <text v-if="entry.editedAt" class="updated" :title="'更新于 ' + timeAgo(entry.editedAt)">
+                {{ isEvent ? '更新于 ' + timeAgo(entry.editedAt) : '已编辑' }}
               </text>
             </view>
           </view>
@@ -158,7 +158,7 @@
         @respond="respondToTopic"
         @summary="updateSummary"
       />
-      <view class="between actions">
+      <view class="between actions" :class="{ 'own-post-actions': canEditPost }">
         <view class="row">
           <button
             v-if="!hiddenEvent"
@@ -256,9 +256,33 @@
             删除
           </button>
         </view>
-        <view v-else class="row tools" @keydown="eventActionKey" @keyup="eventActionKey">
+        <view
+          v-else
+          class="row tools"
+          :class="{ 'post-tools': canEditPost }"
+          @keydown="eventActionKey"
+          @keyup="eventActionKey"
+        >
           <button v-if="!mine && !hiddenEvent" role="button" tabindex="0" @tap="report('')">举报</button>
-          <button v-if="canManage" role="button" tabindex="0" @tap="removeEntry">删除</button>
+          <button
+            v-if="canEditPost"
+            class="row edit-post"
+            role="button"
+            tabindex="0"
+            :disabled="busy"
+            :aria-label="'编辑' + labels[entry.kind]"
+            @tap="editPost"
+          >
+            <DnIcon class="edit-glyph" name="pencil" color="green" :size="30" />
+            编辑
+            <!-- #ifdef H5 -->
+            <text class="desktop">{{ labels[entry.kind] }}</text>
+            <!-- #endif -->
+          </button>
+          <view v-if="canEditPost" class="tool-divider" aria-hidden="true" />
+          <button v-if="canManage" role="button" tabindex="0" :disabled="busy" @tap="removeEntry">
+            删除
+          </button>
         </view>
       </view>
     </view>
@@ -829,6 +853,9 @@ const gallery = computed(() => {
 const mine = computed(() => entry.value?.authorId === state.me.id)
 const admin = computed(() => state.me.role === 'admin')
 const canManage = computed(() => mine.value || admin.value)
+const canEditPost = computed(
+  () => state.postEditing === true && state.me.active && mine.value && !isEvent.value,
+)
 const liked = computed(() => entry.value?.likes.includes(state.me.id))
 const isPaid = computed(() => isEvent.value && (entry.value?.feeFen || 0) > 0)
 const joined = computed(() => entry.value?.attendees.includes(state.me.id))
@@ -910,6 +937,11 @@ function like() {
   if (hiddenEvent.value) return
   void submit('like', { entryId: id.value })
 }
+function editPost() {
+  const item = entry.value
+  if (!item || !canEditPost.value || busy.value) return
+  go('/pages/write?kind=' + item.kind + '&id=' + encodeURIComponent(item.id))
+}
 function editEvent() {
   if (busy.value || !canEdit.value) return
   go('/pages/write?kind=event&id=' + encodeURIComponent(id.value))
@@ -976,6 +1008,8 @@ async function cancelEvent() {
 }
 async function removeEntry() {
   if (!entry.value) return
+  const entryId = entry.value.id
+  const postVersion = entry.value.postVersion
   const version = isEvent.value ? (entry.value.eventVersion ?? 0) : entry.value.topic?.version
   const message = isPaid.value
     ? '请先核实每笔报名款项。已取消活动的待核款记录，可在收退款管理中逐笔核对。删除后活动、账单和讨论都无法恢复。'
@@ -987,7 +1021,7 @@ async function removeEntry() {
   if (!(await confirm('删除' + labels[entry.value.kind] + '？', message))) return
   const stack = getCurrentPages()
   const original = stack[stack.length - 1]
-  if (await submit('remove', { entryId: id.value, version })) {
+  if (await submit('remove', { entryId, version, postVersion })) {
     const current = getCurrentPages()
     if (original === current[current.length - 1]) back()
   }
@@ -1532,7 +1566,21 @@ async function submitReport() {
   border-radius: 9px;
   line-height: 1.4;
 }
+.tools.post-tools {
+  margin-left: auto;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.tools .edit-post {
+  justify-content: center;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.edit-glyph {
+  margin-right: 5px;
+}
 .edit-event,
+.tools .edit-post,
 .restore-event {
   color: #126b50;
   background: #eaf6ef;
@@ -2056,11 +2104,13 @@ async function submitReport() {
     background-color 0.15s,
     color 0.15s;
 }
-.event-actions button:focus-visible {
+.event-actions button:focus-visible,
+.post-tools button:focus-visible {
   outline: 2px solid #3e9573;
   outline-offset: 2px;
 }
 @media (hover: hover) {
+  .post-tools .edit-post:hover,
   .event-actions .edit-event:hover,
   .event-actions .restore-event:hover {
     background: #d8efe3;
@@ -2083,6 +2133,22 @@ async function submitReport() {
   }
   .event .save-entry .desktop {
     display: inline;
+  }
+  .own-post-actions .save-entry {
+    min-width: 32px;
+    justify-content: center;
+  }
+  .own-post-actions .discuss {
+    margin-left: 10px;
+  }
+  .own-post-actions .post-tools {
+    gap: 3px;
+  }
+  .own-post-actions .edit-post {
+    padding: 0 7px;
+  }
+  .own-post-actions .tool-divider {
+    margin: 0;
   }
   .actions {
     flex-wrap: wrap;
@@ -2255,6 +2321,9 @@ async function submitReport() {
   .action:hover,
   .quote:hover {
     background: #edf6f1;
+  }
+  .post-tools button {
+    min-height: 34px;
   }
   .tools {
     gap: 15px;

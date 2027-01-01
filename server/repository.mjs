@@ -60,6 +60,10 @@ export const schema = `
     createdAt INTEGER NOT NULL, images TEXT NOT NULL,
     startsAt INTEGER, deadline INTEGER, location TEXT, capacity INTEGER, cancelled INTEGER
   );
+  CREATE TABLE IF NOT EXISTS post_edits (
+    entryId TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    postVersion INTEGER NOT NULL DEFAULT 0, editedAt INTEGER NOT NULL
+  );
   ${topicSchema}
   ${videoSchema}
   ${listingSchema}
@@ -68,6 +72,7 @@ export const schema = `
     id TEXT PRIMARY KEY, entryId TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
     mime TEXT NOT NULL, data BLOB NOT NULL
   );
+  CREATE INDEX IF NOT EXISTS images_by_entry ON images(entryId);
   ${imageIndexSchema}
   ${imageMirrorSchema}
   CREATE TABLE IF NOT EXISTS likes (
@@ -229,19 +234,35 @@ export function snapshot(sql, current, sessionHash) {
   attachBadges(sql, me, members)
   const listings = listingsFor(sql, me, session)
   const blocked = new Set(sql.all(blockedEvents, ...viewerParams(me.role, me.id)).map((row) => row.entryId))
+  // SQLite can return BLOB lengths without loading the media into the snapshot.
+  const imageBytes = new Map(
+    sql
+      .all(
+        `SELECT id,length(data) AS size FROM images WHERE entryId IN
+         (SELECT id FROM entries WHERE authorId=? AND kind IN ('topic','note'))`,
+        me.id,
+      )
+      .map(({ id, size }) => ['/api/images/' + id, size]),
+  )
   const entries = sql
-    .all('SELECT * FROM entries ORDER BY createdAt DESC, rowid DESC')
+    .all(
+      `SELECT e.*,p.postVersion,p.editedAt FROM entries e
+       LEFT JOIN post_edits p ON p.entryId=e.id ORDER BY e.createdAt DESC,e.rowid DESC`,
+    )
     .filter((row) => !blocked.has(row.id))
     .map((row) => {
       if (row.kind === 'event') row.cancelled = Boolean(row.cancelled)
-      const images = JSON.parse(row.images).map((path) => signImage(session, path))
+      const paths = JSON.parse(row.images)
+      if (row.kind !== 'event' && row.authorId === me.id)
+        row.postImageBytes = paths.map((path) => imageBytes.get(path) ?? 0)
+      const images = paths.map((path) => signImage(session, path))
       return { ...omitNulls(row), images, likes: [], attendees: [] }
     })
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
   attachEventControls(sql, me, byId)
   attachFees(sql, me, byId)
   attachTopics(sql, byId)
-  attachVideos(sql, byId, session)
+  attachVideos(sql, byId, session, me.id)
   attachEngagement(sql, byId, me.id)
   for (const { entryId, userId } of sql.all('SELECT * FROM likes ORDER BY rowid')) {
     byId.get(entryId)?.likes.push(userId)
@@ -323,6 +344,7 @@ export function snapshot(sql, current, sessionHash) {
     me,
     topicTools: true,
     videoPosts: true,
+    postEditing: true,
     members,
     entries,
     ...(closedPayments.length ? { closedPayments } : {}),

@@ -80,6 +80,7 @@ npm start
 | 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs tests/chat-delivery.test.mjs tests/chat-upgrade.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
 | [独立测试社区](docs/trial-access.md) | 构建共享网页和微信小程序后，运行下方两项独立测试。测试会在本机生成临时凭据，无需配置线上审核账号。 |
 | 账号与隐私 | `node --test tests/account-closure.test.mjs tests/policy-consent.test.mjs`。共享版构建后运行 `npm run test:prelaunch` |
+| 帖子编辑 | 完成 `npm run build:web`、`npm run build:shared` 和 `npm run build:mp:shared` 后运行 `npm run test:post-edit`，检查原作者权限、旧版本冲突、配图与视频、互动和草稿保留 |
 | 社区话题 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。先运行 `npm run build:web` 和下方双端构建，再运行 `npm run test:topics` |
 | 内容分享 | `node --test tests/share.test.mjs` 检查分享路径和外部卡片。完成下方双端构建后运行 `npm run test:share` |
 | 分享海报 | 完成下方双端构建后运行 `npm run test:poster` 和 `npm run test:events`，检查九个活动模板预览、六张导出背景、非作者编辑、仅邀请模式、进度更新、二维码回跳及图片导出 |

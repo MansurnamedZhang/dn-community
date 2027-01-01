@@ -20,6 +20,7 @@
     "test:chat": "node tests/chat-cross.mjs && node tests/chat-upgrade-cross.mjs",
     "test:stickers": "node tests/stickers-cross.mjs && node tests/discussion-stickers-weixin.mjs && node tests/discussion-stickers-ui.mjs",
     "test:share": "node tests/share-ui.mjs && node tests/share-weixin.mjs",
+    "test:post-edit": "node --test tests/post-edit.test.mjs && node tests/post-edit-cross.mjs && node tests/discussion-stickers-weixin.mjs && node tests/event-management-weixin.mjs && node tests/post-edit-ui.mjs",
     "test:topics": "node tests/topics-ui.mjs && node tests/topics-cross.mjs && node tests/topic-tools-weixin.mjs",
     "test:poster": "node tests/poster-ui.mjs && node tests/poster-weixin.mjs",
     "test:avatars": "node tests/avatars-ui.mjs && node tests/avatars-weixin.mjs",

@@ -188,6 +188,9 @@ export interface Entry {
   admission?: EventAdmission
   cancelled?: boolean
   eventVersion?: number
+  postVersion?: number
+  postImageBytes?: number[]
+  postVideoBytes?: number
   editedAt?: number
   hidden?: boolean
   hiddenReason?: string
@@ -328,6 +331,7 @@ export interface ClosedPayment {
 export interface Snapshot {
   topicTools?: boolean
   videoPosts?: boolean
+  postEditing?: boolean
   blockedIds: string[]
   unavailableDirectIds: string[]
   chatReports: ChatReport[]

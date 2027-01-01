@@ -42,7 +42,9 @@
         <Avatar :user="state.me" :size="64" />
         <view class="cut"><MemberName :user="state.me" /></view>
         <text class="hint">{{ category }}</text>
-        <text v-if="kind === 'topic'" class="tag">{{ topicTypeLabels[topicType] }}</text>
+        <text v-if="kind === 'topic'" class="tag">
+          {{ isEdit ? topicSummary : topicTypeLabels[topicType] }}
+        </text>
       </view>
       <view v-if="title.trim()" class="title post-heading">{{ title.trim() }}</view>
       <view class="post-content">{{ body.trim() }}</view>
@@ -62,8 +64,9 @@
           />
         </view>
       </view>
+      <PostVideo v-if="originalClip && editingPost" :entry-id="editingPost.id" :path="originalClip" />
       <video
-        v-if="clipPath"
+        v-else-if="clipPath"
         class="post-movie"
         :src="clipPath"
         controls
@@ -98,6 +101,10 @@
           </view>
         </view>
       </template>
+      <view v-else-if="editingPost" class="panel event-edit-info post-edit-info">
+        <view v-if="kind === 'topic'" class="section-title">{{ topicSummary }}</view>
+        <view>{{ kind === 'topic' ? '话题用途不变，' : '' }}保存后保留原帖的点赞和评论。</view>
+      </view>
       <view v-else-if="editingEvent" class="panel event-edit-info">
         <view class="section-title">编辑活动</view>
         <view v-if="editingEvent.hidden" class="event-edit-hidden">
@@ -107,7 +114,7 @@
         <view v-if="occupied">保存修改后，其他已报名成员会收到活动变更提醒。</view>
       </view>
 
-      <view v-if="isPost && recoveryPost" class="row saved-draft post-saved" @keydown="editorKey">
+      <view v-if="isPost && !isEdit && recoveryPost" class="row saved-draft post-saved" @keydown="editorKey">
         <view class="cut">
           <view class="cut">
             本机{{ labels[recoveryPost.kind] }}草稿 · {{ recoveryPost.title || recoveryPost.body }}
@@ -216,7 +223,7 @@
         </view>
       </view>
       <view class="panel editor">
-        <view v-if="kind === 'topic'" class="topic-picker" role="group" aria-label="话题用途">
+        <view v-if="kind === 'topic' && !isEdit" class="topic-picker" role="group" aria-label="话题用途">
           <view class="section-title">话题用途</view>
           <view class="row topic-options">
             <button
@@ -238,7 +245,7 @@
             </button>
           </view>
           <view class="row topic-guide" aria-live="polite">
-            <text v-if="initialStatus" class="tag topic-start">{{ initialStatus }}</text>
+            <text v-if="topicStatus" class="tag topic-start">{{ topicStatus }}</text>
             <text>{{ topicGuide }}</text>
           </view>
         </view>
@@ -286,10 +293,10 @@
           <view class="between media-heading">
             <view class="row media-title">
               <text class="section-title">
-                {{ kind === 'event' ? '封面与配图' : videoEnabled ? '图片和视频' : '图片' }}
+                {{ kind === 'event' ? '封面与配图' : videoEnabled || originalClip ? '图片和视频' : '图片' }}
               </text>
-              <text v-if="paths.length || clipPath" class="media-count">
-                {{ paths.length }} / 3 张{{ clipPath ? ' · 1 段视频' : '' }}
+              <text v-if="paths.length || hasClip" class="media-count">
+                {{ paths.length }} / 3 张{{ hasClip ? ' · 1 段视频' : '' }}
               </text>
             </view>
             <!-- #ifdef H5 -->
@@ -334,7 +341,7 @@
               <text>添加图片</text>
             </button>
             <button
-              v-if="videoEnabled && !clipPath"
+              v-if="videoEnabled && !hasClip"
               class="tile add-movie"
               role="button"
               tabindex="0"
@@ -346,8 +353,10 @@
               <text>添加视频</text>
             </button>
           </view>
-          <view v-if="clipPath" class="movie-preview">
+          <view v-if="hasClip" class="movie-preview">
+            <PostVideo v-if="originalClip && editingPost" :entry-id="editingPost.id" :path="originalClip" />
             <video
+              v-else
               class="post-movie"
               :src="clipPath"
               controls
@@ -356,7 +365,18 @@
               @error="videoError"
             />
             <view class="between clip-meta">
-              <text>MP4 · {{ clipSize }}</text>
+              <text>{{ originalClip ? '原视频' : 'MP4 · ' + clipSize }}</text>
+              <button
+                v-if="originalClip && videoEnabled"
+                class="replace-video"
+                role="button"
+                tabindex="0"
+                :disabled="reading || postLocked"
+                @tap="chooseMovie"
+                @keydown="editorKey"
+              >
+                替换视频
+              </button>
               <button
                 class="remove-video"
                 role="button"
@@ -695,10 +715,8 @@
       <!-- #ifdef H5 -->
       <view v-else-if="!postPreview" class="desktop panel draft-card">
         <view class="between">
-          <text class="section-title">发布预览</text>
-          <text v-if="kind === 'topic'" class="hint">
-            {{ topicTypeLabels[topicType] }}{{ initialStatus ? ' · ' + initialStatus : '' }}
-          </text>
+          <text class="section-title">{{ isEdit ? '修改预览' : '发布预览' }}</text>
+          <text v-if="kind === 'topic'" class="hint">{{ topicSummary }}</text>
         </view>
         <view class="row preview-author">
           <Avatar :user="state.me" :size="72" />
@@ -715,7 +733,8 @@
         <view class="draft-body" :class="{ placeholder: !body.trim() }">
           {{ body.trim() || bodyHint }}
         </view>
-        <view v-if="clipPath" class="clip-summary">已添加视频 · MP4 · {{ clipSize }}</view>
+        <view v-if="originalClip" class="clip-summary">保留原视频</view>
+        <view v-else-if="clipPath" class="clip-summary">已添加视频 · MP4 · {{ clipSize }}</view>
         <view v-if="visiblePaths.length" class="row preview-images">
           <image v-for="path in visiblePaths" :key="path" :src="path" mode="aspectFill" class="thumbnail" />
         </view>
@@ -742,8 +761,15 @@
         本机草稿不含图片、受邀名单和收款说明。{{ draft ? '恢复后请重新核对。' : '首次返回时会尝试暂存。' }}
       </view>
       <template v-if="isPost">
+        <view v-if="postEditConflict && !busy" class="event-edit-conflict post-edit-conflict" role="alert">
+          原帖已有新版本。请复制你的修改，再返回原帖重新编辑。
+          <button class="post-link copy-edit" role="button" tabindex="0" @tap="copyEdit" @keydown="editorKey">
+            复制修改内容
+          </button>
+        </view>
         <view v-if="!postPreview" class="row event-actions post-actions" @keydown="editorKey">
           <button
+            v-if="!isEdit"
             class="secondary save-post"
             role="button"
             tabindex="0"
@@ -762,7 +788,7 @@
             预览{{ labels[kind] }}
           </button>
         </view>
-        <view v-if="!postPreview" class="hint draft-note" aria-live="polite">
+        <view v-if="!postPreview && !isEdit" class="hint draft-note" aria-live="polite">
           {{ draftHint }}
         </view>
         <view v-if="postAttempt?.pending && !busy" class="post-warning" role="alert">
@@ -784,7 +810,7 @@
         class="primary publish"
         role="button"
         tabindex="0"
-        :disabled="busy || reading || eventConflict || (isPost && postAttempt?.pending)"
+        :disabled="busy || reading || eventConflict || postEditConflict || (isPost && postAttempt?.pending)"
         :loading="busy"
         @tap="publish"
         @keydown.enter.space.prevent="publish"
@@ -799,6 +825,15 @@
     <EventMomentSheet v-if="kind === 'event'" ref="momentSheet" />
     <!-- #endif -->
   </view>
+  <view v-else-if="isPost && isEdit && original && state.me.active && owner === state.me.id" class="page">
+    <view class="panel post-edit-unavailable">
+      <view class="section-title">原帖已无法编辑</view>
+      <view class="hint">请先复制需要保留的文字，离开后不会保存。</view>
+      <text user-select class="post-content">{{ title ? title + '\n\n' + body : body }}</text>
+      <button class="secondary copy-edit" @tap="copyEdit">复制修改内容</button>
+      <button class="secondary" @tap="back()">返回</button>
+    </view>
+  </view>
   <view v-else-if="phase !== 'init'" class="empty" @tap="back()">{{ unavailableMessage }}，点此返回</view>
 </template>
 
@@ -807,6 +842,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onHide, onLoad, onUnload } from '@dcloudio/uni-app'
 import Avatar from '@/components/Avatar.vue'
 import MemberName from '@/components/MemberName.vue'
+import PostVideo from '@/components/PostVideo.vue'
 import DnIcon from '@/components/Icon.vue'
 import EventComposer from '@/components/EventComposer.vue'
 import EventRulesEditor from '@/components/EventRulesEditor.vue'
@@ -837,7 +873,7 @@ import {
   type PostDraft,
 } from '@/lib/postDrafts'
 import { eventRulesError } from '@/lib/eventRules'
-import { topicStatusLabels, topicStatuses, topicTypeLabels, topicTypes } from '@/lib/topics'
+import { topicStatusLabels, topicStatuses, topicTypeLabels, topicTypeOf, topicTypes } from '@/lib/topics'
 import { formatYuan, parseFen } from '@/lib/money'
 import {
   act,
@@ -851,6 +887,7 @@ import {
   listingPhotoDraft,
   now,
   phase,
+  postPhotoDraft,
   refresh,
   state,
   toast,
@@ -937,10 +974,13 @@ const titleHint = computed(() =>
 const bodyHint = computed(() =>
   kind.value === 'topic' ? topicCopy[topicType.value].body : prompts[kind.value],
 )
-const initialStatus = computed(() => {
-  const status = topicStatuses[topicType.value][0]
+const topicStatus = computed(() => {
+  const status = isEdit.value ? editingPost.value?.topic?.status : topicStatuses[topicType.value][0]
   return status && topicStatusLabels[status]
 })
+const topicSummary = computed(
+  () => topicTypeLabels[topicType.value] + (topicStatus.value ? ' · ' + topicStatus.value : ''),
+)
 const title = ref('')
 const body = ref('')
 const category = ref<string>('')
@@ -987,6 +1027,7 @@ const unavailableMessage = computed(() => {
   if (copyId.value !== null) return '只能复用本人发布的活动'
   if (!isEdit.value) return '当前无法发布'
   if (kind.value === 'listing') return '该橱窗内容不存在或无权编辑'
+  if (isPost.value) return '原帖不存在或暂时无法编辑'
   return '仅发起人可编辑尚未开始且未取消的活动'
 })
 const editingEvent = computed(() => {
@@ -1000,13 +1041,34 @@ const editingEvent = computed(() => {
       (item.startsAt ?? 0) > Math.max(now.value, Date.now()),
   )
 })
+const owner = ref('')
+const editingPost = computed(() => {
+  if (
+    !editId.value ||
+    !isPost.value ||
+    state.postEditing !== true ||
+    !state.me.active ||
+    state.me.id !== owner.value
+  )
+    return
+  return state.entries.find(
+    (item) => item.id === editId.value && item.kind === kind.value && item.authorId === state.me.id,
+  )
+})
 const editing = computed(() => {
   if (!editId.value || !state.me.active) return
   if (kind.value === 'listing')
     return state.listings.find((item) => item.id === editId.value && item.authorId === state.me.id)
-  return editingEvent.value
+  return isPost.value ? editingPost.value : editingEvent.value
 })
 const original = ref<{ version: number; hidden?: boolean }>()
+const editRejected = ref(false)
+const postEditConflict = computed(() => {
+  const item = editingPost.value
+  return (
+    editRejected.value || (!!item && !!original.value && (item.postVersion ?? 0) !== original.value.version)
+  )
+})
 const eventConflict = computed(() => {
   const event = editingEvent.value
   if (!event || !original.value) return false
@@ -1035,6 +1097,8 @@ function selectKind(key: WriteKind) {
   if (firstEvent) recoveryBaseline = JSON.stringify(snapshot())
 }
 
+// Wait for the route before reading any draft or pending receipt for a new post.
+const creating = ref(false)
 onLoad((query) => {
   const key = query?.kind
   try {
@@ -1049,28 +1113,38 @@ onLoad((query) => {
     topicType.value = topicTypes.find((type) => type === query?.topicType) || 'discussion'
   }
   if (query && 'id' in query) {
-    editId.value = key === 'listing' || key === 'event' ? query.id || '' : ''
+    editId.value = key === kind.value ? query.id || '' : ''
     uni.setNavigationBarTitle({ title: pageTitle.value })
   } else if (key === 'event' && query && 'copy' in query) {
     copyId.value = query.copy || ''
     uni.setNavigationBarTitle({ title: '再办一期' })
   } else if (kind.value === 'event') recoveryBaseline = JSON.stringify(snapshot())
+  creating.value = !isEdit.value
 })
 
 const paths = ref<string[]>([])
 const images: string[] = []
+const originalImageBytes: number[] = []
+let imagesChanged = false
 const canShow = (path: string) =>
   !path.startsWith(img('/api/images/')) || editing.value?.images.some((src) => img(src) === path)
 const visiblePaths = computed(() => paths.value.filter(canShow))
 const safePhotos = computed(() =>
   paths.value.map((path) => (canShow(path) && !path.startsWith('data:') ? path : '')),
 )
-// 首次拿到本人内容时初始化，后续同步保留草稿和提交时用于冲突检测的原始版本。
-watch(editing, (item) => {
+// Keep the first version and preserve in-progress edits on subsequent refreshes.
+function fillEditor(item: typeof editing.value) {
   if (!item || original.value) return
   title.value = item.title
   body.value = item.body
-  if ('kind' in item) {
+  if ('kind' in item && item.kind !== 'event') {
+    original.value = { version: item.postVersion ?? 0 }
+    category.value = item.category
+    topicType.value = topicTypeOf(item)
+    noteTitle.value = !!item.title
+    images.push(...postPhotoDraft(item))
+    originalImageBytes.push(...(item.postImageBytes ?? []))
+  } else if ('kind' in item) {
     original.value = { version: item.eventVersion ?? 0, hidden: !!item.hidden }
     category.value = item.category
     const start = item.startsAt!
@@ -1091,7 +1165,11 @@ watch(editing, (item) => {
     images.push(...listingPhotoDraft(item))
   }
   paths.value = images.map(img)
-})
+}
+// Posts must be ready before draft recovery. Keep event and listing hydration
+// batched so the start-time watcher cannot shift a restored end time twice.
+watch(editingPost, fillEditor, { flush: 'sync' })
+watch(() => (isPost.value ? undefined : editing.value), fillEditor)
 const reading = ref(false)
 let unloaded = false
 onUnload(() => {
@@ -1123,6 +1201,9 @@ onUnload(() => {
 
 const videoEnabled = computed(() => isPost.value && state.videoPosts === true)
 const clipPath = ref('')
+const clipChanged = ref(false)
+const originalClip = computed(() => !clipChanged.value && !postEditConflict.value && editingPost.value?.video)
+const hasClip = computed(() => !!clipPath.value || !!originalClip.value)
 const clipSize = ref('')
 let clipData = ''
 let clipBytes = 0
@@ -1144,6 +1225,7 @@ function clearClip() {
 }
 function discardClip() {
   if (postLocked.value || reading.value) return
+  clipChanged.value = true
   clearClip()
   missingVideo = false
   photoVersion++
@@ -1215,12 +1297,19 @@ async function appendMedia(files: PhotoFile[], forceMovie = false) {
   try {
     for (const source of files.slice(0, 12)) {
       if (!active()) return
-      const room = mediaLimit - clipBytes - images.reduce((n, data) => n + encodedSize(data), 0)
+      const movie = forceMovie || isClip(source)
+      const keptVideoBytes = !movie && originalClip.value ? (editingPost.value?.postVideoBytes ?? 0) : 0
+      const room =
+        mediaLimit -
+        clipBytes -
+        keptVideoBytes -
+        images.reduce((n, data, i) => n + (originalImageBytes[i] ?? encodedSize(data)), 0)
       try {
-        if (forceMovie || isClip(source)) {
+        if (movie) {
           if (!videoEnabled.value)
             throw new Error(isPost.value ? '当前服务暂不支持视频' : '视频仅支持话题和动态')
-          if (clipPath.value) throw new Error('每帖限 1 段视频，替换请先移除')
+          if (clipPath.value || (originalClip.value && !forceMovie))
+            throw new Error('每帖限 1 段视频，替换请先移除')
           if (source.size > room) throw new Error('附件合计不能超过 5 MB，请剪短视频或减少图片')
           const clip = await readClip(source)
           if (!active() || clip.bytes > room || !videoEnabled.value) {
@@ -1232,6 +1321,7 @@ async function appendMedia(files: PhotoFile[], forceMovie = false) {
           clipBytes = clip.bytes
           clipSize.value = fileSize(clip.bytes)
           clipPath.value = clip.path
+          clipChanged.value = true
           missingVideo = false
         } else {
           if (paths.value.length >= 3) throw new Error('最多添加 3 张图片')
@@ -1251,6 +1341,7 @@ async function appendMedia(files: PhotoFile[], forceMovie = false) {
           }
           paths.value.push(photo.path)
           images.push(photo.data)
+          imagesChanged = true
           missingPhotos = Math.max(0, missingPhotos - 1)
         }
         photoVersion++
@@ -1345,11 +1436,13 @@ function dropFiles(event: DragEvent) {
 
 function discard(index: number) {
   if (postLocked.value || reading.value) return
+  imagesChanged = true
   photoVersion++
   releasePhoto(paths.value[index])
   mediaNotice.value = ''
   paths.value.splice(index, 1)
   images.splice(index, 1)
+  originalImageBytes.splice(index, 1)
   for (const block of program.value.blocks) {
     if (block.type !== 'image' || block.image === undefined) continue
     if (block.image === index) delete block.image
@@ -1493,7 +1586,6 @@ async function showPreview(open: boolean) {
 }
 
 // A new login on the same device must never inherit a previous member's open form.
-const owner = ref('')
 watch(
   () => state.me.active && state.me.id,
   (id) => {
@@ -1727,7 +1819,9 @@ function beijingTime(day: string, time: string, originalTime?: number) {
   return Date.parse(day + 'T' + time + ':00+08:00')
 }
 
-const postOwner = computed(() => (state.me.active && owner.value === state.me.id ? owner.value : ''))
+const postOwner = computed(() =>
+  creating.value && state.me.active && owner.value === state.me.id ? owner.value : '',
+)
 const postKey = computed(() => postDraftKey(apiBase, isShared.value, postOwner.value))
 const pendingKey = computed(() => postDraftKey(apiBase, isShared.value, postOwner.value, 'pending'))
 const localPost = ref<PostDraft>()
@@ -1753,17 +1847,17 @@ let attemptContent = ''
 let clearedContent = ''
 let conflictContent = ''
 watch(
-  postKey,
-  (key) => {
+  [postKey, pendingKey],
+  ([key, pending]) => {
     localPost.value = readPostDraft(key)
-    pendingPost.value = readPostDraft(pendingKey.value)
+    pendingPost.value = readPostDraft(pending)
     usingPending.value = false
     usingPost.value = false
     postAttempt.value = undefined
     conflictContent = ''
     postNotice.value = ''
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 )
 
 function missingLabel(count: number, video: boolean) {
@@ -1994,18 +2088,27 @@ async function checkPost() {
   }
 }
 
+function copyEdit() {
+  if (state.me.active && owner.value === state.me.id && isPost.value && isEdit.value) {
+    const data = [title.value, body.value].filter(Boolean).join('\n\n')
+    if (!data) return toast('没有可复制的文字')
+    uni.setClipboardData({ data, fail: () => toast('请手动选择并复制文字') })
+  }
+}
+
 async function publish() {
   if (postLocked.value || reading.value) return
   if (!state.me.active || owner.value !== state.me.id || (copyId.value !== null && !copySource.value))
     return toast('当前无法发布')
   if (isEdit.value && (!editing.value || !original.value)) return toast('当前无法编辑')
   if (eventConflict.value) return toast('活动已变更，请返回重新编辑')
+  if (postEditConflict.value) return toast('原帖已更新，请返回重新编辑')
   if (clipPath.value && (!videoEnabled.value || !clipData)) return toast('视频服务已变更，请刷新后重试')
   const post = {
     category: selectedCategory.value,
     title: title.value.trim(),
     body: body.value.trim(),
-    images,
+    ...(!isEdit.value || !isPost.value || imagesChanged ? { images } : {}),
   }
   if (kind.value !== 'note' && !post.title) return toast('请填写' + titles[kind.value])
   if (kind.value !== 'event' && !post.body)
@@ -2021,6 +2124,10 @@ async function publish() {
     if (!contact.value.trim()) return toast('请填写联系方式')
     Object.assign(post, { priceFen, contact: contact.value.trim() })
     if (isEdit.value) Object.assign(post, { entryId: editId.value, updatedAt: original.value?.version })
+  } else if (isEdit.value && isPost.value) {
+    action = 'editPost'
+    Object.assign(post, { entryId: editId.value, version: original.value?.version, kind: kind.value })
+    if (clipChanged.value) Object.assign(post, { video: clipData || null })
   } else {
     Object.assign(post, { kind: kind.value })
     if (kind.value === 'topic' && topicType.value !== 'discussion') {
@@ -2079,7 +2186,7 @@ async function publish() {
   const savedKey = draftKey.value
   const savedDraft = draft.value
   const key = postKey.value
-  const posting = isPost.value
+  const posting = isPost.value && !isEdit.value
   let leaving = false
   try {
     if (posting) {
@@ -2114,6 +2221,7 @@ async function publish() {
     }
     let rejected = false
     const result = await act(action, post, (status) => {
+      if (action === 'editPost' && status === 409) editRejected.value = true
       rejected = status >= 400 && status < 500 && status !== 408
     })
     let entryId = result?.entryId
@@ -2425,6 +2533,19 @@ function finishPublish(entryId: string | undefined, origin: unknown) {
   overflow-wrap: anywhere;
   line-height: 1.8;
 }
+.post-edit-unavailable .copy-edit {
+  margin-bottom: 12px;
+}
+.post-edit-conflict .copy-edit {
+  display: block;
+  margin: 6px 0 0;
+  padding: 6px 0;
+}
+.post-edit-unavailable .post-content {
+  display: block;
+  margin: 16px 0;
+  user-select: text;
+}
 .post-preview .post-single {
   width: 100%;
   max-width: 460px;
@@ -2636,6 +2757,7 @@ function finishPublish(entryId: string | undefined, origin: unknown) {
   height: 26px;
 }
 .paste-files,
+.replace-video,
 .remove-video {
   display: flex;
   align-items: center;

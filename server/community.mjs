@@ -3,6 +3,7 @@ import { insertMember, insertComment, insertEntry, insertNotice, snapshot } from
 import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, sessionHash } from './access.mjs'
 import { check, text, profile, publication } from './input.mjs'
 import { insertVideo, videoUpload } from './video.mjs'
+import { checkPostVersion, editPost } from './post-edit.mjs'
 import { hideMemberListings, listingAction } from './listings.mjs'
 import { membershipChanged, safetyAction } from './chat.mjs'
 import { closeAccount, isClosed } from './account-closure.mjs'
@@ -368,7 +369,7 @@ function findListing(sql, id) {
   )
 }
 
-function removeEntry(sql, me, entryId, { updatedAt, version }) {
+function removeEntry(sql, me, entryId, { updatedAt, version, postVersion = 0 }) {
   const listing = findListing(sql, entryId)
   if (listing) {
     requireAuthor(me, listing)
@@ -386,6 +387,7 @@ function removeEntry(sql, me, entryId, { updatedAt, version }) {
   const entry = findEntry(sql, entryId)
   requireAuthor(me, entry)
   check(!isClosed(sql, entry.authorId), '已注销成员的结算记录不可删除', 409)
+  if (entry.kind === 'topic' || entry.kind === 'note') checkPostVersion(sql, entry.id, postVersion)
   if (entry.kind === 'topic') {
     const current = sql.get('SELECT version FROM topics WHERE entryId=?', entry.id)
     check(!current || current.version === version, '话题有新变化，请核对最新进度后再删除', 409)
@@ -470,7 +472,8 @@ function act(sql, me, input, shared) {
   const now = Date.now()
   const { type, entryId } = input
   check(
-    !Object.hasOwn(input, 'videos') && (type === 'createVideoPost' || !Object.hasOwn(input, 'video')),
+    !Object.hasOwn(input, 'videos') &&
+      (type === 'createVideoPost' || type === 'editPost' || !Object.hasOwn(input, 'video')),
     '请使用视频发布入口上传一个 MP4 视频',
   )
   if (['announcement', 'membership', 'setBadge', 'setEventHidden', 'invite', 'resolve'].includes(type)) {
@@ -522,6 +525,8 @@ function act(sql, me, input, shared) {
       if (video) insertVideo(sql, entry.id, video)
       return { entryId: entry.id }
     }
+    case 'editPost':
+      return editPost(sql, me, findEntry(sql, entryId), input, now)
     case 'topicSummary':
     case 'topicClaim':
     case 'topicFollow':

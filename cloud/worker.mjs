@@ -318,6 +318,7 @@ export class CommunityHub extends DurableObject {
       const imageChange =
         path === '/api/action' &&
         (['editEvent', 'editEventProgram', 'editListing', 'remove', 'resolve'].includes(data.type) ||
+          (data.type === 'editPost' && Array.isArray(data.images)) ||
           (['create', 'createEvent', 'createTopic', 'createVideoPost', 'createListing'].includes(data.type) &&
             data.images?.length > 0))
       return this.snapshot(result, request, imageChange)

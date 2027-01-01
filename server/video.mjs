@@ -21,9 +21,13 @@ export const videoSchema = `
   );
 `
 
-export function videoUpload(input, images) {
+function availableBytes(images, retainedBytes) {
+  return maxBytes - images.reduce((total, image) => total + image.data.length, retainedBytes)
+}
+
+export function videoUpload(input, images, retainedBytes = 0) {
   check(typeof input === 'string' && input.startsWith(prefix), '请上传一个 MP4 视频')
-  const available = maxBytes - images.reduce((total, image) => total + image.data.length, 0)
+  const available = availableBytes(images, retainedBytes)
   const encoded = input.slice(prefix.length)
   check(encoded.length <= 4 * Math.ceil(available / 3), tooLarge, 413)
   const data = Buffer.from(encoded, 'base64')
@@ -31,6 +35,34 @@ export function videoUpload(input, images) {
   check(data.toString('base64') === encoded, '视频编码不正确')
   validateMp4(data)
   return data
+}
+
+// Compare one chunk at a time to stay within the Worker SQLite row size limit.
+function sameVideo(sql, current, data) {
+  if (current?.size !== data.length) return false
+  for (let offset = 0; offset < data.length; offset += chunkSize) {
+    const match = sql.get(
+      'SELECT 1 FROM video_chunks WHERE videoId=? AND part=? AND data=?',
+      current.id,
+      offset / chunkSize,
+      data.subarray(offset, offset + chunkSize),
+    )
+    if (!match) return false
+  }
+  return true
+}
+
+export function replaceVideo(sql, entryId, input, uploads, retainedBytes) {
+  const current = sql.get('SELECT id,size FROM videos WHERE entryId=?', entryId)
+  if (input === undefined) {
+    check((current?.size ?? 0) <= availableBytes(uploads, retainedBytes), tooLarge, 413)
+    return false
+  }
+  const data = input === null ? null : videoUpload(input, uploads, retainedBytes)
+  if (data ? sameVideo(sql, current, data) : !current) return false
+  if (current) sql.run('DELETE FROM videos WHERE entryId=?', entryId)
+  if (data) insertVideo(sql, entryId, data)
+  return true
 }
 
 export function insertVideo(sql, entryId, data) {
@@ -50,10 +82,12 @@ const visibleVideos = `SELECT v.id,v.entryId,v.size FROM videos v
   JOIN entries e ON e.id=v.entryId JOIN members m ON m.id=e.authorId
   WHERE m.active=1 AND e.kind IN ('topic','note')`
 
-export function attachVideos(sql, byId, session) {
-  for (const { id, entryId } of sql.all(visibleVideos)) {
+export function attachVideos(sql, byId, session, userId) {
+  for (const { id, entryId, size } of sql.all(visibleVideos)) {
     const entry = byId.get(entryId)
-    if (entry) entry.video = signVideo(session, id)
+    if (!entry) continue
+    entry.video = signVideo(session, id)
+    if (entry.authorId === userId) entry.postVideoBytes = size
   }
 }
 

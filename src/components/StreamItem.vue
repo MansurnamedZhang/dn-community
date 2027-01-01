@@ -5,7 +5,10 @@
         <Avatar :user="author" :size="68" />
         <view class="author-info">
           <view class="name cut"><MemberName :user="author" /></view>
-          <view class="time">{{ timeAgo(item.createdAt) }}{{ item.kind === 'note' ? ' · 动态' : '' }}</view>
+          <view class="time">
+            {{ timeAgo(item.createdAt) }}{{ item.kind === 'note' ? ' · 动态' : ''
+            }}{{ item.editedAt ? ' · 已编辑' : '' }}
+          </view>
         </view>
       </view>
       <view class="row label" @tap.stop="emit('filter', item.category)">

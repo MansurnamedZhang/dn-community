@@ -104,6 +104,8 @@ const event = {
 async function withEditor(changes, test, query = { kind: 'event', id: event.id }, memberId = 'host') {
   const state = reactive({
     me: { id: memberId, active: true },
+    postEditing: true,
+    videoPosts: true,
     members: [],
     entries: [{ ...event, ...changes }],
   })
@@ -119,6 +121,7 @@ async function withEditor(changes, test, query = { kind: 'event', id: event.id }
     phase: ref('ready'),
     clock: (ms) => new Date(ms + 8 * 3600000).toISOString().slice(11, 16),
     eventPhotoDraft: () => images.slice(),
+    postPhotoDraft: () => images.slice(),
     img: (path) => (path.startsWith('/api/') ? 'https://example.invalid' + path : path),
     act: async (type, data) => {
       calls.push(structuredClone({ type, ...data }))
@@ -582,6 +585,130 @@ await withEditor(
   { kind: 'note' },
 )
 console.log('PASS compiled WeChat video selection, temporary draft privacy, removal and media submit')
+
+// Editing never consumes a new post's draft, changes topic purpose or publishes another item.
+const feedback = {
+  kind: 'topic',
+  category: '邻里互助',
+  title: '插座松动',
+  body: '请帮忙查看',
+  postVersion: 3,
+  topic: { type: 'feedback', status: 'processing', version: 7 },
+  video: '/api/images/old?video=1&access=fixture',
+}
+const editTopic = { kind: 'topic', id: event.id }
+await withEditor(
+  {},
+  async ({ input, get }) => {
+    input('body', '独立的新帖草稿')
+    await get('save-post', 'bindtap')()
+  },
+  { kind: 'note' },
+)
+assert.ok(storage.size)
+const pendingDraft = new Map(storage)
+await withEditor(
+  feedback,
+  async ({ state, get, input, save, calls }) => {
+    assert.ok(get('composer', 'wx:if'))
+    assert.equal(get('headline'), feedback.title)
+    assert.equal(get('body'), feedback.body)
+    assert.equal(get('tile', 'wx:for').length, 3, 'unavailable images keep their slot')
+    input('body', '窗边的插座，请帮忙查看')
+    state.entries[0].topic.version++
+    await nextTick()
+    await save()
+    assert.deepEqual(calls, [
+      {
+        type: 'editPost',
+        kind: 'topic',
+        entryId: event.id,
+        version: 3,
+        category: feedback.category,
+        title: feedback.title,
+        body: '窗边的插座，请帮忙查看',
+      },
+    ])
+  },
+  editTopic,
+)
+assert.deepEqual(storage, pendingDraft)
+await withEditor(
+  feedback,
+  async ({ state, input, get, save, calls }) => {
+    input('body', '保留这份修改')
+    state.entries[0].postVersion++
+    await nextTick()
+    assert.equal(get('body'), '保留这份修改')
+    assert.ok(get('publish', 'disabled'))
+    await save()
+    assert.equal(calls.length, 0)
+  },
+  editTopic,
+)
+await withEditor(
+  feedback,
+  async ({ get, calls }) => {
+    assert.ok(!get('composer', 'wx:if'))
+    assert.equal(calls.length, 0)
+  },
+  editTopic,
+  'another',
+)
+await withEditor(
+  { ...feedback, kind: 'note', title: '', topic: undefined, postVersion: undefined },
+  async ({ get, input, save, calls }) => {
+    get('remove-video', 'bindtap')()
+    input('body', '新进展')
+    await save()
+    assert.equal(calls[0].kind, 'note')
+    assert.equal(calls[0].version, 0)
+    assert.equal(calls[0].title, '')
+    assert.equal(calls[0].video, null)
+    assert.equal(calls[0].type, 'editPost')
+  },
+  { kind: 'note', id: event.id },
+)
+await withEditor(
+  feedback,
+  async ({ get, save, calls }) => {
+    get('replace-video', 'bindtap')()
+    await new Promise((resolve) => setImmediate(resolve))
+    await save()
+    assert.equal(calls[0].video, 'data:video/mp4;base64,' + clip.toString('base64'))
+    assert.equal(calls[0].type, 'editPost')
+  },
+  editTopic,
+)
+await withEditor(
+  feedback,
+  async ({ state, input, get }) => {
+    const copied = []
+    uni.setClipboardData = ({ data }) => copied.push(data)
+    try {
+      input('body', '删除前尚未保存的文字')
+      state.entries = []
+      await nextTick()
+      assert.ok(!get('composer', 'wx:if'))
+      const copy = get('copy-edit', 'bindtap', 1)
+      copy()
+      assert.deepEqual(copied, [feedback.title + '\n\n删除前尚未保存的文字'])
+      state.me.id = 'other'
+      await nextTick()
+      assert.equal(get('copy-edit', 'bindtap', 1), undefined)
+      copy()
+      assert.equal(copied.length, 1)
+    } finally {
+      delete uni.setClipboardData
+    }
+  },
+  editTopic,
+)
+assert.deepEqual(storage, pendingDraft)
+storage.clear()
+console.log(
+  'PASS compiled WeChat topic and note edits, eligibility, progress, draft isolation, media and stale edits',
+)
 
 function exerciseBlocks() {
   let component
