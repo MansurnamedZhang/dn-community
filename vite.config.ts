@@ -10,7 +10,25 @@ const sites =
     : []
 
 export default defineConfig({
-  plugins: [uni()],
+  plugins: [
+    uni(),
+    process.env.UNI_PLATFORM === 'mp-weixin' &&
+      process.env.NODE_ENV === 'production' && {
+        name: 'dn-pack-weixin-art',
+        apply: 'build',
+        // Wait for uni:copy to finish writing static files, even for a direct
+        // uni build. The dev watcher uses the source URLs in posterArt.ts.
+        writeBundle: {
+          order: 'post',
+          sequential: true,
+          async handler({ dir }) {
+            if (!dir) throw new Error('未指定微信构建输出目录')
+            const { packCovers } = await import('./scripts/pack-mp-covers.mjs')
+            await packCovers(dir)
+          },
+        },
+      },
+  ],
   build: { manifest: process.env.DN_CHUNK_MANIFEST === '1' },
   define: {
     __DN_WEB_ORIGINS__: JSON.stringify(sites),

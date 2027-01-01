@@ -28,7 +28,7 @@ export function launchEditor(session: PosterSession, hold: () => () => void) {
   session.release = hold()
   pending = session
   uni.navigateTo({
-    url: '/room/poster',
+    url: '/poster/editor',
     fail() {
       if (pending !== session) return
       leaveEditor(session)

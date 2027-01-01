@@ -5,7 +5,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 
 const read = (path) => readFileSync(new URL('../.qa/mp-shared/' + path, import.meta.url), 'utf8')
-const markup = read('components/SharePoster.wxml')
+const markup = read('poster/SharePoster.wxml')
 assert.match(read('components/ShareSheet.wxml'), /<button\b[^>]*\bshare-poster\b[^>]*>/)
 assert.match(markup, /<canvas\b(?=[^>]*\bid="dn-poster-canvas")(?=[^>]*\btype="2d")[^>]*>/)
 assert.match(markup, /<button\b[^>]*\bposter-save\b[^>]*>/)
@@ -236,7 +236,16 @@ const photoSource = read('lib/posterPhoto.js')
 const file = 'wxfile://tmp/test-poster.png'
 const photo = 'wxfile://tmp/album.jpg'
 const custom = { key: 'custom', src: photo, fit: 'contain' }
-const builtIn = { key: 'tea', src: '/static/posters/tea.jpg', fit: 'cover' }
+const posterArt = loadLib('./posterArt.js')
+const keys = Array.from(posterArt.illustrations, ({ key }) => key)
+assert.deepEqual([...keys].sort(), ['coffee', 'lotus', 'rain', 'ride', 'studio', 'tea'])
+const builtIns = keys.map((key) => {
+  const art = posterArt.illustration(key)
+  const src = key === 'tea' ? '/static/posters/tea.jpg' : `/poster/static/${key}.jpg`
+  assert.deepEqual({ ...art }, { key, src, fit: 'cover' })
+  assert.ok(readFileSync(new URL('../.qa/mp-shared' + art.src, import.meta.url)).length, art.src)
+  return art
+})
 const content = { theme: 'lake', url: 'https://example.invalid/#/pages/share?kind=event&id=test' }
 
 function fixture({ native = true, missing = false, hold = false } = {}) {
@@ -302,6 +311,7 @@ function fixture({ native = true, missing = false, hold = false } = {}) {
   if (native) api.showShareImageMenu = (options) => shares.push(options)
   const modules = {
     '../common/vendor.js': { index: api },
+    './posterArt.js': posterArt,
     './posterDraw.js': {
       drawPoster(context, poster, art, image) {
         assert.equal(context, ctx)
@@ -444,7 +454,7 @@ for (const [info, message] of [
   assert.deepEqual(test.removed, [])
   assert.equal(test.timers.size, 0)
 }
-for (const art of [builtIn, custom]) {
+for (const art of [...builtIns, custom]) {
   const test = fixture()
   const pending = test.create(undefined, art)
   await flush()
@@ -500,11 +510,19 @@ for (const [scenario, message] of [
   await assert.rejects(pending, /已更新/)
   assert.deepEqual(test.removed, [file])
 }
-for (const art of [custom, builtIn]) {
+async function rejectSource(art, src) {
   const test = fixture()
-  await assert.rejects(test.create(undefined, { ...art, src: 'https://example.invalid/file.jpg' }), /本地/)
-  assert.equal(test.images.length, 0)
+  const rejected = assert.rejects(test.create(undefined, { ...art, src }), /本地/)
+  await flush()
+  assert.equal(test.images.length, 0, `${art.key} must reject ${src} before decoding`)
+  await rejected
 }
+for (const [index, art] of builtIns.entries()) {
+  if (art.key !== 'tea') await rejectSource(art, `/static/posters/${art.key}.jpg`)
+  await rejectSource(art, builtIns[(index + 1) % builtIns.length].src)
+  await rejectSource(art, 'https://example.invalid' + art.src)
+}
+await rejectSource(custom, 'https://example.invalid/file.jpg')
 console.log('PASS compiled WeChat album selection, validation, canvas images and stale callbacks')
 
 {

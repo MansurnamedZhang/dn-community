@@ -1,6 +1,6 @@
 import type { ComponentPublicInstance } from 'vue'
 import type { PosterContent } from './poster'
-import type { PosterArtwork } from './posterArt'
+import { illustration, type PosterArtwork } from './posterArt'
 import { drawPoster } from './posterDraw'
 import { isLocalPosterPhoto, loadPosterPhoto } from './posterPhoto'
 
@@ -30,8 +30,7 @@ async function render(
   if (!ctx) throw new Error(failed)
   let image: HTMLImageElement | undefined
   if (art) {
-    const local =
-      art.key === 'custom' ? isLocalPosterPhoto(art.src) : art.src === `/static/posters/${art.key}.jpg`
+    const local = art.key === 'custom' ? isLocalPosterPhoto(art.src) : illustration(art.key)?.src === art.src
     if (!local) throw new Error('请选择本地图片')
     image = await loadPosterPhoto(createImage(), art.src)
     if (!isCurrent()) throw new Error(stale)

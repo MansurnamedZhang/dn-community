@@ -1,6 +1,6 @@
 {
   "name": "dn-hangzhou-community",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "engines": {
     "node": ">=24.0.0"
@@ -30,7 +30,7 @@
     "test:media": "node tests/post-media-ui.mjs && node tests/post-video-cross.mjs",
     "test:photos": "node tests/photo-ui.mjs && node tests/photo-weixin.mjs && node tests/cover-ui.mjs && node tests/cover-weixin.mjs && node tests/cdn-weixin.mjs && node tests/cdn-runtime.mjs --browser",
     "test:commerce": "node tests/commerce-ui.mjs && node tests/commerce-cross.mjs",
-    "build:mp": "uni build -p mp-weixin && node scripts/pack-mp-covers.mjs",
+    "build:mp": "uni build -p mp-weixin",
     "build": "npm run build:web && npm run build:mp",
     "assets": "node scripts/art.mjs",
     "test:mp": "node scripts/check-mp.mjs && node tests/search-weixin.mjs",

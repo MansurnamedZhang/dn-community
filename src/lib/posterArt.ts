@@ -27,5 +27,12 @@ export const gallery: { key: PosterStyle; label: string }[] = [
 
 export function illustration(style: PosterStyle): PosterArtwork | undefined {
   if (style === 'lake' || style === 'sunset' || style === 'night') return
-  return { key: style, src: '/static/posters/' + style + '.jpg', fit: 'cover' }
+  if (!illustrations.some(({ key }) => key === style)) return
+  let directory = '/static/posters/'
+  // #ifdef MP-WEIXIN
+  // Only the packaged editor needs these large backgrounds. Admission also
+  // uses tea. The development watcher serves the original static directory.
+  if (import.meta.env.PROD && style !== 'tea') directory = '/poster/static/'
+  // #endif
+  return { key: style, src: directory + style + '.jpg', fit: 'cover' }
 }

@@ -27,12 +27,17 @@
     { "path": "pages/admin", "style": { "navigationBarTitleText": "社区管理" } }
   ],
   "subPackages": [
+    // #ifdef MP-WEIXIN
+    {
+      "root": "poster",
+      "pages": [
+        { "path": "editor", "style": { "navigationBarTitleText": "分享海报", "navigationBarBackgroundColor": "#ffffff" } }
+      ]
+    },
+    // #endif
     {
       "root": "room",
       "pages": [
-        // #ifdef MP-WEIXIN
-        { "path": "poster", "style": { "navigationBarTitleText": "分享海报", "navigationBarBackgroundColor": "#ffffff" } },
-        // #endif
         { "path": "chat", "style": { "navigationBarTitleText": "聊天", "disableScroll": true } }
       ]
     }

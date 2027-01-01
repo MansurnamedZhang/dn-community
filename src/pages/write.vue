@@ -1528,15 +1528,22 @@ watch(copySource, (item) => {
 })
 
 const showTemplates = ref(false)
+function presetPoster(key: string) {
+  // #ifdef MP-WEIXIN
+  // Template cards must work before the editor subpackage is downloaded.
+  if (key !== 'tea') return '/static/posters/thumbs/' + key + '.jpg'
+  // #endif
+  return '/static/posters/' + key + '.jpg'
+}
 const presetImages = [
-  '/static/posters/coffee.jpg',
-  '/static/posters/ride.jpg',
+  presetPoster('coffee'),
+  presetPoster('ride'),
   '/static/art/studio.png',
-  '/static/posters/studio.jpg',
+  presetPoster('studio'),
   '/static/art/coffee.png',
-  '/static/posters/tea.jpg',
-  '/static/posters/rain.jpg',
-  '/static/posters/lotus.jpg',
+  presetPoster('tea'),
+  presetPoster('rain'),
+  presetPoster('lotus'),
   '/static/art/lake.png',
 ]
 const themeArt = computed(() => {

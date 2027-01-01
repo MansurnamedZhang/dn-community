@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { resolve, posix, join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import sharp from 'sharp'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const shared = process.argv.includes('--shared')
@@ -24,7 +25,9 @@ const subPackages = (app.subPackages ?? app.subpackages ?? []).map((pkg) => ({
 const main = { root: 'main', prefix: './', pages: app.pages, bytes: 0 }
 const packages = [main, ...subPackages]
 const room = subPackages.find((pkg) => pkg.prefix === './room/')
+const poster = subPackages.find((pkg) => pkg.prefix === './poster/')
 assert.ok(room?.pages.includes('chat') && !room.independent, 'Expected room/chat in a regular subpackage')
+assert.ok(poster?.pages.includes('editor') && !poster.independent, 'Missing regular poster/editor subpackage')
 assert.ok(main.pages.includes('pages/chat'), 'Missing legacy chat route')
 const owner = (file) => subPackages.find((pkg) => file.startsWith(pkg.prefix)) ?? main
 const pageStyles = new Set()
@@ -37,10 +40,31 @@ for (const pkg of packages) {
   }
 }
 for (const file of files) owner(file).bytes += statSync(join(cwd, file)).size
+const limit = 2 * 1024 * 1024
 console.log('Local raw file sizes (before WeChat packaging):')
-for (const pkg of packages) console.log(' ', pkg.root, pkg.bytes, 'bytes')
 for (const pkg of packages) {
-  assert.ok(pkg.bytes <= 2 * 1024 * 1024, 'Raw files exceed 2 MiB in ' + pkg.root)
+  const remaining = limit - pkg.bytes
+  console.log(' ', pkg.root, pkg.bytes, 'bytes,', remaining, 'bytes free')
+  assert.ok(remaining >= 0, 'Raw files exceed 2 MiB in ' + pkg.root)
+  // DevTools adds overhead. Warn early without treating this estimate as the upload size.
+  if (remaining < 256 * 1024) console.warn('Low headroom in ' + pkg.root + ': check DevTools package sizes')
+}
+// Main-package admission and event templates cannot depend on visiting the
+// editor first. The other export images must never ship twice or with chat.
+const backgrounds = ['coffee', 'lotus', 'rain', 'ride', 'studio']
+assert.ok(templates.includes('./poster/SharePoster.wxml'), 'Poster UI must stay in the editor package')
+for (const key of [...backgrounds, 'tea']) {
+  const file = (key === 'tea' ? './static/posters/' : './poster/static/') + key + '.jpg'
+  const copies = files.filter((f) => f.endsWith('/' + key + '.jpg') && !f.includes('/thumbs/'))
+  assert.deepEqual(copies, [file], 'Unexpected or duplicate background for ' + key)
+  const { format, width, height } = await sharp(join(cwd, file)).metadata()
+  assert.deepEqual([format, width, height], ['jpeg', 1080, 720], file)
+}
+for (const key of [...backgrounds, 'tea', 'night', 'sunset', 'lake']) {
+  const file = './static/posters/thumbs/' + key + '.jpg'
+  const { format, width, height } = await sharp(join(cwd, file)).metadata()
+  assert.equal(format, 'jpeg', file)
+  assert.deepEqual([width, height], backgrounds.includes(key) ? [384, 256] : [216, 144], file)
 }
 const stickers = ['a', 'b'].flatMap((group) =>
   Array.from(
@@ -155,6 +179,9 @@ function compile(name, args) {
   assert.equal(run.status, 0, run.stderr || run.stdout?.slice(0, 500))
   assert.ok(run.stdout.length > 0, 'Empty ' + name + ' output')
 }
+// uni-app can emit the admission banner path in common/assets.js. Check
+// the rendered binding against this build, including custom output folders.
+execFileSync(process.execPath, [join(root, 'tests/admission-entry-weixin.mjs'), cwd], { stdio: 'inherit' })
 compile('wcc', templates)
 compile('wcsc', ['-db', '-pc', String(styles.length), ...styles, './app.wxss'])
 console.log(

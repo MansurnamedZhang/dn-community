@@ -13,7 +13,7 @@ import { usePosterPicker } from '@/lib/share'
 import { launchEditor, discardEditor, type PosterSession } from '@/lib/posterSession'
 // #endif
 // #ifdef H5
-import SharePoster from '@/components/SharePoster.vue'
+import SharePoster from '@/poster/SharePoster.vue'
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
 

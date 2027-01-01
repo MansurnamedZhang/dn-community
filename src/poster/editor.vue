@@ -4,7 +4,7 @@ import { onUnload } from '@dcloudio/uni-app'
 import { back, state } from '@/lib/store'
 import { canShare } from '@/lib/share'
 import { leaveEditor, posterKey, takeEditor } from '@/lib/posterSession'
-import SharePoster from '@/components/SharePoster.vue'
+import SharePoster from './SharePoster.vue'
 
 // A native page puts system Back and the top-left arrow on the same route.
 const session = takeEditor()

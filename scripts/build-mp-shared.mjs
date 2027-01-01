@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
-import { packCovers } from './pack-mp-covers.mjs'
 import config, { weixinAppId } from '../cloudflare.config.ts'
 import { origin, httpsOnly } from './mp-endpoint.mjs'
 
@@ -38,7 +37,6 @@ const build = spawnSync(
   },
 )
 if (build.status !== 0) throw build.error || new Error('微信共享版构建失败')
-await packCovers(output)
 const file = join(output, 'project.config.json')
 const project = JSON.parse(await readFile(file, 'utf8'))
 project.appid = weixinAppId

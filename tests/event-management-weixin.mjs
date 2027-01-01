@@ -279,6 +279,22 @@ await withEditor(
     get('template-toggle', 'bindtap')()
     const choices = get('template-option', 'wx:for')
     assert.equal(choices.length, 9)
+    const art = binding('preset-art', 'src')
+    const previews = Array.from(choices, (choice) => choice[art])
+    assert.deepEqual(previews, [
+      '/static/posters/thumbs/coffee.jpg',
+      '/static/posters/thumbs/ride.jpg',
+      '/static/art/studio.png',
+      '/static/posters/thumbs/studio.jpg',
+      '/static/art/coffee.png',
+      '/static/posters/tea.jpg',
+      '/static/posters/thumbs/rain.jpg',
+      '/static/posters/thumbs/lotus.jpg',
+      '/static/art/lake.png',
+    ])
+    for (const src of previews) {
+      assert.ok(readFileSync(new URL('../.qa/mp-shared' + src, import.meta.url)).length, src)
+    }
     await choices[1][binding('template-option', 'bindtap')]()
     await save()
     assert.equal(calls.length, 1)

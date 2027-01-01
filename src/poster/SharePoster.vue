@@ -15,7 +15,7 @@ import { makePoster, introLimit, posterText, type PosterTheme } from '@/lib/post
 import { createPosterImage, type PosterImage } from '@/lib/posterExport'
 import { gallery, illustration, type PosterArtwork, type PosterStyle } from '@/lib/posterArt'
 import { pickPosterPhoto, type PosterPhoto, type PosterPicker } from '@/lib/posterPhoto'
-import DnIcon from './Icon.vue'
+import DnIcon from '@/components/Icon.vue'
 // #ifdef MP-WEIXIN
 import { inject } from 'vue'
 import { posterKey } from '@/lib/posterSession'

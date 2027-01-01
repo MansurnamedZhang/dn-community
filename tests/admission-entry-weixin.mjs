@@ -52,7 +52,6 @@ async function scan(t, mode, pending = false) {
       onHide() {},
       onUnload: (fn) => (unload = fn),
     },
-    '../common/assets.js': {},
     '../lib/store.js': { phase: ref('login'), isShared: ref(true) },
     '../lib/shareTarget.js': { parseTarget() {} },
     '../lib/identity.js': {
@@ -71,6 +70,11 @@ async function scan(t, mode, pending = false) {
   runInNewContext(script, {
     wx: { createPage: (value) => (page = value) },
     require(id) {
+      if (id === '../common/assets.js') {
+        const assets = {}
+        runInNewContext(readFileSync(resolve(root, 'common/assets.js'), 'utf8'), { exports: assets })
+        return assets
+      }
       assert.ok(Object.hasOwn(modules, id), id)
       return modules[id]
     },
@@ -89,6 +93,7 @@ async function scan(t, mode, pending = false) {
   await setImmediate()
   assert.deepEqual(calls, pending ? [['venuePoll', { claim: 'saved' }]] : [['venueInspect', { ticket }]])
   const get = (css, attr, row = render()) => row[binding(css, attr)]
+  assert.equal(get('venue-art', 'src'), '/static/posters/tea.jpg', 'admission banner must load from main')
   const login = () => gates.some((key) => render()[key]?.embedded)
   const setLoginBusy = (busy) => render()[read('wxml').match(/bindloginBusy="{{(\w+)}}"/)[1]](busy)
   return { get, login, calls, setLoginBusy }

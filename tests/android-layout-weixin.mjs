@@ -66,7 +66,7 @@ function compiled(path) {
 }
 const session = compiled('lib/posterSession')
 deps['../lib/posterSession.js'] = session
-const editor = compiled('room/poster')
+const editor = compiled('poster/editor')
 const sheet = compiled('components/ShareSheet')
 const markup = read('components/ShareSheet.wxml')
 const props = { target }
@@ -110,12 +110,12 @@ assert.equal(get('no-groups', 'wx:elif'), true)
 get('secondary')()
 console.log('PASS direct and group keyboards, stale resize after blur, loss of last eligible group')
 assert.ok(
-  JSON.parse(read('app.json')).subPackages.some((p) => p.root === 'room' && p.pages.includes('poster')),
+  JSON.parse(read('app.json')).subPackages.some((p) => p.root === 'poster' && p.pages.includes('editor')),
 )
 get('share-poster')()
 get('share-poster')()
 assert.equal(requests.length, 1)
-assert.equal(requests[0].url, '/room/poster')
+assert.equal(requests[0].url, '/poster/editor')
 requests[0].fail()
 assert.equal(holding, 0)
 get('share-poster')()
