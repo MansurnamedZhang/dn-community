@@ -139,9 +139,10 @@ test('管理员生成一次性邀请码，并发注册只成功一次，不接�
   assert.equal(updated.state.me.name, '小林')
   assert.equal(updated.state.me.role, 'member')
   assert.equal(updated.state.me.active, true)
+  assert.ok(!Object.hasOwn(updated.state.me, 'staffVersion'))
   assert.deepEqual(
     (await state(admin)).members.find((m) => m.id === newcomer.state.me.id),
-    updated.state.me,
+    { ...updated.state.me, staffVersion: 0 },
   )
   for (const avatar of [11, 21, 31, 40, 1]) {
     const changed = await act(newcomer.token, 'profile', { ...updated.state.me, avatar })

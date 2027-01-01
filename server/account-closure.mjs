@@ -62,6 +62,7 @@ function revokeAccess(sql, id) {
     id,
   )
   sql.run('DELETE FROM wechat_links WHERE memberId=?', id)
+  sql.run('DELETE FROM web_accounts WHERE memberId=?', id)
   sql.run('DELETE FROM identity_pairs WHERE memberId=?', id)
   sql.run('DELETE FROM sessions WHERE userId=?', id)
   sql.run('DELETE FROM invites WHERE memberId=?', id)
@@ -224,7 +225,7 @@ export function closeAccount(sql, me, input, now, notify) {
   check(me?.id && input?.memberId === me.id, '只能注销本人账号', 403)
   check(input.confirmation === '确认注销', '请输入“确认注销”')
   const id = me.id
-  const member = sql.get('SELECT name,active,role FROM members WHERE id=?', id)
+  const member = sql.get('SELECT name,active,role FROM community_members WHERE id=?', id)
   check(member && !isClosed(sql, id), '账号已注销或不存在', 403)
   check(member.active, '成员资格已停用，请联系社区前台或站内管理员申请注销', 403)
   check(member.role !== 'admin', '管理员请先联系社区前台办理管理权限交接，再申请注销', 403)

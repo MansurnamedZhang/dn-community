@@ -20,6 +20,7 @@ import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
 import DeviceCode from '@/components/DeviceCode.vue'
 // #ifdef H5
+import AccountSecurity from '@/components/AccountSecurity.vue'
 import InstallGuide from '@/components/InstallGuide.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { useDesktop } from '@/lib/webLayout'
@@ -29,6 +30,7 @@ const icons = { event: 'calendar-days', topic: 'messages-square', note: 'image' 
 // #endif
 
 const emit = defineEmits<{ events: []; navigate: [page: string] }>()
+const deviceCodeVersion = ref(0)
 function openWithKey(event: KeyboardEvent) {
   if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
     event.preventDefault()
@@ -147,12 +149,26 @@ async function signOut() {
   const user = state.me
   let message = ['member', 'admin', 'other'].includes(user.id)
     ? '退出后可切换演示身份或使用邀请码加入。'
-    : '退出将清除本机登录信息。如需再次登录，请向社区管理员申请一次性登录码。'
+    : '退出将清除本机登录信息。如需再次登录，请向社区负责人申请一次性登录码。'
   if (isShared.value) {
+    // #ifdef H5
+    message = user.webLoginSet
+      ? '退出后，可用登录名和密码重新登录。请确认已妥善保存备用码，以便忘记密码时恢复账号。'
+      : '你还没有设置登录账号。建议先在「我的」设置登录名和密码，或保留另一台已登录设备。' +
+        (user.management === 'admin'
+          ? '若全部退出，请联系负责人先撤销管理权限，再核实身份补发登录码。'
+          : user.role === 'admin'
+            ? '若全部退出，请联系站点维护者恢复。'
+            : '若全部退出，请联系社区负责人核实身份后恢复。')
+    // #endif
+    // #ifdef MP-WEIXIN
     message =
-      user.role === 'admin'
-        ? '已绑定微信可在小程序重新登录。否则请先保留另一台已登录设备，全部退出后需联系站点维护者恢复。'
-        : '已绑定微信可在小程序重新登录，也可用其他已登录设备生成登录码。若两种方式都不可用，请联系管理员恢复。'
+      user.management === 'admin'
+        ? '已绑定微信可在小程序重新登录，也可用其他已登录设备生成登录码。如无法登录，请联系负责人先撤销管理权限，再核实身份补发登录码。'
+        : user.role === 'admin'
+          ? '已绑定微信可在小程序重新登录。否则请先保留另一台已登录设备，全部退出后需联系站点维护者恢复。'
+          : '已绑定微信可在小程序重新登录，也可用其他已登录设备生成登录码。若两种方式都不可用，请联系社区负责人恢复。'
+    // #endif
   }
   if ((await confirm('退出当前账号？', message)) && state.me.id === user.id) logout()
 }
@@ -163,6 +179,13 @@ async function signOut() {
     <view class="title heading">{{ heading }}</view>
     <view class="owner">
       <ProfileCard :user="state.me" editable />
+      <!-- #ifdef H5 -->
+      <AccountSecurity
+        v-if="isShared && state.me.active"
+        :key="state.me.id"
+        @device-codes-changed="deviceCodeVersion++"
+      />
+      <!-- #endif -->
       <button class="panel between my-showcase" @tap="emit('navigate', 'my-showcase')">
         <view class="row action">我的橱窗</view>
         <view class="row hint">
@@ -182,13 +205,22 @@ async function signOut() {
         </button>
       </view>
       <!-- #endif -->
-      <view v-if="state.me.role === 'admin'" class="panel between management" @tap="go('/pages/admin')">
+      <view
+        v-if="state.me.active && state.me.role === 'admin'"
+        class="panel between management"
+        role="button"
+        tabindex="0"
+        @tap="go('/pages/admin')"
+        @keydown.enter.prevent="go('/pages/admin')"
+        @keydown.space.prevent="go('/pages/admin')"
+      >
         <view class="row action">
           <DnIcon name="shield-check" color="green" :size="38" />
           社区管理
         </view>
         <view class="row">
           <text v-if="reportCount" class="pending">{{ reportCount }} 条待处理</text>
+          <text v-else-if="state.me.management === 'owner'" class="hint">负责人</text>
           <DnIcon name="chevron-right" color="muted" :size="34" />
         </view>
       </view>
@@ -304,7 +336,7 @@ async function signOut() {
           </view>
         </view>
       </view>
-      <DeviceCode v-if="isShared" :key="state.me.id" />
+      <DeviceCode v-if="isShared" :key="state.me.id + ':' + deviceCodeVersion" />
       <button
         v-if="isShared && state.me.active && state.agentAccess"
         class="panel row agent-open"

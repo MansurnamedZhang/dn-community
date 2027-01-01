@@ -158,7 +158,7 @@ export function editEvent(sql, actor, event, input, now, notify) {
   if (!event.hidden) notifyApplicants(sql, { ...event, deadline }, summary, now, notify)
   if (event.hidden) {
     for (const { id } of sql.all(
-      "SELECT id FROM members WHERE role='admin' AND active=1 AND id<>?",
+      "SELECT id FROM community_members WHERE role='admin' AND active=1 AND id<>?",
       actor.id,
     ))
       notify(sql, id, '已下架活动「' + title + '」已由发起人修改，请复核', event.id)

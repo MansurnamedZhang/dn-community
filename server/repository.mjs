@@ -14,6 +14,7 @@ import { blockedEvents, viewerParams } from './event-access.mjs'
 import { programSchema } from './event-content.mjs'
 import { attachPrograms } from './event-program.mjs'
 import { identitySchema } from './identity-schema.mjs'
+import { staffSchema } from './staff.mjs'
 import { identitySession } from './access.mjs'
 import { check } from './input.mjs'
 
@@ -26,11 +27,22 @@ export const schema = `
     role TEXT NOT NULL CHECK(role IN ('member','admin')), active INTEGER NOT NULL,
     bio TEXT NOT NULL, tags TEXT NOT NULL, offer TEXT NOT NULL, seek TEXT NOT NULL
   );
+  ${staffSchema}
   ${badgeSchema}
   ${closureSchema}
   CREATE TABLE IF NOT EXISTS sessions (
     hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES members, expires INTEGER NOT NULL,
     imageKey BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS web_accounts (
+    memberId TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    salt TEXT NOT NULL, passwordHash TEXT NOT NULL, backupHash TEXT UNIQUE,
+    revision TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS web_devices (
+    hash TEXT PRIMARY KEY REFERENCES sessions(hash) ON DELETE CASCADE,
+    label TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, memberId TEXT REFERENCES members);
   CREATE TABLE IF NOT EXISTS access_codes (
@@ -208,8 +220,15 @@ export function insertNotice(sql, notice) {
   )
 }
 
-function member(row) {
-  return { ...row, active: Boolean(row.active), tags: JSON.parse(row.tags) }
+function member(row, showManagement, showVersion) {
+  const { management, staffVersion, ...profile } = row
+  return {
+    ...profile,
+    active: Boolean(row.active),
+    tags: JSON.parse(row.tags),
+    ...(showManagement && management ? { management } : {}),
+    ...(showVersion ? { staffVersion } : {}),
+  }
 }
 
 // Before 0.7.3 a detached payment notice could quote a later, hidden title.
@@ -243,7 +262,10 @@ export function snapshot(sql, current, sessionHash) {
     const { id, name, active, avatar } = current
     return { me: { id, name, active: Boolean(active), avatar }, identityOnly: true }
   }
-  const me = member(current)
+  // New logins and mutations can supply a raw member row. Resolve the same
+  // effective permissions here as on a resumed session.
+  const viewer = sql.get('SELECT * FROM community_members WHERE id=?', current.id)
+  const me = member(viewer, viewer.active, false)
   if (!me.active) {
     return {
       me,
@@ -259,9 +281,16 @@ export function snapshot(sql, current, sessionHash) {
   }
 
   const session = sql.get('SELECT rowid, imageKey FROM sessions WHERE hash=?', sessionHash)
+  // Expose only the owner's own setup status. Never extend members.* with login data.
+  if (sql.get('SELECT 1 FROM web_accounts WHERE memberId=?', me.id)) me.webLoginSet = true
+  if (me.management === 'owner') {
+    me.webLoginCount = sql.get(
+      'SELECT COUNT(*) AS total FROM web_accounts a JOIN members m ON m.id=a.memberId WHERE m.active=1',
+    ).total
+  }
   const members = sql
-    .all('SELECT * FROM members WHERE id NOT IN (SELECT memberId FROM closed_accounts)')
-    .map(member)
+    .all('SELECT * FROM community_members WHERE id NOT IN (SELECT memberId FROM closed_accounts)')
+    .map((row) => member(row, me.role === 'admin', me.management === 'owner'))
   attachBadges(sql, me, members)
   const listings = listingsFor(sql, me, session)
   const blocked = new Set(sql.all(blockedEvents, ...viewerParams(me.role, me.id)).map((row) => row.entryId))

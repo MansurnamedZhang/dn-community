@@ -37,7 +37,10 @@ async function open(mobile = true) {
   return p
 }
 async function enter(p, code, user) {
-  if (!user) await p.locator('.login-mode').click()
+  if (!user) {
+    await p.locator('.login-mode').click()
+    await p.locator('.web-code-mode').click()
+  }
   await fill(p, '.gate-code input', code)
   if (user) await fill(p, '.gate-name input', user)
   if (user) await p.locator('.policy-consent').click()

@@ -34,6 +34,7 @@ async function openPhone() {
 
 async function login(page, user) {
   await page.locator('.gate .login-mode').click()
+  await page.locator('.gate .web-code-mode').click()
   await page.locator('.gate-code input').fill(await site.issue(user))
   await page.locator('.gate-submit').click()
   await page.locator('.sync-state.live').waitFor()

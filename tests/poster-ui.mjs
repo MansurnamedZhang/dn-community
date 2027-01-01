@@ -214,6 +214,7 @@ async function open(user, mobile, scan) {
   }
   const register = scan?.register
   await tap(p, register ? '.join-mode' : '.login-mode')
+  if (!register) await tap(p, '.web-code-mode')
   await p.locator('.gate-code input').fill((await act(user, register ? 'invite' : 'deviceCode')).invite)
   if (register) await p.locator('.gate-name input').fill('扫码新伙伴')
   if (register) await p.locator('.policy-consent').click()

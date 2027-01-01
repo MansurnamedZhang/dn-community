@@ -15,6 +15,8 @@
     "test:mp:shared": "node scripts/check-mp.mjs --shared && node tests/identity-scope-worker.mjs",
     "review:local": "node scripts/review-local.mjs",
     "test:prelaunch": "node tests/prelaunch-ui.mjs",
+    "test:staff": "node --test tests/staff.test.mjs && node tests/staff-ui.mjs",
+    "test:web-account": "node tests/web-account-worker.mjs && node tests/web-account-ui.mjs",
     "test:identity": "node tests/identity-login.mjs && node tests/identity-qr.mjs && node tests/identity-transition-ui.mjs && node tests/identity-ui.mjs",
     "test:cross": "node tests/identity-qr.mjs && node tests/identity-scope-worker.mjs && node tests/shared-ui.mjs",
     "test:chat": "node --test tests/chat*.test.mjs && node tests/mobile-navigation-ui.mjs",

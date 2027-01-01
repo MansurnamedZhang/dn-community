@@ -64,6 +64,7 @@
           退出频道
         </button>
       </view>
+      <WebAccountHint v-if="!channel" @account="emit('navigate', 'account')" />
       <view class="feed panel">
         <view class="between tabs">
           <view class="row modes">
@@ -175,6 +176,7 @@ import { keyboardButton } from '@/lib/webLayout'
 import { computed, ref, watch } from 'vue'
 import { state, go, person, detail, eventTime } from '@/lib/store'
 import ShareTrigger from '@/components/ShareTrigger.vue'
+import WebAccountHint from '@/components/WebAccountHint.vue'
 import { priceLabel } from '@/lib/money'
 import { cover, upcoming } from '@/lib/events'
 import { repliesByEntry } from '@/lib/webReplies'

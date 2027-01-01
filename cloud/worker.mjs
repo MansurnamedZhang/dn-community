@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { authenticated, login, logout } from '../server/community.mjs'
+import { noteBrowser, webAccounts } from '../server/web-account.mjs'
 import { checkSessionRoute, currentSession, identityRestriction, sessionHash } from '../server/access.mjs'
 import { ApiError, check } from '../server/input.mjs'
 import { readImage } from '../server/image-access.mjs'
@@ -15,8 +16,8 @@ import { handleAgent } from './agent.mjs'
 import { chatRequest, chatAudience } from '../server/chat.mjs'
 import { identityAction } from '../server/identity.mjs'
 import { enabled as wechatEnabled, wechatIdentity } from './wechat-login.mjs'
-import { trialConfig, trialRoute, trialLogin, requireTrial } from './trial-access.mjs'
 
+const communityName = 'community-v1'
 const headers = {
   'Cache-Control': 'private, no-store',
   'X-Content-Type-Options': 'nosniff',
@@ -82,9 +83,10 @@ export default {
     }
     try {
       checkSource(request, url, env.DN_MP_APPID)
-      const trial = await trialRoute(request, url, env.DN_REVIEW_ACCESS, inputBody)
-      if (trial) return await ctx.exports.CommunityHub.getByName(trial.name).fetch(trial.request)
-      const hub = ctx.exports.CommunityHub.getByName('community-v1')
+      // Retired media grants must never reach the community object.
+      if (url.pathname.startsWith('/api/images/'))
+        check(!/^8\d{14}\./.test(url.searchParams.get('access') || ''), '图片访问凭证无效', 403)
+      const hub = ctx.exports.CommunityHub.getByName(communityName)
       return await hub.fetch(request)
     } catch (error) {
       return errorResponse(error)
@@ -97,15 +99,9 @@ export class CommunityHub extends DurableObject {
     super(ctx, env)
     // Alarm/websocket wakes need not have a name. Only the exact community
     // object may initialize production bindings or enqueue CDN work.
-    const namespace = ctx.exports.CommunityHub
-    this.isTrial = !ctx.id.equals(namespace.idFromName('community-v1'))
-    if (this.isTrial) {
-      const config = trialConfig(env.DN_REVIEW_ACCESS)
-      this.trial = config && ctx.id.equals(namespace.idFromName(config.name)) ? config : null
-      if (this.trial) this.sql = database(ctx.storage, null, { isolated: true })
-      this.delivery = null
-    } else {
+    if (ctx.id.equals(ctx.exports.CommunityHub.idFromName(communityName))) {
       this.sql = database(ctx.storage, env.DN_BOOTSTRAP_CODE)
+      this.webAccount = webAccounts(this.sql, this.sql.transaction)
       this.delivery = deliveryConfig(env.DN_IMAGE_COS)
     }
     this.nextSweep = 0
@@ -130,6 +126,7 @@ export class CommunityHub extends DurableObject {
   }
   async fetch(request) {
     try {
+      check(this.sql, '服务不可用', 403)
       const url = new URL(request.url)
       const path = url.pathname
       const auth = request.headers.get('Authorization')
@@ -137,10 +134,6 @@ export class CommunityHub extends DurableObject {
       const webIdentityVersion =
         !mp && request.headers.get('X-DN-Avatars') === 'web-identity-v1' ? 'v1' : undefined
       const sql = this.sql
-      if (this.isTrial) {
-        requireTrial(this.trial)
-        check(path !== '/api/live' && !path.startsWith('/api/agent/'), '测试身份不支持此入口', 403)
-      }
       checkSessionRoute(sql, path, auth, mp)
       check(path !== '/api/changes', identityRestriction, 403)
       if (path.startsWith('/api/agent/'))
@@ -201,22 +194,21 @@ export class CommunityHub extends DurableObject {
         this.limit(request, 'action-body', 1500, actor.id)
       } else this.limit(request, 'login-body', 2400)
       const data = await inputBody(request, path === '/api/login' ? 4096 : imageBodyLimit)
-      if (this.isTrial) {
-        requireTrial(this.trial)
-        if (!actor) {
-          this.limit(request, 'login', 60)
-          const result = sql.transaction(() => trialLogin(sql, this.trial, data))
-          return this.snapshot(result, request)
-        }
-        // Do not link personal credentials or mint other ways into this shared test account.
-        check(
-          !['deviceCode', 'invite', 'agentKeys'].includes(data.type) &&
-            (data.type !== 'identity' || data.op === 'profile'),
-          '测试账号仅支持在小程序使用专用登录码，不可绑定个人身份或签发其他凭证',
-          403,
-        )
-      }
       check(data.type !== 'agentKeys', '不支持此授权入口', 403)
+      const ua = request.headers.get('User-Agent')
+      if (data.type === 'webAccount') {
+        const result = await this.webAccount(data, {
+          memberRoute: !!actor,
+          auth,
+          mp,
+          ua,
+          ip: request.headers.get('CF-Connecting-IP'),
+        })
+        if (data.op === 'setup') this.invalidate()
+        else if (!['info', 'signIn'].includes(data.op))
+          this.invalidate({ recipients: [actor?.id ?? result.state.me.id] })
+        return result.state ? this.snapshot(result, request) : json(result)
+      }
       if (data.type === 'identity') {
         const { op } = data
         const polling = op === 'pairPoll' || op === 'venuePoll'
@@ -227,7 +219,7 @@ export class CommunityHub extends DurableObject {
           polling ? 2100 : adminRead ? 240 : 180,
           actor?.id,
         )
-        const enabled = !this.isTrial && wechatEnabled(this.env)
+        const enabled = wechatEnabled(this.env)
         let identityHash = null
         if (
           ['wxLogin', 'wxBind', 'wxUnbind'].includes(op) ||
@@ -242,13 +234,17 @@ export class CommunityHub extends DurableObject {
           identityHash = await wechatIdentity(this.env, data.wxCode)
         }
         const result = sql.transaction(() =>
-          identityAction(sql, auth, data, {
-            memberRoute: !!actor,
-            wechatEnabled: enabled,
-            identityHash,
-            identityOnly: mp,
-            webIdentityVersion,
-          }),
+          noteBrowser(
+            sql,
+            identityAction(sql, auth, data, {
+              memberRoute: !!actor,
+              wechatEnabled: enabled,
+              identityHash,
+              identityOnly: mp,
+              webIdentityVersion,
+            }),
+            ua,
+          ),
         )
         if (!result.state) return json(result)
         if (op === 'venueJoin' || op === 'venuePoll') this.invalidate()
@@ -270,7 +266,7 @@ export class CommunityHub extends DurableObject {
       if (actor) this.limit(request, 'write', 600)
       const result = sql.transaction(() =>
         path === '/api/login'
-          ? login(sql, data, { shared: true, identityOnly: mp })
+          ? noteBrowser(sql, login(sql, data, { shared: true, identityOnly: mp }), ua)
           : authenticated(sql, auth, data, { shared: true, weixin: mp, webIdentityVersion }),
       )
       if (path === '/api/login' || !['deviceCode', 'invite', 'listingContact'].includes(data.type)) {
@@ -322,7 +318,7 @@ export class CommunityHub extends DurableObject {
   }
   snapshot(result, request, changed = false) {
     if (result.state.identityOnly) return json(result)
-    result.state.agentAccess = !this.isTrial
+    result.state.agentAccess = true
     const response = withImageMetadata(this.sql, result, request.headers.get('Authorization'))
     if (changed || Date.now() >= this.nextSweep) this.queueMirrors()
     return json(
@@ -365,7 +361,7 @@ export class CommunityHub extends DurableObject {
     if (Number.isFinite(next)) await this.wakeAt(Math.max(now + 500, next))
   }
   async alarm() {
-    if (this.isTrial && (!this.trial || this.trial.expiresAt <= Date.now())) return
+    if (!this.sql) return
     await this.scheduleReminder()
     if (this.delivery) {
       if (this.delivery.resumeVersion)
@@ -404,6 +400,7 @@ export class CommunityHub extends DurableObject {
   }
   webSocketMessage(socket, message) {
     try {
+      if (!this.sql) return this.reject(socket)
       const info = socket.deserializeAttachment()
       if (typeof message !== 'string' || message.length > 256) return this.reject(socket)
       if (!info?.hash) {

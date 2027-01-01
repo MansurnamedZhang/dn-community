@@ -86,7 +86,12 @@ async function submit() {
     <view class="panel document">
       <view class="between">
         <view class="title">{{ policy.title }}</view>
+        <!-- #ifdef H5 -->
+        <text class="tag">网页版</text>
+        <!-- #endif -->
+        <!-- #ifdef MP-WEIXIN -->
         <text class="tag">网页与小程序</text>
+        <!-- #endif -->
       </view>
       <view class="intro">{{ policy.intro }}</view>
       <view v-for="(section, index) in policy.sections" :key="index" class="section">
@@ -102,7 +107,12 @@ async function submit() {
       </view>
       <view v-if="doc === 'account'" class="actions">
         <view v-if="!member" class="muted">
+          <!-- #ifdef H5 -->
+          请先登录要注销的账号，再从「我的」进入「注销账号」。如无法登录，请联系社区前台。
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
           请先登录要注销的账号，再从小程序首页或网页「我的」进入「注销账号」。如无法登录，请联系社区前台。
+          <!-- #endif -->
         </view>
         <button
           v-else-if="!closing"

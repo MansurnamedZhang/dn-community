@@ -53,10 +53,14 @@ export interface MemberBadge {
   tone: BadgeTone
 }
 export interface Member {
+  webLoginSet?: boolean
+  webLoginCount?: number
   id: string
   name: string
   avatar: number
   role: 'admin' | 'member'
+  management?: 'owner' | 'admin'
+  staffVersion?: number
   badge?: MemberBadge
   badgeVersion?: number
   active: boolean

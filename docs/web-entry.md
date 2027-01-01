@@ -58,4 +58,5 @@ sudo python3 -I "${INSTALL_DIR:?}/install.py" --apply \
 
 1. 国内站 `/api/` 能登录和同步，WebSocket 能升级并收到实时消息。仅将国内站自身的 Origin 映射到主站，其他非空 Origin 应被拒绝。请求不转发 Cookie。
 2. 签名图片通过同源 `/dn-v1/` 加载，签名和时间戳保留。只有 GET 和 HEAD 可用，响应禁止缓存。仅 `/assets/` 下匹配规则的静态资源启用代理缓存。
-3. 网页按原值转发 `X-DN-Avatars: web-identity-v1`，旧会话经本人确认后登录。小程序仍可通过[原网关](nginx.md)登录并确认电脑扫码请求，原管理站页面正常。
+3. 网页按原值转发 `X-DN-Avatars: web-identity-v1`，旧会话经本人确认后登录。旧小程序仍可通过[原网关](nginx.md)生成一次性登录码，原管理站页面正常。
+4. 在两个域名分别生成分享链接、海报、聊天卡片和现场入驻码，确认新链接都指向 `DN_WEB_ALIAS_ORIGIN`。电脑配对二维码应指向发起登录的当前域名，手机在相同域名登录后确认。

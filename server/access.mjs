@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { check, text } from './input.mjs'
+import { revokePairs } from './identity-pair.mjs'
 
 const week = 7 * 86400000
 const tenMinutes = 10 * 60000
@@ -102,14 +103,29 @@ export function redeemLogin(sql, invite, now) {
   )
   check(used, '登录码无效、已使用或已过期')
   if (used.purpose === 'recovery') {
-    // Recovery must also cut off later automatic logins from the former device.
-    sql.run('DELETE FROM wechat_links WHERE memberId=?', used.memberId)
-    sql.run('DELETE FROM identity_pairs WHERE memberId=?', used.memberId)
-    sql.run('DELETE FROM sessions WHERE userId=?', used.memberId)
-    sql.run('DELETE FROM agent_keys WHERE userId=?', used.memberId)
-    sql.run('DELETE FROM access_codes WHERE memberId=?', used.memberId)
+    recoverMember(sql, used.memberId)
   }
   return used.memberId
+}
+
+// Called within the same transaction as code redemption or password replacement.
+// An operator-assisted recovery also retires the lost account's password and backup.
+export function recoverMember(sql, id, { keepSession, keepWebAccount = false } = {}) {
+  if (!keepWebAccount) sql.run('DELETE FROM web_accounts WHERE memberId=?', id)
+  sql.run(
+    "DELETE FROM admission_claims WHERE status<>'joined' AND identityHash IN (SELECT identityHash FROM wechat_links WHERE memberId=?)",
+    id,
+  )
+  sql.run('DELETE FROM wechat_links WHERE memberId=?', id)
+  revokePairs(sql, id)
+  sql.run('DELETE FROM sessions WHERE userId=? AND hash<>?', id, keepSession ?? '')
+  sql.run(
+    'DELETE FROM admission_devices WHERE claimHash IN (SELECT claimHash FROM admission_claims WHERE memberId=?)',
+    id,
+  )
+  sql.run('DELETE FROM agent_keys WHERE userId=?', id)
+  sql.run('DELETE FROM access_codes WHERE memberId=?', id)
+  sql.run('DELETE FROM invites WHERE memberId=?', id)
 }
 
 export function sessionHash(authorization) {
@@ -151,7 +167,7 @@ export function currentSession(sql, authorization, { allowIdentity = false } = {
   const hash = sessionHash(authorization)
   const session = sql.get(
     `SELECT members.*, sessions.expires, session_scopes.identityOnly
-    FROM members JOIN sessions ON members.id=sessions.userId
+    FROM community_members members JOIN sessions ON members.id=sessions.userId
     LEFT JOIN session_scopes ON sessions.hash=session_scopes.hash
     WHERE sessions.hash=? AND sessions.expires>?`,
     hash,

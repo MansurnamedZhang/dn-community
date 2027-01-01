@@ -1,5 +1,6 @@
 // Shared H5 against a disposable Worker. No OS clipboard, native picker or remote services.
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { runtimeSite } from './runtime.mjs'
@@ -153,6 +154,7 @@ async function signIn(client, item, code, name) {
   await show(p, '.share-intro')
   if (!name) await shot(p, layout + '-gate', '.gate .entrance')
   await tap(p, name ? '.join-mode' : '.login-mode')
+  if (!name) await tap(p, '.web-code-mode')
   await p.locator('.gate-code input').fill(code)
   if (name) await p.locator('.gate-name input').fill(name)
   if (name) await p.locator('.policy-consent').click()
@@ -217,7 +219,7 @@ async function resumeAdmission(admin, item, mobile, earlier) {
   assert.equal(await p.locator('.access-page,.share-intro').count(), 0)
   await home(client)
   if (mobile) {
-    assert.equal(await p.locator('.share-loading,.gate-code,.access-page').count(), 0)
+    assert.equal(await p.locator('.share-loading,.web-login,.gate-code,.access-page').count(), 0)
     await p.screenshot({ path: '.qa/share-approved-home.png', animations: 'disabled' })
   }
   await p.context().close()
@@ -244,6 +246,7 @@ async function leaveShare(member, item) {
     await route.continue()
   })
   await tap(p, '.login-mode')
+  await tap(p, '.web-code-mode')
   await p.locator('.gate-code input').fill((await act(member, 'deviceCode')).invite)
   await tap(p, '.gate-submit')
   await tap(p, '.share-loading .share-exit')
@@ -478,6 +481,34 @@ try {
   )
   const desktop = await open(false)
   const phone = await open(true)
+  const migrated = await post('login', { invite: await invite(), name: '网页回跳测试' })
+  const username = 'shared_reader'
+  const password = randomBytes(12).toString('hex')
+  const { backup } = await act(migrated, 'webAccount', { op: 'setup', username, password })
+  for (const mobile of [false, true]) {
+    const { p } = await open(mobile)
+    stage = 'shared link via ' + (mobile ? 'backup recovery' : 'independent web login')
+    const target = mobile ? topic : event
+    await visit(p, link(target))
+    await show(p, '.share-intro')
+    assert.ok(!(await p.locator('body').innerText()).includes(target.label))
+    await tap(p, '.login-mode')
+    if (mobile) {
+      await tap(p, '.web-forgot')
+      await p.locator('.web-recovery-code').fill(backup)
+      await p.locator('.web-new-password').fill(password + '-new')
+      await p.locator('.web-confirm-password').fill(password + '-new')
+      await tap(p, '.web-recover-submit')
+      await tap(p, '.uni-modal__btn_primary')
+    } else {
+      await p.locator('.web-username').fill(username)
+      await p.locator('.web-password').fill(password)
+      await tap(p, '.web-login-submit')
+    }
+    await arrived(p, target)
+    await p.context().close()
+  }
+  console.log('PASS password sign-in and recovery both resume the original private share')
   const newcomer = await open(true)
   await enter(desktop, event, (await act(a, 'deviceCode')).invite)
   await enter(phone, topic, (await act(b, 'deviceCode')).invite)

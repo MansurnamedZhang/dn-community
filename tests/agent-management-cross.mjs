@@ -1,19 +1,13 @@
-// Run against the built loopback Worker. The two member sessions use the real web and MP routes.
+// Run against the built loopback Worker. Only independent web sessions can manage Agent keys.
 import assert from 'node:assert/strict'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { runtimeSite } from './runtime.mjs'
 
-const trialCode = randomBytes(6).toString('hex').toUpperCase()
-const trialAccess = JSON.stringify({
-  id: randomBytes(16).toString('hex'),
-  codeHash: createHash('sha256').update(trialCode).digest('hex'),
-  issuedAt: Date.now() - 1000,
-  expiresAt: Date.now() + 86400000,
-})
-const site = await runtimeSite({ trialAccess })
+const site = await runtimeSite()
 const web = { Origin: site.origin }
 const mp = {
   'X-DN-Client': 'weixin',
+  'X-DN-Avatars': 'identity-v1',
   Referer: 'https://servicewechat.com/' + site.appid + '/1/page-frame.html',
 }
 
@@ -45,7 +39,6 @@ async function send(path, token, body, status = 200, headers = web) {
 }
 
 const webKeys = (token, input, status) => send('agent/keys', token, input, status)
-const mpKeys = (token, input, status) => send('action', token, { type: 'agentKeys', ...input }, status, mp)
 const list = { action: 'list' }
 const posts = 'agent/v1/posts'
 const me = 'agent/v1/me'
@@ -72,8 +65,14 @@ try {
   const device = await send('action', member.token, { type: 'deviceCode' })
   const phone = await send('login', null, { invite: device.invite }, 200, mp)
   assert.ok(phone.token && phone.token !== member.token && phone.state.me.id === member.state.me.id)
+  assert.equal(phone.state.identityOnly, true)
+  assert.ok(!Object.hasOwn(phone.state, 'agentAccess'))
+  const code = await send('action', phone.token, { type: 'deviceCode' }, 200, mp)
+  const linked = await send('login', null, { invite: code.invite })
+  assert.ok(linked.token !== member.token && linked.token !== phone.token)
+  assert.equal(linked.state.me.id, member.state.me.id)
   const browser = (input, status) => webKeys(member.token, input, status)
-  const weixin = (input, status) => mpKeys(phone.token, input, status)
+  const secondBrowser = (input, status) => webKeys(linked.token, input, status)
   const editing = ['posts:read', 'posts:edit']
   const create = {
     action: 'create',
@@ -82,20 +81,18 @@ try {
     days: 7,
     requestId: randomUUID(),
   }
-  const trial = await send('login', null, { invite: trialCode }, 200, mp)
-  assert.equal(trial.state.agentAccess, false)
-  assert.equal(phone.state.agentAccess, true)
+  assert.equal(linked.state.agentAccess, true)
   assert.equal(member.state.agentAccess, true)
-  for (const manage of [webKeys, mpKeys]) {
-    await manage(null, create, 401)
-    await manage(trial.token, create, 403)
-  }
+  await webKeys(null, create, 401)
+  await webKeys(phone.token, create, 403)
+  await send('agent/keys', member.token, create, 403, mp)
+  await send('action', phone.token, { type: 'agentKeys', ...create }, 403, mp)
   await send('action', member.token, { type: 'agentKeys', ...list }, 403)
   await send('action', phone.token, { type: 'agentKeys', ...list }, 403, { 'X-DN-Client': 'weixin' })
-  await weixin({ ...create, scopes: ['posts:edit'] }, 400)
+  await secondBrowser({ ...create, scopes: ['posts:edit'] }, 400)
   await browser({ ...create, days: 365 }, 400)
-  await weixin({ ...create, previewOnly: 'false' }, 400)
-  await weixin({ ...create, userId: admin.state.me.id }, 400)
+  await secondBrowser({ ...create, previewOnly: 'false' }, 400)
+  await secondBrowser({ ...create, userId: admin.state.me.id }, 400)
 
   const issued = await browser(create)
   const original = onlyKey(issued)
@@ -105,17 +102,16 @@ try {
   assert.ok(original.id && original.revision === 0 && original.lastUsedAt === null)
   assert.ok(original.previewOnly === false && original.paused === false)
   const lookup = { ...list, requestId: create.requestId }
-  const recovered = await weixin(lookup)
+  const recovered = await secondBrowser(lookup)
   assert.ok(recovered.issuedId === original.id)
   assert.deepEqual(onlyKey(recovered), original)
-  await weixin(create, 409)
-  for (const manage of [webKeys, mpKeys]) {
-    await manage(token, list, 401)
-    await manage(admin.token, { action: 'revoke', ...ref(original) }, 404)
-    const isolated = await manage(admin.token, lookup)
-    assert.ok(!isolated.issuedId && !isolated.keys.length && !isolated.history.length)
-  }
-  console.log('PASS separate member sessions, trial isolation, grant ownership and one-time issuance')
+  await secondBrowser(create, 409)
+  await webKeys(token, list, 401)
+  await webKeys(phone.token, lookup, 403)
+  await webKeys(admin.token, { action: 'revoke', ...ref(original) }, 404)
+  const isolated = await webKeys(admin.token, lookup)
+  assert.ok(!isolated.issuedId && !isolated.keys.length && !isolated.history.length)
+  console.log('PASS separate web sessions, MP restrictions, grant ownership and one-time issuance')
 
   const initial = { title: '运河散步', body: '周日上午集合' }
   const { entryId } = await send(posts, token, initial)
@@ -128,12 +124,12 @@ try {
     scopes: editing,
     previewOnly: true,
   }
-  const limited = onlyKey(await weixin(update))
+  const limited = onlyKey(await secondBrowser(update))
   assert.ok(limited.previewOnly && limited.lastUsedAt && limited.revision === original.revision + 1)
   assert.deepEqual(onlyKey(await browser(list)), limited)
   await browser({ action: 'pause', ...ref(original) }, 409)
   await browser({ ...update, ...ref(limited), previewOnly: false }, 403)
-  await weixin({ ...update, ...ref(limited), scopes: create.scopes }, 403)
+  await secondBrowser({ ...update, ...ref(limited), scopes: create.scopes }, 403)
   await send(posts, token, { ...initial, dryRun: true }, 403)
   const info = await send(me, token)
   assert.ok(info.previewOnly && info.agent === update.name)
@@ -157,8 +153,8 @@ try {
   assert.ok(paused.paused && paused.revision === limited.revision + 1)
   await send(me, token, undefined, 401)
   await rpc(token, 'tools/list', {}, 401)
-  await weixin({ action: 'revoke', ...ref(limited) }, 409)
-  const resumed = onlyKey(await weixin({ action: 'resume', ...ref(paused) }))
+  await secondBrowser({ action: 'revoke', ...ref(limited) }, 409)
+  const resumed = onlyKey(await secondBrowser({ action: 'resume', ...ref(paused) }))
   assert.ok(!resumed.paused && resumed.revision === paused.revision + 1)
   assert.ok((await send(me, token)).previewOnly)
   await send(edit, token, patch, 403)
@@ -178,8 +174,8 @@ try {
   const editor = rotated.token
   assert.ok(replacement.id !== original.id && editor !== token && !replacement.previewOnly)
   assert.equal(replacement.expiresAt - replacement.createdAt, 30 * 86400000)
-  await weixin(rotate, 409)
-  const current = await weixin({ ...list, requestId: rotate.requestId })
+  await secondBrowser(rotate, 409)
+  const current = await secondBrowser({ ...list, requestId: rotate.requestId })
   assert.ok(current.issuedId === replacement.id)
   assert.deepEqual(onlyKey(current), replacement)
   await send(me, token, undefined, 401)
@@ -212,18 +208,15 @@ try {
   const revised = await editTool(editor, { entryId, version: 1, body: finalBody })
   assert.equal(revised.structuredContent.version, 2)
   assert.equal((await send(otherPath, editor)).body, '原文')
-  for (const [session, headers] of [
-    [member.token, web],
-    [phone.token, mp],
-  ]) {
-    const { state } = await send('state', session, undefined, 200, headers)
+  for (const session of [member.token, linked.token]) {
+    const { state } = await send('state', session)
     const entry = state.entries.find((item) => item.id === entryId)
     assert.ok(entry.authorId === member.state.me.id && entry.postVersion === 2)
     assert.ok(entry.title === patch.title && entry.body === finalBody && entry.category === patch.category)
   }
   console.log('PASS rotation, edit-only grant, author and version checks, REST and MCP post changes')
 
-  const revoked = await weixin({ action: 'revoke', ...ref(replacement) })
+  const revoked = await secondBrowser({ action: 'revoke', ...ref(replacement) })
   assert.equal(revoked.keys.length, 0)
   await send(me, editor, undefined, 401)
   await rpc(editor, 'tools/list', {}, 401)
@@ -241,15 +234,15 @@ try {
   assert.equal((await webKeys(admin.token, list)).history.length, 0)
   console.log('PASS immediate revocation and owner-only history without previews or rejected writes')
 
-  // Issue on the other transport too. A read grant must never inherit the previous grant's edit scope.
-  const reader = await weixin({ ...create, requestId: randomUUID(), scopes: ['posts:read'] })
+  // A read grant must never inherit the previous grant's edit scope.
+  const reader = await secondBrowser({ ...create, requestId: randomUUID(), scopes: ['posts:read'] })
   assert.equal((await send(detail, reader.token)).version, 2)
   await send(edit, reader.token, { version: 2, body: '越权修改' }, 403)
   const readTools = (await rpc(reader.token, 'tools/list')).result.tools
   assert.ok(!readTools.some((tool) => tool.name === 'edit_post'))
   await browser({ action: 'revoke', ...ref(onlyKey(reader)) })
   await send(detail, reader.token, undefined, 401)
-  console.log('PASS MP issuance and web revocation of a read-only grant')
+  console.log('PASS issuance and revocation of a read-only grant across web sessions')
 } finally {
   await site.close()
 }

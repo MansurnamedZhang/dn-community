@@ -18,7 +18,7 @@ export function signImage(session, path) {
   return path.startsWith('/api/images/') ? signedPath(session, path, '') : path
 }
 
-// Keep the numeric session prefix for trial routing, but separate the MAC domains.
+// Include the media kind in the signed payload so an image cannot authorize a video.
 const videoSuffix = '&video=1'
 export function signVideo(session, id) {
   return signedPath(session, '/api/images/' + id, videoSuffix)
@@ -57,7 +57,7 @@ export function mediaSession(sql, url, path, video = false) {
   const session =
     match &&
     sql.get(
-      `SELECT s.imageKey, s.userId, m.role FROM sessions s JOIN members m ON s.userId=m.id
+      `SELECT s.imageKey, s.userId, m.role FROM sessions s JOIN community_members m ON s.userId=m.id
     WHERE s.rowid=? AND s.expires>? AND m.active=1
     AND NOT EXISTS (SELECT 1 FROM session_scopes WHERE hash=s.hash AND identityOnly=1)`,
       match[1],

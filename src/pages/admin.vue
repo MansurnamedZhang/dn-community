@@ -31,10 +31,13 @@ import WebIcon from '@/components/web/WebIcon.vue'
 
 const desktop = useDesktop()
 const icons = ['users', 'megaphone', 'flag', 'calendar-days', 'monitor-smartphone']
-const status = ref('全部')
 // #endif
 
 const allowed = computed(() => state.me.active && state.me.role === 'admin')
+const owner = computed(() => allowed.value && state.me.management === 'owner')
+const status = ref('全部')
+const staffView = computed(() => status.value === '管理员')
+const confirmingStaff = ref(false)
 const reportCount = computed(() => state.reports.length + state.chatReports.length)
 const tab = ref('成员管理')
 const tabs = computed(() => [
@@ -45,6 +48,7 @@ const tabs = computed(() => [
   ...(isShared.value ? ['现场入驻'] : []),
 ])
 const visible = ref(true)
+onBeforeUnmount(() => (visible.value = false))
 onHide(() => (visible.value = false))
 onShow(() => (visible.value = true))
 // #ifdef H5
@@ -63,7 +67,7 @@ const showDesk = computed(() => {
 })
 const search = ref('')
 const invite = ref('')
-const loginCode = ref<{ memberId: string; code: string; expires: number }>()
+const loginCode = ref<{ memberId: string; code: string; expires: number; version: number }>()
 const registeredId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const announcement = ref('')
 // #ifdef H5
@@ -76,16 +80,32 @@ const badgeBusy = computed(() => pending.value || confirmingBadge.value)
 const activeCount = computed(() => state.members.filter((user) => user.active).length)
 const members = computed(() => {
   const key = search.value.trim().toLowerCase()
-  return state.members.filter((user) => {
-    // #ifdef H5
-    if (desktop.value && status.value !== '全部' && user.active !== (status.value === '在册')) return false
-    // #endif
-    return user.name.toLowerCase().includes(key) || badgeLabel(user).toLowerCase().includes(key)
+  const matches = state.members.filter((user) => {
+    if (staffView.value) {
+      if (!user.active || (!owner.value && user.role !== 'admin')) return false
+    } else if (status.value !== '全部' && user.active !== (status.value === '在册')) return false
+    return (
+      user.name.toLowerCase().includes(key) ||
+      badgeLabel(user).toLowerCase().includes(key) ||
+      user.id.toLowerCase().includes(key)
+    )
   })
+  if (!staffView.value) return matches
+  return matches
+    .filter((user) => user.role === 'admin')
+    .concat(matches.filter((user) => user.role === 'member'))
 })
+const staffCount = computed(() => members.value.filter((user) => user.role === 'admin').length)
 const editingUser = computed(() => {
   const session = editing.value
-  if (!session || !allowed.value || session.adminId !== state.me.id || tab.value !== '成员管理') return
+  if (
+    !session ||
+    !allowed.value ||
+    session.adminId !== state.me.id ||
+    tab.value !== '成员管理' ||
+    staffView.value
+  )
+    return
   return members.value.find(
     (user) =>
       user.id === session.memberId && canEditBadge(user) && (user.badgeVersion ?? 0) === session.version,
@@ -96,9 +116,11 @@ watch(editingUser, (user) => {
 })
 
 watch(
-  () => state.me.id,
+  [() => state.me.id, allowed],
   () => {
-    if (tab.value === '现场入驻') tab.value = '成员管理'
+    tab.value = '成员管理'
+    status.value = '全部'
+    search.value = ''
     invite.value = ''
     loginCode.value = undefined
     announcement.value = state.announcement
@@ -108,9 +130,10 @@ watch(
 watch(
   () => state.members,
   (users) => {
-    if (loginCode.value && !users.some((user) => user.id === loginCode.value?.memberId && canReissue(user))) {
-      loginCode.value = undefined
-    }
+    const issued = loginCode.value
+    if (!issued) return
+    const user = users.find((item) => item.id === issued.memberId)
+    if (!user || !canReissue(user) || (user.staffVersion ?? 0) !== issued.version) loginCode.value = undefined
   },
 )
 watch(
@@ -143,7 +166,56 @@ async function generate() {
 }
 
 function canReissue(user: Member) {
-  return user.active && user.role === 'member' && registeredId.test(user.id)
+  return owner.value && user.active && user.role === 'member' && registeredId.test(user.id)
+}
+
+function canSetStaff(user: Member) {
+  return owner.value && user.active && user.id !== state.me.id && user.management !== 'owner'
+}
+
+async function setStaff(user: Member) {
+  if (!canSetStaff(user) || pending.value || confirmingStaff.value) return
+  const ownerId = state.me.id
+  const { id: memberId, role, name, staffVersion: version = 0 } = user
+  const grant = role === 'member'
+  const operation = grant ? '设为管理员' : '撤销管理员'
+  const effect = grant
+    ? '可管理普通成员、公告、举报和活动' +
+      (isShared.value ? '，审批现场入驻' : '') +
+      '。' +
+      (user.badge ? '现有马甲将移除。' : '')
+    : '将恢复为普通成员，失去社区管理权限。'
+  confirmingStaff.value = true
+  try {
+    const agreed = await confirm(
+      operation + '？',
+      `请核对「${name}」的成员编号\n${memberId}\n${effect}未用登录码和待确认的扫码授权将失效，已登录设备保持登录。`,
+    )
+    if (
+      !agreed ||
+      !visible.value ||
+      state.me.id !== ownerId ||
+      !owner.value ||
+      !staffView.value ||
+      tab.value !== '成员管理'
+    )
+      return
+    const current = members.value.find((item) => item.id === memberId)
+    if (
+      !current ||
+      !canSetStaff(current) ||
+      current.name !== name ||
+      current.role !== role ||
+      current.badge?.label !== user.badge?.label ||
+      (current.staffVersion ?? 0) !== version
+    ) {
+      return toast('成员信息已变化，请重新核对')
+    }
+    const result = await request('setStaff', { memberId, level: grant ? 'admin' : 'member', version })
+    if (result && state.me.id === ownerId) toast('已' + operation)
+  } finally {
+    confirmingStaff.value = false
+  }
 }
 
 function canEditBadge(user: Member) {
@@ -181,20 +253,26 @@ async function updateBadge(memberId: string, badge: NonNullable<Member['badge']>
 
 async function generateLoginCode(user: Member) {
   if (!canReissue(user) || pending.value) return
+  const ownerId = state.me.id
+  const version = user.staffVersion ?? 0
   const message = isShared.value
-    ? '新码 10 分钟内有效，会替换旧恢复码。使用后，其他设备将退出该账号，原微信绑定和 Agent 授权也会解除。'
+    ? '新码 10 分钟内有效，会替换旧恢复码。使用后其他设备会退出，原登录名、密码、备用恢复码、微信绑定和 Agent 授权均失效，成员需重新设置网页登录。'
     : '新码会替换旧码，成员使用后其他设备将退出该账号。'
   if (
     !(await confirm(
       '生成一次性登录码？',
-      '请核实「' + user.name + '」的身份，只将登录码交给本人。' + message,
+      `请核实「${user.name}」（编号 ${user.id.slice(-8)}）的身份，只将登录码交给本人。${message}`,
     ))
   )
     return
+  if (ownerId !== state.me.id || !owner.value || !visible.value) return
+  const current = member(user.id)
+  if (!canReissue(current) || current.name !== user.name || (current.staffVersion ?? 0) !== version)
+    return toast('成员信息已变化，请重新核对')
   const expires = Date.now() + 10 * 60_000
   const result = await request('invite', { memberId: user.id })
-  if (!result?.invite) return
-  loginCode.value = { memberId: user.id, code: result.invite, expires }
+  if (!result?.invite || state.me.id !== ownerId || !owner.value) return
+  loginCode.value = { memberId: user.id, code: result.invite, expires, version }
   await nextTick()
   uni.pageScrollTo({ selector: '#login-code-owner', duration: 200 })
 }
@@ -204,12 +282,29 @@ function copyCode(code?: string) {
 }
 
 async function setMembership(user: Member) {
+  if (user.role !== 'member') return
+  const adminId = state.me.id
   const active = !user.active
   const operation = active ? '恢复' : '停用'
   const message = active
     ? '恢复后可重新访问社区，之前取消的活动、报名和撤销的马甲不会自动恢复。'
     : '停用后将禁止访问社区，撤销马甲、下架橱窗并取消其发起的未开始活动。已转账的报名待核实和退款后释放名额。请先与该成员核对其发起活动的收退款。'
-  if (!(await confirm(operation + '成员资格？', '成员「' + user.name + '」。' + message))) return
+  if (
+    !(await confirm(
+      operation + '成员资格？',
+      `成员「${user.name}」（编号 ${user.id.slice(-8)}）。${message}`,
+    ))
+  )
+    return
+  if (adminId !== state.me.id || !visible.value || !allowed.value) return
+  const current = member(user.id)
+  if (
+    current.id !== user.id ||
+    current.role !== 'member' ||
+    current.active === active ||
+    current.name !== user.name
+  )
+    return toast('成员信息已变化，请重新核对')
   if (await request('membership', { memberId: user.id, active })) toast('已' + operation + '成员资格')
 }
 
@@ -336,48 +431,80 @@ async function resolve(report: Report, remove: boolean) {
           <view class="section-title">成员名单</view>
           <text class="hint">{{ activeCount }} 在册 · {{ state.members.length - activeCount }} 已停用</text>
         </view>
-        <view v-if="isShared" class="hint description">
-          成员无法登录时，请核实身份后再签发登录码。登录码 10 分钟内有效，使用后其他设备将退出该账号。
+        <view v-if="staffView" class="hint description">
+          {{
+            owner
+              ? '只有负责人可任免管理员和补发登录码。请先核对成员编号，点击头像可查看资料。'
+              : '仅社区负责人可任免管理员和补发登录码。'
+          }}
+        </view>
+        <view v-else-if="isShared && owner" class="hint description">
+          <view v-if="state.me.webLoginCount !== undefined" class="web-login-count">
+            已设置网页登录 {{ state.me.webLoginCount }} / {{ activeCount }} 人
+          </view>
+          忘记密码时可用备用码找回。只有确认身份且无法自行找回时，才补发一次性登录码。使用后需重设网页登录。
         </view>
         <view class="member-tools">
-          <input v-model="search" class="field search" placeholder="搜索成员昵称或马甲" :maxlength="24" />
-          <!-- #ifdef H5 -->
-          <view v-if="desktop" class="row statuses">
+          <input v-model="search" class="field search" placeholder="搜索昵称、马甲或编号" :maxlength="64" />
+          <view class="row statuses" role="group" aria-label="成员筛选">
             <button
-              v-for="option in ['全部', '在册', '已停用']"
+              v-for="option in ['全部', '在册', '已停用', '管理员']"
               :key="option"
               role="button"
               tabindex="0"
               :aria-pressed="status === option"
-              :class="{ active: status === option }"
+              :class="{ active: status === option, 'staff-filter': option === '管理员' }"
               @tap="status = option"
               @keydown.enter.prevent="status = option"
               @keydown.space.prevent="status = option"
             >
-              {{ option }}
+              {{ option === '管理员' && owner ? '管理员设置' : option }}
             </button>
           </view>
-          <!-- #endif -->
         </view>
         <view v-if="!members.length" class="empty">没有找到该成员</view>
         <view
-          v-for="user in members"
+          v-for="(user, index) in members"
           :key="user.id"
           class="member"
+          :class="{ 'staff-row': staffView }"
           :id="loginCode && loginCode.memberId === user.id ? 'login-code-owner' : ''"
         >
+          <view v-if="staffView && (index === 0 || index === staffCount)" class="staff-heading">
+            {{
+              user.role === 'admin'
+                ? '现任管理员 · ' + staffCount
+                : '可任命成员 · ' + (members.length - staffCount)
+            }}
+          </view>
           <view class="row member-summary">
             <view class="row profile" @tap="person(user.id)">
               <Avatar :user="user" :size="80" />
               <view class="identity">
                 <view class="name"><MemberName :user="user" wrap /></view>
-                <view class="hint" :class="{ inactive: !user.active }">
+                <view v-if="staffView" class="hint staff-id">
+                  {{ user.management === 'owner' ? '负责人 · ' : '' }}编号 {{ user.id.slice(-8) }}
+                </view>
+                <view v-else class="hint" :class="{ inactive: !user.active }">
                   {{ user.active ? '在册成员' : '已停用' }}
                 </view>
               </view>
             </view>
             <button
-              v-if="canEditBadge(user)"
+              v-if="staffView && canSetStaff(user)"
+              class="secondary compact"
+              :class="user.role === 'admin' ? 'danger staff-revoke' : 'staff-grant'"
+              role="button"
+              tabindex="0"
+              :disabled="pending || confirmingStaff"
+              @tap="setStaff(user)"
+              @keydown.enter.prevent="setStaff(user)"
+              @keydown.space.prevent="setStaff(user)"
+            >
+              {{ user.role === 'admin' ? '撤销管理员' : '设为管理员' }}
+            </button>
+            <button
+              v-if="!staffView && canEditBadge(user)"
               class="compact badge-edit"
               :aria-expanded="editingUser && editingUser.id === user.id"
               :disabled="badgeBusy"
@@ -386,7 +513,7 @@ async function resolve(report: Report, remove: boolean) {
               {{ user.badge ? '编辑马甲' : '设置马甲' }}
             </button>
             <button
-              v-if="canReissue(user)"
+              v-if="!staffView && canReissue(user)"
               class="secondary compact reissue"
               :disabled="pending"
               @tap="generateLoginCode(user)"
@@ -394,7 +521,7 @@ async function resolve(report: Report, remove: boolean) {
               登录码
             </button>
             <button
-              v-if="user.role !== 'admin'"
+              v-if="!staffView && user.role !== 'admin'"
               class="secondary compact"
               :class="{ danger: user.active }"
               :disabled="pending"
@@ -410,7 +537,7 @@ async function resolve(report: Report, remove: boolean) {
             @cancel="editing = undefined"
             @save="updateBadge(user.id, $event)"
           />
-          <view v-if="loginCode && loginCode.memberId === user.id" class="invitation">
+          <view v-if="!staffView && owner && loginCode && loginCode.memberId === user.id" class="invitation">
             <view class="between">
               <text user-select class="code">{{ loginCode.code }}</text>
               <button class="row copy" @tap="copyCode(loginCode?.code)">
@@ -673,6 +800,51 @@ async function resolve(report: Report, remove: boolean) {
 .member-summary .profile {
   flex-basis: 100%;
 }
+.staff-row .profile {
+  flex-basis: 0;
+}
+.staff-grant {
+  background: #e4f2e8;
+  color: #126b50;
+}
+.staff-heading {
+  margin-bottom: 14px;
+  color: #126b50;
+  font-size: 14px;
+  font-weight: 650;
+}
+.staff-id {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.statuses .active {
+  background: #dfeee6;
+  color: #126b50;
+  font-weight: 650;
+}
+@media screen and (max-width: 959px) {
+  .statuses {
+    gap: 4px;
+    margin-top: 12px;
+  }
+  .statuses button {
+    flex: 1;
+    min-height: 38px;
+    line-height: 38px;
+    font-size: 13px;
+    color: #607169;
+    border-radius: 9px;
+    white-space: nowrap;
+  }
+  .statuses .staff-filter {
+    flex: 1.6;
+  }
+  .staff-row .compact {
+    min-height: 40px;
+    font-size: 13px;
+    padding: 0 12px;
+  }
+}
 .name {
   margin-bottom: 6rpx;
   font-weight: 600;
@@ -769,8 +941,7 @@ async function resolve(report: Report, remove: boolean) {
   .statuses button:hover {
     background: #edf2ef;
   }
-  .tab.selected,
-  .statuses .active {
+  .tab.selected {
     background: #dfeee6;
     color: #126b50;
     font-weight: 650;

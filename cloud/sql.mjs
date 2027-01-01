@@ -7,8 +7,8 @@ function bind(value) {
     return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
   return value
 }
-export function database(storage, code, { isolated = false } = {}) {
-  if (!isolated && !code) throw new Error('Administrator activation secret is missing')
+export function database(storage, code) {
+  if (!code) throw new Error('Administrator activation secret is missing')
   const exec = (stmt, ...values) => storage.sql.exec(stmt, ...values.map(bind))
   const sql = {
     get(stmt, ...values) {
@@ -29,10 +29,8 @@ export function database(storage, code, { isolated = false } = {}) {
   sql.transaction(() => {
     for (const stmt of schema.split(';')) if (stmt.trim()) exec(stmt)
     exec("INSERT OR IGNORE INTO settings(id,announcement) VALUES(1,'')")
-    if (!isolated) {
-      bootstrap(sql, code)
-      issueAdminRecovery(sql, __OPERATOR_RECOVERY__)
-    }
+    bootstrap(sql, code)
+    issueAdminRecovery(sql, __OPERATOR_RECOVERY__)
   })
   return sql
 }

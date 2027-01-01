@@ -6,16 +6,8 @@ import { Response as WorkerResponse } from 'miniflare'
 import WebSocket from 'ws'
 import { runtimeSite } from './runtime.mjs'
 
-const trial = randomBytes(6).toString('hex').toUpperCase()
-const trialAccess = JSON.stringify({
-  id: randomBytes(16).toString('hex'),
-  issuedAt: Date.now() - 1000,
-  expiresAt: Date.now() + 120000,
-  codeHash: createHash('sha256').update(trial).digest('hex'),
-})
 let exchanges = 0
 const site = await runtimeSite({
-  trialAccess,
   wechatLogin: true,
   outboundService(request) {
     assert.equal(new URL(request.url).origin, 'https://api.weixin.qq.com')
@@ -51,9 +43,9 @@ async function send(path, body, user, headers = web, status = 200) {
     signal: AbortSignal.timeout(8000),
   })
   const result = await response.json()
-  assert.equal(response.status, status, path + ' ' + (result.error || ''))
+  assert.ok([status].flat().includes(response.status), path + ' returned ' + response.status)
   assert.match(response.headers.get('cache-control'), /no-store/)
-  if (status !== 200) assert.deepEqual(Object.keys(result), ['error'])
+  if (!response.ok) assert.deepEqual(Object.keys(result), ['error'])
   assert.ok(!JSON.stringify(result).includes('synthetic-local-identity'))
   return result
 }
@@ -72,7 +64,26 @@ async function socketAuth(user, expected) {
 
 try {
   assert.match(site.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+  const unknown = randomBytes(6).toString('hex').toUpperCase()
+  // Reproduce only the retired routing prefix, with a fresh, synthetic suffix.
+  const prefix = createHash('sha256')
+    .update('dn-community:isolated-trial-session:v1')
+    .digest('hex')
+    .slice(0, 16)
+  const stale = { token: prefix + randomBytes(24).toString('hex') }
+  const retiredMedia = '8' + '0'.repeat(14) + '.' + randomBytes(32).toString('hex')
+  for (const mode of ['', '&delivery=1', '&video=1']) {
+    await send('images/test?access=' + retiredMedia + mode, null, null, web, 403)
+  }
+  for (const headers of [mp, web]) {
+    await send('login', { invite: unknown }, null, headers, 400)
+    await send('login', { invite: unknown, name: '无效申请' }, null, headers, 400)
+    await send('login', { demo: 'member' }, null, headers, 403)
+    await send('state', null, stale, headers, [401, 403])
+    await send('action', { type: 'deviceCode' }, stale, headers, [401, 403])
+  }
   const admin = await send('login', { invite: site.code, name: '测试前台' })
+  assert.equal(admin.state.members.length, 1)
   const adminCode = await send('action', { type: 'deviceCode' }, admin)
   for (const headers of [
     old,
@@ -92,8 +103,14 @@ try {
   minimal(adminPhone, admin.state.me.id)
   const invite = await send('action', { type: 'invite' }, admin)
   await send('login', { name: '本地成员', invite: invite.invite }, null, old, 426)
+  await send('login', { invite: invite.invite }, null, mp, 400)
   const phone = await send('login', { name: '本地成员', invite: invite.invite }, null, mp)
   minimal(phone)
+  for (const headers of [mp, web]) {
+    await send('login', { name: '重复入驻', invite: invite.invite }, null, headers, 400)
+    await send('login', { invite: invite.invite }, null, headers, 400)
+  }
+  assert.equal((await send('state', null, admin)).state.members.length, 2)
   for (const user of [adminPhone, phone]) {
     for (const headers of [mp, web, { 'X-DN-Client': 'web' }]) {
       minimal(await send('state', null, user, headers), user.state.me.id)
@@ -136,12 +153,22 @@ try {
   const browser = await send('login', { invite: code.invite })
   await send('login', { invite: code.invite }, null, web, 400)
   for (const user of [paired, browser]) {
+    assert.equal(user.state.me.role, 'member')
+    assert.equal(user.state.me.id, memberId)
     assert.ok(user.state.members.length && user.state.agentAccess)
+    await send('state', null, user, mp, 403)
+    await send('action', identity('wxUnbind', { wxCode: 'web-token' }), user, mp, 403)
+    await send('logout', {}, user, mp, 403)
+    await send('action', { type: 'invite' }, user, web, 403)
     await send('agent/keys', { action: 'list' }, user)
     await socketAuth(user, 'ready')
   }
   assert.equal((await send('action', identity('wxUnbind', { wxCode: 'fake-unbind' }), wx, mp)).bound, false)
-  assert.equal(exchanges, 3)
+  assert.equal(
+    (await send('login', identity('wxLogin', { wxCode: 'after-unbind' }), null, mp)).status,
+    'unbound',
+  )
+  assert.equal(exchanges, 4)
   await send('logout', {}, wx, mp)
   await send('state', null, wx, mp, 401)
   await send('action', { type: 'closeAccount', memberId, confirmation: '确认注销' }, phone, mp)
@@ -159,6 +186,8 @@ try {
     let result = await send('login', join, null, mp)
     if (mode === 'review') {
       assert.equal(result.status, 'pending')
+      await send('login', { invite: unknown, deviceKey }, null, mp, 400)
+      assert.equal((await send('login', poll, null, mp)).status, 'pending')
       const { applications } = await send('action', identity('venueList'), admin)
       await send('action', identity('venueReview', { approve: true, id: applications[0].id }), admin)
       result = await send('login', poll)
@@ -173,17 +202,9 @@ try {
 
   await send('logout', {}, adminPhone, old)
   await send('state', null, adminPhone, mp, 401)
-  await send('login', { invite: trial }, null, old, 426)
-  const trialPhone = await send('login', { invite: trial }, null, mp)
-  minimal(trialPhone)
-  minimal(await send('state', null, trialPhone, mp), trialPhone.state.me.id)
-  await send('state', null, trialPhone, web, 403)
-  for (const body of [{ type: 'read' }, { type: 'deviceCode' }, identity('wxBind'), identity('pairInspect')])
-    await send('action', body, trialPhone, mp, 403)
-  await send('logout', {}, trialPhone, mp)
-  assert.equal(exchanges, 3)
+  assert.equal(exchanges, 4)
   console.log(
-    'PASS identity-only Worker, WeChat fixture, web pairing, device codes, Agent, WebSocket and trial isolation',
+    'PASS single-use admission, stale credentials, identity-only Worker, WeChat fixture, web pairing, device codes, Agent and WebSocket',
   )
 } finally {
   await site.close()

@@ -71,7 +71,7 @@ export function attachTopics(sql, byId) {
 
 export function notifyFeedback(sql, entry, notify) {
   for (const { id } of sql.all(
-    "SELECT id FROM members WHERE role='admin' AND active=1 AND id<>?",
+    "SELECT id FROM community_members WHERE role='admin' AND active=1 AND id<>?",
     entry.authorId,
   ))
     notify(sql, id, `收到新反馈「${entry.title}」，请查看并跟进`, entry.id)

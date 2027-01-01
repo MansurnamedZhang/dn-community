@@ -1,9 +1,8 @@
-// Pairing and chat cards must still work with the primary address known to
-// the installed mini program. A second origin is opt-in at build time.
+// Only the shared web build opts into a second origin, in [primary, alias] order.
 declare const __DN_WEB_ORIGINS__: readonly string[]
 
 export function webOriginsForBuild(primary?: string, alias?: string, images?: string): string[] {
-  if (alias === undefined) return []
+  if (!alias) return []
   const valid = (value?: string): value is string =>
     !!value &&
     value.length <= 261 &&
@@ -14,11 +13,16 @@ export function webOriginsForBuild(primary?: string, alias?: string, images?: st
   return [primary, alias]
 }
 
+function configuredSites() {
+  return typeof __DN_WEB_ORIGINS__ === 'undefined' ? [] : __DN_WEB_ORIGINS__
+}
+
+// Prefer the alias for new links while accepting old links on either exact host.
 export function sharedWebOrigins(origin: string): readonly string[] {
-  const sites = typeof __DN_WEB_ORIGINS__ === 'undefined' ? [] : __DN_WEB_ORIGINS__
-  return sites.includes(origin) ? sites : [origin]
+  const sites = configuredSites()
+  return sites.includes(origin) ? [sites[1], sites[0]] : [origin]
 }
 
 export function relayImages(origin?: string) {
-  return !!origin && sharedWebOrigins(origin)[1] === origin
+  return !!origin && configuredSites()[1] === origin
 }

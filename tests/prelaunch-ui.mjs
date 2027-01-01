@@ -52,9 +52,15 @@ async function open(width, route = '/') {
 }
 async function signIn(p, code) {
   await click(p, '.gate .login-mode')
+  await click(p, '.gate .web-code-mode')
   await p.locator('.gate-code input').fill(code)
   await click(p, '.gate-submit')
   await see(p, '.sync-state.live')
+}
+async function verifySignedOut(p) {
+  await see(p, '.gate .web-username')
+  await click(p, '.gate .web-code-mode')
+  await see(p, '.gate .gate-code.login-code')
 }
 async function account(p) {
   await p.locator('.nav-item').filter({ hasText: '我的' }).first().click()
@@ -101,7 +107,7 @@ async function verifyVenueAfterClosure() {
   await click(member, '.close-start')
   await member.locator('.close-phrase input').fill('确认注销')
   await click(member, '.close-submit')
-  await see(member, '.gate .gate-code')
+  await verifySignedOut(member)
   const after = await identity('venueList')
   assert.equal(after.venues.find((row) => row.id === venue.id)?.used, 1)
   assert.equal(
@@ -191,7 +197,7 @@ try {
   const privacyText = await topic.locator('.legal-page').innerText()
   assert.match(privacyText, /社区前台/)
   assert.match(privacyText, /「消息」中发起私聊，选择带有「管理员」标识的成员/)
-  assert.match(privacyText, /网页与小程序/)
+  assert.equal(await topic.locator('.legal-page .tag').innerText(), '网页版')
   assert.doesNotMatch(privacyText, /发布前草案|主体变更.*审核/)
   await shot(topic, 'privacy')
   await click(topic, '.legal-back')
@@ -233,8 +239,8 @@ try {
   await topic.locator('.close-submit').scrollIntoViewIfNeeded()
   await shot(topic, 'close-confirm')
   await click(topic, '.close-submit')
-  await see(topic, '.gate .gate-code')
-  await see(desktop, '.gate .gate-code')
+  await verifySignedOut(topic)
+  await verifySignedOut(desktop)
   assert.equal(closures, 1)
   assert.deepEqual(await readKeys(), [...own.map(() => null), ...other.map(() => '[]')])
   console.log('PASS closing account clears only its drafts, templates and bookmarks')
@@ -254,9 +260,9 @@ try {
   await click(guest, '.policy-menu .policy-privacy')
   await click(guest, '.policy-withdraw')
   await click(guest, '.uni-modal__btn_primary')
-  await see(guest, '.gate .gate-code')
+  await verifySignedOut(guest)
   await guest.reload()
-  await see(guest, '.gate .gate-code')
+  await verifySignedOut(guest)
   const direct = await open(390, '/#/pages/legal?doc=privacy')
   await see(direct, '.legal-page')
   assert.match(await direct.locator('.legal-page').innerText(), /隐私政策/)

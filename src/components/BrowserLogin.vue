@@ -8,6 +8,7 @@ import AccessQr from '@/components/AccessQr.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 
 const emit = defineEmits<{ close: [] }>()
+const device = '电脑浏览器'
 const url = ref('')
 const pin = ref('')
 const message = ref('')
@@ -67,11 +68,11 @@ async function start() {
       secret,
       pin: digits,
       expiresAt,
-    } = await identityRequest('pairStart', { device: '电脑浏览器' }, () => active && valid())
+    } = await identityRequest('pairStart', { device }, () => active && valid())
     if (!active) return
     if (!valid()) return finish(cancelled)
     const link = accessUrl('pair', ticket)
-    if (!link || !secret || !digits || !expiresAt) return finish('无法生成登录二维码')
+    if (!link || !secret || !/^\d{4}$/.test(digits) || !expiresAt) return finish('无法生成登录二维码')
     url.value = link
     pin.value = digits
     // Keep the poll secret out of the rendered QR, reactive state and error messages.
@@ -132,9 +133,7 @@ onBeforeUnmount(() => {
         返回
       </button>
     </view>
-    <view class="pair-hint">
-      打开已登录的「DN营里见」小程序，在首页点「扫码登录电脑」。已在微信内登录网页版的成员也可用微信「扫一扫」。
-    </view>
+    <view class="pair-hint">用手机相机或微信「扫一扫」打开网页。若手机上尚未登录，请先登录原账号。</view>
     <view v-if="url" class="pair-qr">
       <AccessQr :value="url" />
     </view>
@@ -147,11 +146,14 @@ onBeforeUnmount(() => {
     </view>
     <template v-if="url">
       <view class="row pair-check" role="status">
-        核对数字
+        {{ device }}
         <text class="pair-pin">{{ pin }}</text>
       </view>
-      <view class="pair-note">请核对手机上的数字，确认是本人操作后再同意登录。</view>
+      <view class="pair-note">请核对设备和 4 位数字。若不一致，请在手机上拒绝登录。</view>
     </template>
+    <view v-if="!approved" class="pair-note pair-fallback">
+      无法扫码？点「返回」，在「已有账号」下用密码或一次性登录码登录。
+    </view>
   </view>
 </template>
 
@@ -223,7 +225,8 @@ onBeforeUnmount(() => {
   letter-spacing: 4px;
   font-variant-numeric: tabular-nums;
 }
-.pair-note {
-  font-size: 14px;
+.pair-fallback {
+  margin-top: 10px;
+  text-align: left;
 }
 </style>

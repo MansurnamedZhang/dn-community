@@ -356,7 +356,7 @@ function resolveChatReport(sql, me, input, notify, admins) {
 export function safetyAction(sql, me, input, notify, now) {
   check(me.active, '成员资格已停用', 403)
   if (input.type === 'blockMember') return blockMember(sql, me, input)
-  const admins = sql.all("SELECT id FROM members WHERE role='admin' AND active=1").map((x) => x.id)
+  const admins = sql.all("SELECT id FROM community_members WHERE role='admin' AND active=1").map((x) => x.id)
   if (input.type === 'reportMessage') return reportMessage(sql, me, input, notify, now, admins)
   check(input.type === 'resolveChatReport', '无效的聊天操作')
   return resolveChatReport(sql, me, input, notify, admins)

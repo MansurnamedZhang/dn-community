@@ -147,6 +147,7 @@ async function open(person, mobile) {
   const { invite } = await act(person, 'deviceCode')
   await p.goto(site.origin)
   await p.locator('.login-mode').click()
+  await p.locator('.web-code-mode').click()
   await p.locator('.gate-code input').fill(invite)
   await p.locator('.gate-submit').click()
   await see(p, '.sync-state.live')

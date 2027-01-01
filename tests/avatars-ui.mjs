@@ -31,6 +31,7 @@ async function open(mobile) {
   const { invite } = await store.act('deviceCode')
   await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
   await page.locator('.login-mode').click()
+  await page.locator('.web-code-mode').click()
   await page.locator('.gate-code input').fill(invite)
   await page.locator('.gate-submit').click()
   await page.locator('.sync-state.live').waitFor()

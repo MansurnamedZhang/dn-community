@@ -7,13 +7,12 @@ import { createServer } from '../server/app.mjs'
 import { listenLoopback } from './loopback.mjs'
 import { blankSeed, openDatabase } from '../server/database.mjs'
 import { seedData } from '../server/seed.mjs'
-import { checkSessionRoute, currentSession, digest } from '../server/access.mjs'
+import { bootstrap, checkSessionRoute, currentSession, digest } from '../server/access.mjs'
 import { login, authenticated, logout } from '../server/community.mjs'
 import { identityAction } from '../server/identity.mjs'
 import { mediaSession, signImage, signVideo } from '../server/image-access.mjs'
 import { manageAgentKeys } from '../server/agent-keys.mjs'
 import { chatRequest } from '../server/chat.mjs'
-import { trialLogin } from '../cloud/trial-access.mjs'
 
 function minimal({ state }, id, legacy = false) {
   assert.deepEqual(
@@ -286,15 +285,32 @@ test('未绑定微信的历史入驻申请在原小程序领取后仍为身份�
   denied(() => currentSession(sql, bearer(member)))
 })
 
-test('试用登录和刷新只返回身份，角色与社区试用数据不会进入响应', (t) => {
+test('共享社区冷启动拒绝未签发的码，普通成员仅可用邀请码和昵称入驻一次', (t) => {
   const { sql, write } = setup(t, blankSeed)
-  const invite = randomBytes(6).toString('hex').toUpperCase()
-  const now = Date.now()
-  const config = { issuedAt: now - 1, expiresAt: now + 60000, codeHash: digest(invite) }
-  const trial = write(() => trialLogin(sql, config, { invite }))
-  minimal(trial, trial.state.me.id)
-  minimal(authenticated(sql, bearer(trial)), trial.state.me.id)
-  denied(() => currentSession(sql, bearer(trial)))
+  const shared = { shared: true }
+  const enter = (input) => write(() => login(sql, input, { ...shared, identityOnly: true }))
+  const unknown = randomBytes(6).toString('hex').toUpperCase()
+  const activation = randomBytes(12).toString('hex').toUpperCase()
+  write(() => bootstrap(sql, activation))
+  assert.throws(() => enter({ invite: unknown }), { status: 400 })
+  assert.throws(() => enter({ invite: unknown, name: '未受邀' }), { status: 400 })
+  denied(() => enter({ demo: 'member' }))
+  assert.equal(sql.get('SELECT count(*) AS n FROM members').n, 0)
+  assert.equal(sql.get('SELECT count(*) AS n FROM sessions').n, 0)
+
+  const admin = write(() => login(sql, { invite: activation, name: '前台' }, shared))
+  const { invite } = write(() => authenticated(sql, bearer(admin), { type: 'invite' }, shared))
+  assert.throws(() => enter({ invite }), { status: 400 })
+  const phone = enter({ invite: invite.toLowerCase(), name: '普通成员' })
+  const id = phone.state.me.id
+  minimal(phone, id)
+  minimal(authenticated(sql, bearer(phone)), id)
+  denied(() => currentSession(sql, bearer(phone)))
+  assert.equal(currentSession(sql, bearer(phone), { allowIdentity: true }).me.role, 'member')
+  assert.throws(() => enter({ invite, name: '重复入驻' }), { status: 400 })
+  assert.throws(() => enter({ invite }), { status: 400 })
+  assert.equal(sql.get('SELECT count(*) AS n FROM members').n, 2)
+  assert.equal(sql.get('SELECT count(*) AS n FROM sessions').n, 2)
 })
 
 test('本机模拟器管理员与普通成员都不能切换请求头越权，设备码仅可兑换一次且网页权限独立', async (t) => {

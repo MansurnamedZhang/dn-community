@@ -38,7 +38,7 @@ let cardOrigins: readonly string[] = [origin]
 if (import.meta.env.VITE_DN_MODE === 'shared') cardOrigins = sharedWebOrigins(origin)
 // #endif
 export function shareUrl(target: ShareTarget) {
-  return webShareUrl(target, origin)
+  return webShareUrl(target, cardOrigins[0])
 }
 export function shareBody(target: ShareTarget) {
   return cardText(target, cardOrigins[0])

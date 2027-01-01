@@ -73,12 +73,15 @@ export const isWeixinClient = mp
 const ticketPattern = /^[a-f0-9]{32}$/
 type Intent = 'join' | 'pair'
 
-export function accessUrl(kind: Intent, ticket: string, forReader: 'web' | 'weixin' = 'web') {
+let accessSites: readonly string[] = [origin]
+// #ifdef H5
+accessSites = sharedWebOrigins(origin)
+// #endif
+
+export function accessUrl(kind: Intent, ticket: string) {
   if (!origin || !isShared.value || !ticketPattern.test(ticket)) return ''
-  let site = origin
-  // #ifdef H5
-  if (kind === 'pair' || forReader === 'weixin') site = sharedWebOrigins(origin)[0]
-  // #endif
+  // A phone authorizes the browser on the site that requested the pair.
+  const site = kind === 'join' ? accessSites[0] : origin
   return site + '/#/pages/access?' + kind + '=' + ticket
 }
 
@@ -96,9 +99,8 @@ export function parseAccessScan(value: string) {
   if (!isShared.value || !origin) return
   const match = /\/#\/pages\/access\?(join|pair)=([a-f0-9]{32})$/.exec(value)
   if (!match) return
-  const kind = match[1] as Intent
-  if (value !== accessUrl(kind, match[2])) return
-  return '/pages/access?' + kind + '=' + match[2]
+  if (!accessSites.some((site) => value === site + match[0])) return
+  return '/pages/access?' + match[1] + '=' + match[2]
 }
 
 // A share landing is a temporary gate. Replace it so it cannot independently
@@ -137,7 +139,7 @@ export async function scanAccess(target?: ShareTarget) {
   })
   // #endif
   // #ifdef H5
-  throw new Error('请使用手机微信扫描现场码')
+  throw new Error('请用手机相机或微信「扫一扫」打开二维码')
   // #endif
 }
 
@@ -157,7 +159,7 @@ function loginCode(): Promise<string> {
     })
     // #endif
     // #ifdef H5
-    reject(new Error('请在微信小程序中操作'))
+    reject(new Error('请使用账号密码或一次性登录码登录'))
     // #endif
   })
 }

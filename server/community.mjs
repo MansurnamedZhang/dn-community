@@ -12,6 +12,7 @@ import {
   digest,
   identityRestriction,
   issueCode,
+  recoverMember,
   redeemLogin,
   redeemRegistration,
   sessionHash,
@@ -32,6 +33,7 @@ import {
 import { handleTopic, notifyFeedback } from './topics.mjs'
 import { clearBadge, setBadge } from './member-badges.mjs'
 import { revokePairs } from './identity-pair.mjs'
+import { clearStaff, requireOwner, setStaff } from './staff.mjs'
 import { admissionFormLifetime } from './identity-schema.mjs'
 import { checkEventVersion, editEvent, lockEventFee, setEventHidden } from './event-management.mjs'
 import { isAvatar } from '../src/lib/avatars.ts'
@@ -54,7 +56,7 @@ function issueInvite(sql, memberId, shared) {
   let id
   if (memberId !== undefined) {
     id = text(memberId, '成员编号', 80)
-    const target = sql.get('SELECT active, role FROM members WHERE id=?', id)
+    const target = sql.get('SELECT active, role FROM community_members WHERE id=?', id)
     check(target, '未找到成员', 404)
     // Only accounts created through invitation have UUIDs. Seeded personas use fixed names.
     check(
@@ -97,13 +99,12 @@ export function login(sql, input, { shared = false, identityOnly = false } = {})
       return startSession(sql, redeemLogin(sql, code, now), now, { identityOnly, deviceKey: input.deviceKey })
     const used = sql.get(
       `DELETE FROM invites WHERE hash=? AND memberId IN
-      (SELECT id FROM members WHERE active=1 AND role='member') RETURNING memberId`,
+      (SELECT id FROM community_members WHERE active=1 AND role='member') RETURNING memberId`,
       digest(code),
     )
     check(used, '重新登录码无效或已使用')
     id = used.memberId
-    sql.run('DELETE FROM sessions WHERE userId=?', id)
-    sql.run('DELETE FROM access_codes WHERE memberId=?', id)
+    recoverMember(sql, id)
   } else {
     const name = text(input.name, '昵称', 24)
     let role = 'member'
@@ -242,7 +243,7 @@ function cancelEvent(sql, event, actor) {
     sql
       .all(
         `SELECT a.userId,c.hidden=1 AND p.id IS NOT NULL AND m.role!='admin' AS detach
-       FROM attendees a JOIN members m ON m.id=a.userId
+       FROM attendees a JOIN community_members m ON m.id=a.userId
        LEFT JOIN event_controls c ON c.entryId=a.entryId
        LEFT JOIN event_payments p ON p.entryId=a.entryId AND p.memberId=a.userId AND p.status='pending'
        WHERE a.entryId=?`,
@@ -295,7 +296,7 @@ function registration(sql, me, input, event, now) {
 
 function setMembership(sql, me, input, now, shared) {
   const id = text(input.memberId, '成员编号', 80)
-  const target = sql.get('SELECT * FROM members WHERE id=?', id)
+  const target = sql.get('SELECT * FROM community_members WHERE id=?', id)
   check(target && !isClosed(sql, id), '未找到成员', 404)
   check(target.role !== 'admin', '不能修改管理员的成员资格', 403)
   check(typeof input.active === 'boolean', '请选择成员状态')
@@ -321,6 +322,7 @@ function setMembership(sql, me, input, now, shared) {
     }
     return
   }
+  clearStaff(sql, id, me.id, now)
   clearTopicRelations(sql, id)
   clearBadge(sql, id)
   revokePairs(sql, id)
@@ -478,7 +480,7 @@ function report(sql, me, input, now) {
     now,
     excerpt,
   )
-  for (const admin of sql.all("SELECT id FROM members WHERE role='admin' AND active=1")) {
+  for (const admin of sql.all("SELECT id FROM community_members WHERE role='admin' AND active=1")) {
     notify(sql, admin.id, '收到新的举报，请在社区管理中查看', entry.id, !!listing)
   }
 }
@@ -627,7 +629,7 @@ function act(sql, me, input, shared) {
         !sql.get('SELECT 1 FROM members WHERE id=? AND active=1', event.authorId)
       ) {
         // Operators can coordinate offline, but never settle another host's bill.
-        for (const admin of sql.all("SELECT id FROM members WHERE role='admin' AND active=1")) {
+        for (const admin of sql.all("SELECT id FROM community_members WHERE role='admin' AND active=1")) {
           notify(sql, admin.id, '「' + event.title + '」发起人已停用，请协助联系本人核对待处理款项', event.id)
         }
       }
@@ -707,9 +709,12 @@ function act(sql, me, input, shared) {
       return
     case 'membership':
       return setMembership(sql, me, input, now, shared)
+    case 'setStaff':
+      return setStaff(sql, me, input, notify, now)
     case 'setBadge':
       return setBadge(sql, input)
     case 'invite':
+      if (input.memberId !== undefined) requireOwner(sql, me)
       return issueInvite(sql, input.memberId, shared)
     case 'deviceCode':
       check(shared, '仅共享社区支持设备码')

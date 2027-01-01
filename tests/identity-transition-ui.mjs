@@ -41,6 +41,7 @@ async function legacy(confirm, direct = false) {
   let disabled = direct
   const page = await open(360)
   await page.locator('.login-mode').click()
+  await page.locator('.web-code-mode').click()
   await page.locator('.gate-code input').fill(await site.issue())
   await page.locator('.gate-submit').click()
   await page.locator('.sync-state.live').waitFor()

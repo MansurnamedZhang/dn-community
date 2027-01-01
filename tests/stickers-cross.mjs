@@ -50,6 +50,7 @@ async function open(user, mobile) {
   const { invite } = await act(user, 'deviceCode')
   await page.goto(site.origin)
   await page.locator('.login-mode').click()
+  await page.locator('.web-code-mode').click()
   await page.locator('.gate-code input').fill(invite)
   await page.locator('.gate-submit').click()
   await page.locator('.sync-state.live').waitFor()

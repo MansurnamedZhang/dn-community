@@ -10,11 +10,12 @@
       <button
         v-if="shareLabel"
         class="share-exit"
+        :disabled="busy"
         role="button"
         tabindex="0"
-        @tap="emit('leaveShare')"
-        @keydown.enter.prevent="emit('leaveShare')"
-        @keydown.space.prevent="emit('leaveShare')"
+        @tap="!busy && emit('leaveShare')"
+        @keydown.enter.prevent="!busy && emit('leaveShare')"
+        @keydown.space.prevent="!busy && emit('leaveShare')"
       >
         返回社区
       </button>
@@ -145,35 +146,21 @@
             </button>
           </view>
           <!-- #ifdef H5 -->
-          <view v-if="!returning" class="onsite">
-            <view class="row onsite-title">
-              <WebIcon name="map-pin" :size="18" />
-              现场扫码入驻
-            </view>
-            <view>用微信「扫一扫」扫描前台二维码，或在小程序里点「扫码入驻」。</view>
-            <view class="onsite-note">动态码可直接加入，纸质码需工作人员审核。</view>
+          <WebLogin
+            v-if="showWebLogin"
+            :key="webMethod"
+            :recovering="webMethod === 'recover'"
+            :busy="busy"
+            :authenticate="authenticate"
+            @forgot="setWebMethod('recover')"
+          />
+          <view v-else-if="returning" class="info login-help">
+            请输入 12 位登录码，可在已登录设备的「我的 →
+            在另一台设备登录」生成，也可由社区负责人核实身份后补发。10 分钟内有效，请勿转发。
           </view>
-          <button
-            v-if="desktop && !embedded"
-            class="primary pair-start"
-            v-bind="keyboardButton"
-            :disabled="busy"
-            @tap="pairing = true"
-          >
-            <WebIcon name="monitor-smartphone" :size="19" />
-            {{ returning ? '扫码登录' : '已入驻？扫码登录' }}
-            <WebIcon name="chevron-right" :size="16" />
-          </button>
-          <button
-            v-else-if="!returning"
-            class="row mobile-recover"
-            v-bind="keyboardButton"
-            :disabled="busy"
-            @tap="setMode(true)"
-          >
-            已入驻？用登录码进入
-            <WebIcon name="chevron-right" :size="16" />
-          </button>
+          <view v-else class="info onsite">
+            请向社区管理员领取邀请码，或用手机扫描前台入驻码。动态码可直接加入，纸质码需工作人员审核。
+          </view>
           <!-- #endif -->
           <!-- #ifdef MP-WEIXIN -->
           <button v-if="!returning" class="primary gate-scan" :disabled="busy" @tap="scan">
@@ -194,25 +181,15 @@
           <view class="method-hint">
             微信登录会核验已绑定的微信身份，并在本机自动恢复登录。也可只用登录码。
           </view>
-          <!-- #endif -->
           <view class="method-divider">
-            {{ returning ? (codeFirst ? '用一次性登录码登录' : '或使用登录码') : '或使用邀请码' }}
+            {{ returning ? '或使用登录码' : '或使用邀请码' }}
           </view>
           <view v-if="returning" class="info login-help">
-            <!-- #ifdef H5 -->
-            <view v-if="!desktop" class="mobile-login-tip">
-              <view class="row tip-title">
-                <WebIcon name="monitor-smartphone" :size="18" />
-                同一部手机也能登录
-              </view>
-              在「DN营里见」小程序首页点「生成登录码」，复制后回到这里粘贴。仅限本人使用，10 分钟内有效。
-            </view>
-            <view v-else>可在小程序首页生成登录码，或直接扫码授权电脑。</view>
-            <!-- #endif -->
             <view class="other-device-tip">
               其他已登录网页可在「我的 → 在另一台设备登录」取码。若已全部退出，请联系管理员。
             </view>
           </view>
+          <!-- #endif -->
         </template>
         <template v-else>
           <view class="title">{{ returning ? '重新登录' : '加入杭州创营 OPC 社区' }}</view>
@@ -224,50 +201,96 @@
             }}
           </view>
         </template>
-        <input
-          v-model="code"
-          :placeholder="returning ? '一次性登录码' : '一次性邀请码'"
-          :aria-label="returning ? '一次性登录码' : '一次性邀请码'"
-          class="field gate-code"
-          :disabled="busy"
-          :maxlength="isShared ? 48 : 24"
-          :class="{ 'login-code': returning && isShared }"
-          @input="clearError"
-          @confirm="isShared && returning && enter()"
-        />
-        <input
-          v-if="!returning"
-          v-model="name"
-          placeholder="你的昵称"
-          aria-label="你的昵称"
-          class="field gate-name"
-          :disabled="busy"
-          maxlength="24"
-          @input="clearError"
-          @confirm="isShared && enter()"
-        />
-        <PolicyConsent :join="!returning" :checked="agreed" :busy="busy" @toggle="toggleConsent" />
-        <view v-if="error" class="gate-error" role="alert">{{ error }}</view>
-        <button
-          class="gate-submit"
-          :class="isShared && !codeFirst ? 'secondary' : 'primary'"
-          role="button"
-          tabindex="0"
-          :disabled="busy"
-          @tap="enter()"
-          @keydown.enter.prevent="enter()"
-          @keydown.space.prevent="enter()"
-        >
-          {{
-            isShared && busy
-              ? '正在核对身份…'
-              : returning
-                ? isShared
-                  ? '使用登录码登录'
-                  : '登录'
-                : '加入社区'
-          }}
-        </button>
+        <template v-if="!showWebLogin">
+          <input
+            v-model="code"
+            :placeholder="returning ? '一次性登录码' : '一次性邀请码'"
+            :aria-label="returning ? '一次性登录码' : '一次性邀请码'"
+            class="field gate-code"
+            :disabled="busy"
+            :maxlength="isShared ? 48 : 24"
+            :class="{ 'login-code': returning && isShared }"
+            @input="clearError"
+            @confirm="isShared && returning && enter()"
+          />
+          <input
+            v-if="!returning"
+            v-model="name"
+            placeholder="你的昵称"
+            aria-label="你的昵称"
+            class="field gate-name"
+            :disabled="busy"
+            maxlength="24"
+            @input="clearError"
+            @confirm="isShared && enter()"
+          />
+          <PolicyConsent :join="!returning" :checked="agreed" :busy="busy" @toggle="toggleConsent" />
+          <view v-if="error" class="gate-error" role="alert">{{ error }}</view>
+          <button
+            class="gate-submit"
+            :class="codeSubmitClass"
+            role="button"
+            tabindex="0"
+            :disabled="busy"
+            @tap="enter()"
+            @keydown.enter.prevent="enter()"
+            @keydown.space.prevent="enter()"
+          >
+            {{
+              isShared && busy
+                ? '正在核对身份…'
+                : returning
+                  ? isShared
+                    ? '使用登录码登录'
+                    : '登录'
+                  : '加入社区'
+            }}
+          </button>
+        </template>
+        <!-- #ifdef H5 -->
+        <template v-if="isShared">
+          <view v-if="returning && webMethod === 'password'" class="mobile-login-tip">
+            还没设置密码？可在已登录的设备上生成登录码。
+          </view>
+          <view class="web-options">
+            <button
+              v-if="returning && webMethod !== 'password'"
+              class="web-password-mode"
+              v-bind="keyboardButton"
+              :disabled="busy"
+              @tap="setWebMethod('password')"
+            >
+              返回密码登录
+            </button>
+            <button
+              v-if="webMethod !== 'code'"
+              class="web-code-mode"
+              v-bind="keyboardButton"
+              :disabled="busy"
+              @tap="setWebMethod('code')"
+            >
+              {{
+                webMethod === 'recover'
+                  ? '使用负责人补发的 12 位登录码'
+                  : returning
+                    ? '一次性登录码'
+                    : '用登录码登录'
+              }}
+            </button>
+            <button
+              v-if="desktop && !embedded && webMethod !== 'recover'"
+              class="row pair-start"
+              v-bind="keyboardButton"
+              :disabled="busy"
+              @tap="pairing = true"
+            >
+              <WebIcon name="monitor-smartphone" :size="18" />
+              扫码登录
+            </button>
+          </view>
+          <PolicyConsent v-if="showWebLogin" :busy="busy" />
+        </template>
+        <!-- #endif -->
         <template v-if="!isShared">
           <button class="switch-mode" @tap="setMode(!returning)">
             {{ returning ? '首次加入，使用邀请码' : '已有账号，使用登录码' }}
@@ -302,12 +325,42 @@ const brandTop = Math.max(24, uni.getMenuButtonBoundingClientRect()?.top || 48)
 // #ifdef H5
 import InstallGuide from '@/components/InstallGuide.vue'
 import BrowserLogin from '@/components/BrowserLogin.vue'
+import WebLogin from '@/components/WebLogin.vue'
+import { recoverWeb, signInWeb } from '@/lib/webAccount'
 import { legacyMember, confirmLegacyAccount } from '@/lib/store'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { initWebInstall } from '@/lib/webInstall'
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
 const desktop = useDesktop()
 const pairing = ref(false)
+type WebMethod = 'password' | 'code' | 'recover'
+const webMethod = ref<WebMethod>('password')
+function setWebMethod(method: WebMethod) {
+  if (busy.value) return
+  setMode(true)
+  code.value = ''
+  clearError()
+  webMethod.value = method
+}
+async function authenticate(identifier: string, password: string) {
+  if (busy.value || phase.value !== 'login' || !showWebLogin.value) return
+  busy.value = true
+  try {
+    if (webMethod.value === 'recover') {
+      await recoverWeb(identifier, password)
+      uni.showModal({
+        title: '密码已重置',
+        content: '原备用恢复码已失效。请到「我的 → 账号与安全」领取新的备用恢复码，并妥善保存。',
+        showCancel: false,
+        confirmColor: '#126b50',
+      })
+    } else {
+      await signInWeb(identifier, password)
+    }
+  } finally {
+    busy.value = false
+  }
+}
 async function resumeAccount() {
   if (busy.value) return
   busy.value = true
@@ -323,9 +376,15 @@ watch(desktop, (wide) => {
 // #endif
 const props = defineProps<{ shareLabel?: string; shareTarget?: ShareTarget; embedded?: boolean }>()
 const emit = defineEmits<{ leaveShare: []; loginBusy: [busy: boolean] }>()
-const codeFirst = computed(() => {
+const codeSubmitClass = computed(() => {
+  // #ifdef MP-WEIXIN
+  if (isShared.value) return 'secondary'
+  // #endif
+  return 'primary'
+})
+const showWebLogin = computed(() => {
   // #ifdef H5
-  return !desktop.value || props.embedded
+  return isShared.value && returning.value && webMethod.value !== 'code'
   // #endif
   // #ifdef MP-WEIXIN
   return false
@@ -378,6 +437,7 @@ watch(phase, (next) => {
     clearError()
     // #ifdef H5
     pairing.value = false
+    webMethod.value = 'password'
     // #endif
   }
   if (next === 'login' && isShared.value && hasPriorLogin()) setMode(true)
@@ -393,6 +453,9 @@ function toggleConsent() {
 function setMode(loginMode: boolean) {
   if (props.embedded || busy.value || returning.value === loginMode) return
   returning.value = loginMode
+  // #ifdef H5
+  webMethod.value = 'password'
+  // #endif
   agreed.value = false
   code.value = ''
   clearError()
@@ -704,38 +767,28 @@ async function enter(demo?: string) {
 }
 /* #endif */
 /* #ifdef H5 */
-.onsite {
-  margin-top: 18px;
-  color: #405e51;
-  font-size: 14px;
-  line-height: 1.6;
-}
-.onsite-title {
-  gap: 6px;
-  margin-bottom: 6px;
-  font-weight: 650;
-  font-size: 16px;
-  color: #173e30;
-}
-.onsite-note {
-  margin-top: 4px;
-  font-size: 13px;
-}
-.mobile-recover {
+.web-options {
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 4px;
+  gap: 0 16px;
+  margin-top: 6px;
+}
+.web-options button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-height: 44px;
-  font-size: 15px;
+  font-size: 14px;
   color: #126b50;
   font-weight: 600;
-  margin-top: 8px;
-  background: #e8f3ec;
-  border-radius: 10px;
 }
-.shared .pair-start {
-  gap: 8px;
-  padding: 0 8px;
-  background: #126b50;
+.web-options button:hover {
+  text-decoration: underline;
+}
+.web-options + .policy-links {
+  margin-top: 0;
+  justify-content: center;
 }
 .shared .primary,
 .shared .secondary,
@@ -744,9 +797,6 @@ async function enter(demo?: string) {
   border-radius: 11px;
   font-size: 16px;
   margin-top: 14px;
-}
-.shared .gate-submit.secondary:hover {
-  background: #dcf0e4;
 }
 .shared .share-intro {
   padding: 18px 20px 0;
@@ -840,19 +890,11 @@ async function enter(demo?: string) {
   letter-spacing: 0.04em;
 }
 .mobile-login-tip {
-  margin-bottom: 8px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  color: #365747;
-  background: #f0f7f2;
-  font-size: 14px;
-}
-.mobile-login-tip .tip-title {
-  margin-bottom: 4px;
-  gap: 7px;
-  color: #12593f;
-  font-weight: 650;
-  font-size: 15px;
+  margin-top: 14px;
+  color: #50685c;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
 }
 .other-device-tip {
   color: #50685c;

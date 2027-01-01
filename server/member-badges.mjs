@@ -24,7 +24,7 @@ export function attachBadges(sql, me, members) {
 
 export function setBadge(sql, input) {
   const id = text(input.memberId, '成员编号', 80)
-  const target = sql.get('SELECT active, role FROM members WHERE id=?', id)
+  const target = sql.get('SELECT active, role FROM community_members WHERE id=?', id)
   check(target, '未找到成员', 404)
   check(target.active, '仅可给在册成员设置马甲', 409)
   check(target.role === 'member', '管理员标识由系统自动显示', 403)

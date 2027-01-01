@@ -30,25 +30,8 @@ const large = ref(false)
 const clock = ref(Date.now())
 const expiresAt = ref(0)
 const rotateAt = ref(0)
-const webUrl = computed(() => (ticket.value ? accessUrl('join', ticket.value) : ''))
-// #ifdef H5
-// The installed WeChat scanner only recognizes the original community host.
-const inApp = ref(false)
-const inAppUrl = computed(() => accessUrl('join', ticket.value, 'weixin'))
-const dual = computed(() => !!webUrl.value && inAppUrl.value !== webUrl.value)
-watch(
-  () => current.value?.id,
-  () => {
-    inApp.value = false
-  },
-)
-// #endif
-const url = computed(() => {
-  // #ifdef H5
-  if (dual.value && inApp.value) return inAppUrl.value
-  // #endif
-  return webUrl.value
-})
+const url = computed(() => accessUrl('join', ticket.value))
+const scanHint = '用手机相机或微信「扫一扫」打开入驻网页'
 const busy = ref(false)
 const loading = ref(false)
 const error = ref('')
@@ -214,7 +197,7 @@ async function copy() {
     const latest = await identityRequest('venueShow', { id: venue.id }, unchanged)
     if (!unchanged()) return
     if (latest.ticket !== code || latest.expiresAt <= Date.now()) throw new Error('入驻码已更换，请重新展示')
-    uni.setClipboardData({ data: webUrl.value, fail: () => toast('复制失败，请重试') })
+    uni.setClipboardData({ data: url.value, fail: () => toast('复制失败，请重试') })
   } catch (error) {
     if (unchanged()) {
       clearTicket()
@@ -264,8 +247,7 @@ function printSheet(source: HTMLCanvasElement, venue: Venue) {
   qr.height = source.height
   qr.getContext('2d')!.drawImage(source, 0, 0)
   line('strong', '扫码申请加入，管理员审核通过后入驻')
-  if (dual.value)
-    line('p', inApp.value ? '请打开「DN营里见」小程序内的扫码入驻' : '请使用微信扫一扫打开入驻网页')
+  line('p', scanHint)
   const end = new Date(venue.expiresAt + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ')
   line('p', '有效期至 ' + end + '（北京时间）')
   target.addEventListener(
@@ -359,35 +341,12 @@ onBeforeUnmount(() => {
             <text class="brand-community">杭州创营 OPC 社区</text>
           </view>
           <view class="headline">{{ current.label }}</view>
-          <!-- #ifdef H5 -->
-          <view v-if="dual" class="venue-readers">
-            <button
-              role="button"
-              tabindex="0"
-              :aria-pressed="!inApp"
-              :disabled="busy"
-              :class="{ chosen: !inApp }"
-              @tap="inApp = false"
-            >
-              微信扫一扫
-            </button>
-            <button
-              role="button"
-              tabindex="0"
-              :aria-pressed="inApp"
-              :disabled="busy"
-              :class="{ chosen: inApp }"
-              @tap="inApp = true"
-            >
-              小程序内扫码
-            </button>
-          </view>
-          <!-- #endif -->
           <view v-if="url" class="venue-qr"><AccessQr :value="url" /></view>
           <view v-else class="headline">{{ status(current) || '请重新展示入驻码' }}</view>
           <view v-if="url" class="scan">
             {{ current.mode === 'dynamic' ? '扫码加入社区' : '扫码申请加入 · 需审核' }}
           </view>
+          <view v-if="url" class="stats">{{ scanHint }}</view>
           <view class="stats">
             已用名额 {{ current.used }} / {{ current.limit }} 人
             <text v-if="!status(current)">· 剩余 {{ remaining(current.expiresAt) }}</text>
@@ -750,30 +709,6 @@ onBeforeUnmount(() => {
   font-weight: 700;
   margin-top: 6px;
 }
-/* #ifdef H5 */
-.venue-readers {
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  margin: 12px auto 4px;
-  padding: 4px;
-  border-radius: 12px;
-  background: #ffffff1a;
-  max-width: 285px;
-}
-.venue-readers button {
-  flex: 1;
-  font-size: 13px;
-  line-height: 36px;
-  border-radius: 9px;
-  color: #fff;
-}
-.venue-readers .chosen {
-  color: #0c513d;
-  background: #e8f7dc;
-  font-weight: 600;
-}
-/* #endif */
 .venue-qr {
   margin: 14px auto;
   max-width: 100%;

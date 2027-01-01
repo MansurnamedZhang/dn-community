@@ -2,6 +2,7 @@ import { createServer as httpServer } from 'node:http'
 import { readFile, realpath } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { login, logout, authenticated } from './community.mjs'
+import { noteBrowser, webAccounts } from './web-account.mjs'
 import { checkIdentityVersion, checkSessionRoute, identityRestriction } from './access.mjs'
 import { identityAction } from './identity.mjs'
 import { readImage } from './image-access.mjs'
@@ -106,6 +107,7 @@ async function fromLocalSimulator(req, configFile) {
 
 export function createServer({ dbPath = defaultDb, seed = seedData, projectFile = weixinProject } = {}) {
   const sql = openDatabase(dbPath, seed)
+  const webAccount = webAccounts(sql, (fn) => sql.transaction(true, fn))
   const server = httpServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('X-Frame-Options', 'DENY')
@@ -162,17 +164,32 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
         )
       }
       const input = write ? await body(req) : undefined
+      const ua = req.headers['user-agent']
+      if (input?.type === 'webAccount') {
+        const result = await webAccount(input, {
+          memberRoute: path === '/api/action',
+          auth: authorization,
+          mp: weixin,
+          ua,
+          ip: req.socket.remoteAddress,
+        })
+        return json(res, 200, result.state ? withImageMetadata(sql, result, authorization) : result)
+      }
       if (input?.type === 'identity') {
         // The local simulator has no WeChat exchange secret. Never silently
         // finish an admission with an explicitly requested binding omitted.
         if (input.op === 'venueJoin' && (input.bindWechat === true || input.wxCode !== undefined))
           check(false, '微信登录暂未开通，请取消绑定选项后重试', 503)
         const result = sql.transaction(true, () =>
-          identityAction(sql, authorization, input, {
-            memberRoute: path === '/api/action',
-            identityOnly: weixin,
-            webIdentityVersion,
-          }),
+          noteBrowser(
+            sql,
+            identityAction(sql, authorization, input, {
+              memberRoute: path === '/api/action',
+              identityOnly: weixin,
+              webIdentityVersion,
+            }),
+            ua,
+          ),
         )
         return json(res, 200, withImageMetadata(sql, result, authorization))
       }
@@ -183,7 +200,7 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
       }
       const result = sql.transaction(write, () =>
         path === '/api/login'
-          ? login(sql, input, { identityOnly: weixin })
+          ? noteBrowser(sql, login(sql, input, { identityOnly: weixin }), ua)
           : authenticated(sql, authorization, input, { weixin, webIdentityVersion }),
       )
       json(res, 200, result.closed ? result : withImageMetadata(sql, result, authorization))

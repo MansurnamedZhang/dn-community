@@ -171,7 +171,7 @@ function change(sql, userId, input, now) {
 export function manageAgentKeys(sql, authorization, input) {
   const { me, hash } = currentSession(sql, authorization)
   check(me.active, '成员资格已停用', 403)
-  // Local demo identities and the isolated trial's reserved session rows cannot grant access.
+  // Local demo identities and retired session rows cannot grant access.
   check(
     !['admin', 'member', 'other'].includes(me.id) &&
       !sql.get('SELECT 1 FROM sessions WHERE hash=? AND rowid>=800000000000000', hash),

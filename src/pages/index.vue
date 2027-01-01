@@ -157,6 +157,7 @@
     </view>
     <view role="main">
       <HomeFeed ref="feed" :active="showContent && page === 'community'" @events="openSchedule">
+        <WebAccountHint v-if="!searching" @account="switchTab('account')" />
         <InstallGuide v-if="isShared && !searching" class="home-install" hint />
       </HomeFeed>
       <KeepAlive :max="3">
@@ -208,6 +209,7 @@ import Gate from '@/components/Gate.vue'
 import DnIcon from '@/components/Icon.vue'
 import Avatar from '@/components/Avatar.vue'
 import HomeFeed from '@/components/HomeFeed.vue'
+import WebAccountHint from '@/components/WebAccountHint.vue'
 import EventBoard from '@/components/EventBoard.vue'
 import Inbox from '@/components/Inbox.vue'
 import Account from '@/components/Account.vue'

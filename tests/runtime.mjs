@@ -4,13 +4,8 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 const runtime = createRequire(import.meta.url)('workerd')
-export async function runtimeSite({
-  imageCos,
-  outboundService,
-  wechatLogin = false,
-  review = false,
-  trialAccess,
-} = {}) {
+export async function runtimeSite({ imageCos, outboundService, wechatLogin = false, review = false } = {}) {
+  // The offline rehearsal has its own static build, with the same member login rules.
   const root = resolve(
     import.meta.dirname,
     '..',
@@ -34,7 +29,6 @@ export async function runtimeSite({
       ASSETS: built.env.ASSETS,
       DN_BOOTSTRAP_CODE: { type: 'text', value: code },
       DN_MP_APPID: { type: 'text', value: appid },
-      ...(trialAccess ? { DN_REVIEW_ACCESS: { type: 'text', value: trialAccess } } : {}),
       ...(wechatLogin
         ? { DN_MP_LOGIN_SECRET: { type: 'text', value: randomBytes(16).toString('hex') } }
         : {}),
@@ -65,7 +59,7 @@ export async function runtimeSite({
       return { origin, code, appid, close: () => mf.dispose() }
     } catch (error) {
       await mf.dispose()
-      if (attempt >= 7 || !['EADDRINUSE', 'EACCES'].includes(error.code)) throw error
+      if (attempt >= 7 || !['EADDRINUSE', 'ERR_ADDRESS_IN_USE', 'EACCES'].includes(error.code)) throw error
     }
   }
 }

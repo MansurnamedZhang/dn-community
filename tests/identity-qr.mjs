@@ -164,6 +164,8 @@ try {
   const phone = await newPage(true)
   await phone.locator('.login-mode').click()
   await phone.locator('.mobile-login-tip').waitFor()
+  await phone.locator('.web-code-mode').click()
+  await phone.locator('.login-help').filter({ hasText: '在另一台设备登录' }).waitFor()
   await phone.screenshot({ path: '.qa/identity-web-login.png', animations: 'disabled' })
   await phone.locator('.gate-code input').fill(code.match(/.{4}/g).join(' '))
   await phone.locator('.gate-submit').click()

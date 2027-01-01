@@ -26,6 +26,7 @@ async function scan() {
 // #endif
 // #ifdef H5
 import { useDesktop } from '@/lib/webLayout'
+import { state } from '@/lib/store'
 import WebIcon from '@/components/web/WebIcon.vue'
 
 const desktop = useDesktop()
@@ -41,6 +42,12 @@ function clearCode() {
   clearTimeout(timer)
   code.value = ''
 }
+
+// #ifdef H5
+// Clear a displayed grant before accepting any fresh code carried in the
+// same response as a role change. Do not dispose an in-flight request.
+watch(() => state.me.role, clearCode, { flush: 'sync' })
+// #endif
 
 onUnmounted(() => {
   disposed = true
@@ -91,7 +98,7 @@ function copy() {
       </button>
     </view>
     <view class="section-title">手机网页登录</view>
-    <view class="device-info">在浏览器打开营里见，选择「已有账号」，粘贴一次性登录码。</view>
+    <view class="device-info">在浏览器打开营里见，选择「已有账号 → 一次性登录码」，粘贴登录码。</view>
     <button class="primary device-generate" :disabled="busy || scanning" @tap="generate">
       {{ busy ? '正在生成登录码…' : code ? '重新生成登录码' : '生成登录码' }}
       <DnIcon name="arrow-right" color="white" :size="36" aria-hidden="true" />
@@ -112,11 +119,10 @@ function copy() {
       <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
     </button>
     <view class="device-info">
-      在新设备上选择「已有账号」，输入这里生成的一次性登录码。本机将保持登录。
+      在新设备上选择「已有账号」→「一次性登录码」，输入这里生成的登录码。本机将保持登录。
       <view v-if="!desktop">
-        已在微信内登录本页？打开微信「扫一扫」，对准电脑登录二维码，核对数字后确认。
+        也可用手机相机或微信「扫一扫」扫描本人电脑上的登录二维码。请核对设备和 4 位数字，再确认登录。
       </view>
-      <view v-else>登录小程序后，可在首页「账号与隐私」绑定微信。</view>
     </view>
     <!-- #endif -->
     <template v-if="code">

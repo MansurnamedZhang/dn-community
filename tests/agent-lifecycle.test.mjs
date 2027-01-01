@@ -357,12 +357,12 @@ test('同一毫秒的记录也可正确截取，每个成员独立保留 50 条�
   assert.equal(sql.get('SELECT count(*) AS n FROM agent_history').n, 0)
 })
 
-test('本地演示身份、隔离体验会话与停用成员不能管理授权', (t) => {
+test('本地演示身份、已废弃的会话编号与停用成员不能管理授权', (t) => {
   const { sql, session, owner, manage, list } = fixture(t)
   denied(() => manage({ action: 'list' }, session('member')), 403)
-  const trial = session()
-  sql.run('UPDATE sessions SET rowid=800000000000001 WHERE hash=?', digest(trial.token))
-  denied(() => manage({ action: 'list' }, trial), 403)
+  const retired = session()
+  sql.run('UPDATE sessions SET rowid=800000000000001 WHERE hash=?', digest(retired.token))
+  denied(() => manage({ action: 'list' }, retired), 403)
   sql.run('UPDATE members SET active=0 WHERE id=?', owner.state.me.id)
   denied(list, 403)
 })

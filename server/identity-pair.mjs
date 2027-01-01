@@ -15,10 +15,21 @@ export const pairSchema = `
   );
   CREATE INDEX IF NOT EXISTS pair_expiry ON identity_pairs(expiresAt);
   CREATE INDEX IF NOT EXISTS pair_session ON identity_pairs(sessionHash);
+  CREATE TABLE IF NOT EXISTS pair_scans (
+    ticketHash TEXT NOT NULL REFERENCES identity_pairs(ticketHash) ON DELETE CASCADE,
+    memberId TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    PRIMARY KEY (ticketHash,memberId)
+  );
+  CREATE INDEX IF NOT EXISTS scan_member ON pair_scans(memberId);
 `
 
 export function revokePairs(sql, memberId) {
-  sql.run('DELETE FROM identity_pairs WHERE memberId=?', memberId)
+  sql.run(
+    `DELETE FROM identity_pairs WHERE memberId=? OR (status='pending' AND
+       ticketHash IN (SELECT ticketHash FROM pair_scans WHERE memberId=?))`,
+    memberId,
+    memberId,
+  )
 }
 
 // The four digits are only for visual comparison. Neither side can redeem them.
@@ -91,6 +102,8 @@ export function handlePair(sql, input, session, now) {
   check(row, '二维码已失效，请刷新后重新扫码', 410)
   if (op === 'pairInspect') {
     const { secretHash, device, expiresAt, status } = row
+    if (status === 'pending')
+      sql.run('INSERT OR IGNORE INTO pair_scans(ticketHash,memberId) VALUES(?,?)', ticketHash, session.me.id)
     return { pin: pinFor(secretHash), device, expiresAt, status }
   }
   check(typeof approve === 'boolean', '请选择是否允许登录')

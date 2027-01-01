@@ -1,6 +1,6 @@
 # 参与 DN营里见 · 杭州创营 OPC 社区开发
 
-这里的成员在杭州创营生活、办公或阶段性停留。项目希望解决三个日常问题——今天能参加什么活动、在哪里与感兴趣的人交流、怎样展示自己的产品和服务。手机和桌面网页承载社区内容、管理和 Agent 授权。微信小程序只负责入驻申请、查询进度、微信登录与绑定、网页登录确认、隐私与注销。两者共用成员账号，服务端分别限制会话权限。
+这里的成员在杭州创营生活、办公或阶段性停留。项目希望解决三个日常问题——今天能参加什么活动、在哪里与感兴趣的人交流、怎样展示自己的产品和服务。手机和桌面网页支持入驻、独立登录、账号恢复、社区内容、管理和 Agent 授权。旧小程序保留身份接口供原成员过渡，服务端分别限制会话权限。
 
 第一次参与，建议先在网页用两个虚构成员走一遍「发起活动 → 报名入群 → 发送消息 → 退出」。本地运行不需要社区邀请码、微信正式 AppID 或云账号。
 
@@ -30,11 +30,11 @@ npm start
 
 打开 [本地社区](http://127.0.0.1:37861/)，首次启动会生成虚构数据。保持服务终端运行，按 Ctrl+C 停止。修改前端时在第二个终端进入项目目录，执行 `npm run dev`，访问终端打印的开发地址。修改服务端后重启 `npm start`。
 
-微信开发者工具导入 `dist/build/mp-weixin`，选择测试号和「不使用云服务」。本机演示可查看身份首页和协议页。现场入驻与网页登录需使用[共享版联调配置](#不用真实账号跑双端联调)。修改共享组件后运行 `npm run build:mp` 并在工具中重新编译。手机上的回环地址指向手机本身，真机联调需要单独配置 HTTPS 服务。
+如需验证旧小程序兼容性，在微信开发者工具导入 `dist/build/mp-weixin`，选择测试号和「不使用云服务」。本机演示可查看身份首页和协议页。现场入驻与网页登录需使用[共享版联调配置](#不用真实账号跑双端联调)。修改共享组件后运行 `npm run build:mp` 并在工具中重新编译。手机上的回环地址指向手机本身，真机联调需要单独配置 HTTPS 服务。
 
 ## 本机演练入驻和账号管理
 
-完成 `npm ci` 后运行 `npm run review:local`，在终端给出的本机地址选择「已有账号」，输入临时登录码。输入 `invite` 可在另一个浏览器会话试用首次入驻，输入 `host` 可切换到发起人，输入 `q` 结束并销毁演练数据。只使用虚构资料，账号注销请用新建的演练成员验证，详见[上线准备与审核演练](docs/prelaunch.md)。
+完成 `npm ci` 后运行 `npm run review:local`，在终端给出的本机地址选择「已有账号 → 一次性登录码」，输入临时登录码。输入 `invite` 可在另一个浏览器会话试用首次入驻，输入 `host` 可切换到发起人，输入 `q` 结束并销毁演练数据。只使用虚构资料，账号注销请用新建的演练成员验证，详见[上线准备与本机演练](docs/prelaunch.md)。
 
 ## 用两个人验收消息系统
 
@@ -76,14 +76,16 @@ npm start
 
 ## 选择测试
 
-当前回归以 [package.json](package.json) 的脚本为准。旧版微信社区端到端脚本仅适用于历史版本。0.9.4 在网页验收社区业务，在小程序验收入驻、登录和账号管理。
+当前回归以 [package.json](package.json) 的脚本为准。旧版微信社区端到端脚本仅适用于历史版本。在网页验收入驻、登录、账号管理和社区业务，在小程序验证老成员过渡和身份权限。
 
 | 改动范围 | 在项目根目录运行 |
 | --- | --- |
 | 基础检查 | `npm run check`、`npm test` |
 | 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`、`npm run test:cross`，验收入驻、登录、权限隔离和网页同步 |
 | 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs tests/chat-delivery.test.mjs tests/chat-upgrade.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
-| [小程序独立测试社区](docs/trial-access.md) | 完成下方构建后运行 `npm run test:mp:shared`，使用临时凭据验证隔离身份和 Worker |
+| 独立网页登录 | 构建共享网页后运行 `npm run test:web-account`，检查登录、找回和设备管理 |
+| 管理员任免 | 构建共享网页后运行 `npm run test:staff`，检查负责人权限、任免和跨设备更新 |
+| 旧小程序兼容性 | 完成下方构建后运行 `npm run test:mp:shared`，检查身份页和所需资源 |
 | 账号与隐私 | `node --test tests/account-closure.test.mjs tests/policy-consent.test.mjs`。共享版构建后运行 `npm run test:prelaunch` |
 | 帖子编辑 | 完成 `npm run build:web`、`npm run build:shared` 后运行 `npm run test:post-edit`，检查原作者权限、版本冲突和草稿保留 |
 | 社区话题和媒体 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。构建本地与共享网页后运行 `npm run test:topics`、`npm run test:media` 和 `npm run test:photos` |
@@ -94,7 +96,7 @@ npm start
 | 本地微信包 | `npm run build:mp` 后运行 `npm run test:mp` |
 | 共享网页 | `npm run build:shared` 后运行 `npm run test:shared` 和 `npm run test:mobile` |
 | 网页跨版本访问 | 运行 `npm run build:shared` 后执行 `npm run test:recovery`。覆盖页面资源失效、断网、重复刷新保护和未保存的草稿。旧文件保留方式见[共享版维护说明](docs/shared.md#网页跨版本访问) |
-| Agent 授权 | 完成下方两项共享版构建后运行 `npm run test:agent`，使用本机临时成员验证网页授权、暂停、换发、编辑和试用账号隔离。详见[接入指南](docs/agent.md) |
+| Agent 授权 | 完成下方两项共享版构建后运行 `npm run test:agent`，使用本机临时成员验证网页授权、暂停、换发、编辑和小程序会话隔离。详见[接入指南](docs/agent.md) |
 
 ### 不用真实账号跑双端联调
 
@@ -106,6 +108,8 @@ $env:DN_MP_API_ORIGIN = 'https://community.example.invalid/dn-community'
 $env:DN_WEB_ORIGIN = 'https://web.example.invalid'
 $env:DN_MP_HTTPS_ONLY = '1'
 npm run build:shared
+npm run test:web-account
+npm run test:staff
 npm run build:mp:shared
 npm run test:mp:shared
 npm run test:identity
@@ -113,7 +117,7 @@ npm run test:cross
 npm run test:mobile
 ```
 
-`test:mp:shared` 检查微信包内只有三个身份页面和所需资源，并测试隔离体验身份。在有合法域名的独立测试环境中复核时，用普通成员账号在手机网页「已有账号」粘贴小程序生成的一次性登录码，在电脑网页选择「扫码登录」，本人使用小程序扫码并核对设备与 4 位数字。对旧网页会话，分别验证「确认本人并登录」和「退出并切换账号」。微信原生扫码、剪贴板和授权提示需另用真机测试。
+`test:mp:shared` 检查微信包内只有三个身份页面和所需资源。复核过渡流程时，用旧小程序生成登录码，在手机网页「已有账号 → 一次性登录码」输入，确认成员编号未变。设置登录名和密码后，在电脑网页分别验证密码登录和手机扫码后在网页确认登录。对旧网页会话，分别验证「确认本人并登录」和「退出并切换账号」。微信原生扫码、剪贴板和授权提示需另用真机测试。
 
 完成后关闭这个终端。测试使用 Chrome、本机临时 Worker 和编译后的小程序模块。剪贴板和微信接口由测试模拟。微信身份测试会在临时 Worker 内生成模拟密钥，请勿填入真实 AppSecret。只运行 `npm test` 不会执行这些联调脚本。请勿将测试产物上传到正式环境。
 

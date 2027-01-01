@@ -638,7 +638,9 @@ function request(path: string, data?: Record<string, unknown>, identity?: { curr
   const exchange =
     isShared.value &&
     path === 'login' &&
-    (!identity || ['pairPoll', 'venueJoin', 'venuePoll', 'wxLogin'].includes(String(data?.op)))
+    (!identity ||
+      data?.type === 'webAccount' ||
+      ['pairPoll', 'venueJoin', 'venuePoll', 'wxLogin'].includes(String(data?.op)))
   const generation = epoch
   const before = exchange ? withdrawal() : 0
   const send = () => {
@@ -725,7 +727,13 @@ function sendRequest(
         if (generation !== epoch || (identity?.current && !identity.current())) {
           // A late QR approval still creates a session. Revoke only the
           // unused, newly issued credential. Venue deliveries may be retried.
-          if (path === 'login' && (data?.op === 'pairPoll' || data?.op === 'wxLogin' || legacyExchange))
+          if (
+            path === 'login' &&
+            (data?.op === 'pairPoll' ||
+              data?.op === 'wxLogin' ||
+              data?.type === 'webAccount' ||
+              legacyExchange)
+          )
             return rejectStaleLogin((res.data as Result)?.token)
           reject(new Error('当前身份已切换'))
           return
@@ -802,6 +810,7 @@ function sendRequest(
           try {
             uni.setStorageSync(SESSION, result.token)
           } catch {
+            if (data?.type === 'webAccount') return rejectStaleLogin(result.token)
             reject(new Error('无法保存账号，请检查本机存储空间后重试'))
             return
           }
@@ -934,6 +943,29 @@ export async function login(params: Record<string, unknown>, report?: (message: 
   }
 }
 // #ifdef H5
+// Keep passwords and recovery codes out of snapshots, browser storage and URLs.
+export async function webAccountRpc(op: string, data: Record<string, string>): Promise<unknown> {
+  if (!isShared.value || syncBrowserSession()) throw new Error('请刷新页面后重试')
+  const guest = op === 'signIn' || op === 'recover'
+  if (guest && (manualLogin || token || phase.value !== 'login'))
+    throw new Error('登录状态已变化，请刷新后重试')
+  if (!guest && (!token || !state.me.active)) throw new Error('请先登录社区')
+  const current = loginGuard()
+  if (guest) manualLogin = true
+  try {
+    const result = await request(guest ? 'login' : 'action', { type: 'webAccount', op, ...data }, { current })
+    if (guest) {
+      if (!result.token || !result.state?.me?.active) throw new Error('登录失败，请重试')
+      return
+    }
+    if (!current()) throw new Error('身份已更改，请重试')
+    if (op === 'setup') state.me.webLoginSet = true
+    return result
+  } finally {
+    if (guest) manualLogin = false
+  }
+}
+
 function syncBrowserSession() {
   if (!isShared.value || typeof window === 'undefined') return false
   const next = String(uni.getStorageSync(SESSION) || '')
