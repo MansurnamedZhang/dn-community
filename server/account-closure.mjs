@@ -67,6 +67,7 @@ function revokeAccess(sql, id) {
   sql.run('DELETE FROM invites WHERE memberId=?', id)
   sql.run('DELETE FROM access_codes WHERE memberId=?', id)
   sql.run('DELETE FROM agent_keys WHERE userId=?', id)
+  sql.run('DELETE FROM agent_history WHERE userId=?', id)
   sql.run('DELETE FROM member_badges WHERE memberId=?', id)
 }
 

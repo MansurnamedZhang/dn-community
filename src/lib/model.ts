@@ -332,6 +332,7 @@ export interface Snapshot {
   topicTools?: boolean
   videoPosts?: boolean
   postEditing?: boolean
+  agentAccess?: boolean
   blockedIds: string[]
   unavailableDirectIds: string[]
   chatReports: ChatReport[]

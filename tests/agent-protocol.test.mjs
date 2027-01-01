@@ -74,6 +74,39 @@ test('令牌只可发现和执行已授权的工具，agent_info 也由上层认
   assert.equal(info.body.result.structuredContent.name, 'agent_info')
 })
 
+test('只有读取和编辑同时获准才可发现和调用 edit_post，上传权限不扩展编辑字段', () => {
+  const tools = (scopes) => mcpCall(request('tools/list'), scopes, never).body.result.tools
+  const input = { entryId: 'post', version: 0, title: '' }
+  for (const scopes of [['posts:edit'], ['posts:read', 'posts:create', 'images:upload']]) {
+    assert.ok(!tools(scopes).some((tool) => tool.name === 'edit_post'))
+    assert.equal(mcpCall(call('edit_post', input), scopes, never).body.error.code, -32602)
+  }
+  const granted = ['posts:read', 'posts:edit']
+  const edit = tools(granted).find((tool) => tool.name === 'edit_post')
+  assert.equal(edit.annotations.readOnlyHint, false)
+  assert.deepEqual(edit.inputSchema.required, ['entryId', 'version'])
+  assert.deepEqual(
+    edit.inputSchema.anyOf,
+    ['title', 'body', 'category'].map((key) => ({ required: [key] })),
+  )
+  assert.ok(!Object.hasOwn(edit.inputSchema.properties.category, 'default'))
+  const response = mcpCall(call('edit_post', input), granted, (_, args) => args)
+  assert.deepEqual(response.body.result.structuredContent, input)
+  for (const args of [
+    { entryId: 'post', version: 0, dryRun: true },
+    { entryId: 'post', body: '缺版本' },
+    ...[-1, '0', null, 0.5, Number.MAX_SAFE_INTEGER + 1].map((version) => ({ ...input, version })),
+    { ...input, body: ' ' },
+    { ...input, category: '未知分类' },
+    { ...input, images: ['data:image/png;base64,AAAA'] },
+    { ...input, video: null },
+    { ...input, kind: 'note' },
+    { ...input, topicType: 'help' },
+  ]) {
+    assert.equal(mcpCall(call('edit_post', args), all, never).body.result.isError, true)
+  }
+})
+
 test('上传权限只扩展已授权的发布工具，交替查询不会污染其他令牌的 schema', () => {
   const tools = (scopes) => mcpCall(request('tools/list'), scopes, never).body.result.tools
   const withImages = (scopes) =>
@@ -112,6 +145,29 @@ test('上传权限只扩展已授权的发布工具，交替查询不会污染�
     mcpCall(call('comment', { entryId: 'x', body: '图', images: [image] }), all, never).body.result.isError,
     true,
   )
+})
+
+test('预览令牌的写入工具要求 dryRun=true，不改变读取工具和普通令牌的参数', () => {
+  const scopes = all.filter((scope) => scope !== 'images:upload')
+  const tools = (previewOnly) =>
+    mcpCall(request('tools/list'), scopes, never, { previewOnly }).body.result.tools
+  const regular = structuredClone(tools(false))
+  const preview = tools(true)
+  assert.deepEqual(
+    preview.map((tool) => tool.name),
+    regular.map((tool) => tool.name),
+  )
+  for (const [index, tool] of preview.entries()) {
+    if (tool.annotations.readOnlyHint) {
+      assert.deepEqual(tool, regular[index])
+      continue
+    }
+    assert.match(tool.description, /dryRun=true/)
+    assert.ok(tool.inputSchema.required.includes('dryRun'))
+    assert.deepEqual(tool.inputSchema.properties.dryRun, { type: 'boolean', const: true })
+    assert.equal(tool.inputSchema.properties.images, undefined)
+  }
+  assert.deepEqual(tools(false), regular)
 })
 
 test('工具只调用一次，原样转交预览和幂等参数，结构化数据与文本一致', () => {
@@ -179,14 +235,14 @@ test('业务错误可读，服务端错误隐藏细节，未知异常原样交�
   )
 })
 
-test('OpenAPI 使用独立 Bearer 鉴权，十个操作与 MCP 输入一致，路径参数不进入请求体', () => {
+test('OpenAPI 使用独立 Bearer 鉴权，十一个操作与 MCP 输入一致，路径参数不进入请求体', () => {
   const spec = openapi('https://example.org/')
   assert.equal(spec.openapi, '3.1.0')
   assert.equal(spec.servers[0].url, 'https://example.org/api/agent/v1')
   assert.deepEqual(spec.security, [{ agentToken: [] }])
   assert.deepEqual(spec.components.securitySchemes.agentToken, { type: 'http', scheme: 'bearer' })
   const tools = mcpCall(request('tools/list'), all, never).body.result.tools
-  assert.equal(tools.length, 10)
+  assert.equal(tools.length, 11)
   for (const { path, method, name, inputSchema } of operations) {
     const op = spec.paths[path][method.toLowerCase()]
     assert.equal(op.operationId, name)
@@ -225,4 +281,21 @@ test('OpenAPI 使用独立 Bearer 鉴权，十个操作与 MCP 输入一致，�
   assert.equal(create.properties.capacity.default, 12)
   assert.equal(create.properties.category.default, '兴趣生活')
   assert.deepEqual(create.required, ['title', 'startsAt', 'location'])
+  const edit = spec.paths['/posts/{entryId}/edit'].post
+  assert.match(edit.description, /posts:read.*posts:edit/)
+  const input = edit.requestBody.content['application/json'].schema
+  assert.deepEqual(input.required, ['version'])
+  assert.deepEqual(input.anyOf, tools.find((tool) => tool.name === 'edit_post').inputSchema.anyOf)
+  const result = (op) => op.responses[200].content['application/json'].schema.properties
+  assert.equal(result(spec.paths['/me'].get).previewOnly.type, 'boolean')
+  assert.equal(result(edit).preview.properties.body.type, 'string')
+  assert.equal(result(edit).body, undefined)
+  assert.deepEqual(result(edit).version, input.properties.version)
+  for (const schema of [
+    result(spec.paths['/posts'].get).items.items.properties,
+    result(spec.paths['/posts/{entryId}'].get),
+  ]) {
+    assert.equal(schema.mine.type, 'boolean')
+    assert.deepEqual(schema.version, input.properties.version)
+  }
 })

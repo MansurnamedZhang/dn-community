@@ -27,6 +27,12 @@
     { "path": "pages/admin", "style": { "navigationBarTitleText": "社区管理" } }
   ],
   "subPackages": [
+    {
+      "root": "agents",
+      "pages": [
+        { "path": "access", "style": { "navigationBarTitleText": "Agent 授权", "navigationBarBackgroundColor": "#ffffff" } }
+      ]
+    },
     // #ifdef MP-WEIXIN
     {
       "root": "poster",

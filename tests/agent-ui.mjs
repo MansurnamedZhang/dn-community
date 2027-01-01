@@ -19,9 +19,25 @@ async function register(mobile, code, name, fault = {}) {
     serviceWorkers: 'block',
   })
   // Keep a single handler through reloads, including the simulated lost response.
+  // Use a private clipboard for this context. Never touch the developer's system clipboard.
+  await context.addInitScript(() => {
+    let content = ''
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text) => {
+          content = text
+        },
+        readText: async () => content,
+      },
+    })
+  })
   await context.route('**/*', async (route) => {
     const request = route.request()
     if (new URL(request.url()).origin !== site.origin) return route.abort()
+    if (fault.limitRotation && request.url() === keysUrl && request.postDataJSON()?.action === 'rotate') {
+      fault.limitRotation = false
+      return route.fulfill({ status: 429, json: { error: '请稍后重试' } })
+    }
     if (fault.dropGrant && request.url() === keysUrl && request.postDataJSON()?.action === 'create') {
       fault.dropGrant = false
       const response = await route.fetch({ maxRedirects: 0 })
@@ -76,7 +92,8 @@ async function action(page, selector, action) {
   ])
   assert.equal(response.status(), 200)
   const data = await response.json()
-  if (action !== 'create') assert.ok(!('token' in data) && !JSON.stringify(data).includes('dn_agent_'))
+  if (action !== 'create' && action !== 'rotate')
+    assert.ok(!('token' in data) && !JSON.stringify(data).includes('dn_agent_'))
   return data
 }
 
@@ -92,7 +109,7 @@ async function checkSecret(page, visible = false) {
   assert.ok(
     await page.evaluate((visible) => {
       const surfaces = [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
-      if (!visible) surfaces.push(document.body.innerHTML)
+      surfaces.push(document.body.innerHTML)
       return surfaces.every((value) => !value.includes('dn_agent_'))
     }, visible),
   )
@@ -158,14 +175,16 @@ async function exercise(page, layout, days) {
   const name = '社区活动助手'
   await account(page)
   assert.equal((await action(page, '.agent-open', 'list')).keys.length, 0)
-  await page.locator('.agent-refresh:not([disabled])').waitFor()
+  await page.locator('.agent-new:not([disabled])').click()
   const selected = () =>
     page
       .locator('.agent-scope[aria-pressed="true"]')
       .evaluateAll((nodes) => nodes.map((node) => node.dataset.scope))
-  assert.equal(await page.locator('.agent-scope').count(), 7)
+  assert.equal(await page.locator('.agent-scope').count(), 8)
+  assert.deepEqual(await selected(), ['events:read', 'posts:read'])
+  assert.equal(await page.locator('.agent-days[aria-pressed="true"]').getAttribute('data-days'), '30')
+  await page.locator('.preset').nth(1).click()
   assert.deepEqual(await selected(), defaults)
-  assert.equal(await page.locator('.agent-days').inputValue(), '30')
   assert.equal(await page.locator('.agent-create[disabled]').count(), 1)
   await page.locator('.agent-name input').fill('🍀'.repeat(32))
   await page.locator('.agent-create:not([disabled])').waitFor()
@@ -173,7 +192,7 @@ async function exercise(page, layout, days) {
   await page.locator('.agent-name input').fill('A'.repeat(33))
   await page.locator('.agent-create[disabled]').waitFor()
   await page.locator('.agent-name input').fill(name)
-  await page.locator('.agent-days').selectOption(String(days))
+  await page.locator(`.agent-days[data-days="${days}"]`).click()
   stage = layout + ' image permission and publishing destinations'
   const scope = (id) => page.locator(`.agent-scope[data-scope="${id}"]`)
   const images = scope('images:upload')
@@ -205,32 +224,23 @@ async function exercise(page, layout, days) {
     expected.push('posts:create', 'images:upload')
   }
   assert.deepEqual(await selected(), expected)
-  stage = layout + ' connection guide and layout'
-  await page.locator('.agent-guide').click()
-  const endpoints = await page.locator('.agent-endpoint code').allTextContents()
-  assert.deepEqual(
-    endpoints,
-    ['/mcp', '/v1', '/v1/openapi.json'].map((path) => site.origin + '/api/agent' + path),
-  )
-  assert.ok(
-    (await page.locator('.instructions').innerText()).includes('bearer_token_env_var = "DN_COMMUNITY_TOKEN"'),
-  )
-  const guide = await page.locator('.image-guide').innerText()
-  for (const part of ['create_event', 'create_post', 'images', '3 张', '1.5 MiB', 'data:image/png;base64,'])
-    assert.ok(guide.includes(part))
+  stage = layout + ' responsive grant form'
   await checkWidth(page)
-  // Capture only the form, before any Agent credential exists.
-  await page.locator('.agent-guide').click()
   await page.locator('.agent-access .button-hover').first().waitFor({ state: 'detached' })
   await checkSecret(page)
-  await page.locator('.agent-access').screenshot({ path: '.qa/agent-ui-' + layout + '.png' })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.screenshot({ path: '.qa/agent-ui-' + layout + '.png', fullPage: true })
   stage = layout + ' grant'
   const { keys, token } = await action(page, '.agent-create', 'create')
   assert.equal(keys.length, 1)
   assert.equal(keys[0].name, name)
   assert.deepEqual(keys[0].scopes, expected)
   assert.equal(keys[0].expiresAt - keys[0].createdAt, days * 86400000)
-  assert.ok(token && (await page.locator('.agent-token').innerText()).trim() === token)
+  assert.ok(token && !(await page.locator('.agent-token').innerText()).includes(token))
+  await page.locator('.agent-copy').click()
+  await page.locator('.agent-copy').filter({ hasText: '已复制' }).waitFor()
+  assert.ok(await page.evaluate(async (token) => (await navigator.clipboard.readText()) === token, token))
+  await page.evaluate(() => navigator.clipboard.writeText(''))
   await checkSecret(page, true)
   await checkWidth(page)
   assert.equal((await me(token)).status, 200)
@@ -238,30 +248,134 @@ async function exercise(page, layout, days) {
   await page.locator('.agent-hide').click()
   await checkSecret(page)
   if (layout === 'desktop') await publishSamples(token)
-  assert.deepEqual(await selected(), defaults)
   const refreshed = await action(page, '.agent-refresh', 'list')
   assert.ok(refreshed.keys[0].lastUsedAt)
   assert.deepEqual(refreshed.keys[0].scopes, expected)
   await page.locator('.agent-refresh:not([disabled])').waitFor()
   assert.ok(!(await page.locator('.agent-key').innerText()).includes('暂无记录'))
   await checkSecret(page)
+  stage = layout + ' reload and reconnect'
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await account(page)
-  await action(page, '.agent-open', 'list')
   await page.locator('.agent-key').filter({ hasText: name }).waitFor()
   assert.equal(
     (await page.locator('.agent-key .granted-scopes').innerText()).includes('上传图片'),
     expected.includes('images:upload'),
   )
-  assert.match(await page.locator('.agent-renew').innerText(), /换用新令牌.*撤销旧授权/)
   await checkSecret(page)
   await checkWidth(page)
+  await page.screenshot({ path: '.qa/agent-list-' + layout + '.png', fullPage: true })
+  stage = layout + ' guide'
+  await page.locator('.agent-guide').click()
+  const endpoints = await page.locator('.agent-endpoint .address').allTextContents()
+  assert.deepEqual(
+    endpoints,
+    ['/mcp', '/v1', '/v1/openapi.json'].map((path) => site.origin + '/api/agent' + path),
+  )
+  const instructions = await page.locator('.instructions').innerText()
+  for (const part of [
+    'bearer_token_env_var = "DN_COMMUNITY_TOKEN"',
+    'edit_post',
+    'version',
+    'create_event',
+    'create_post',
+    'images',
+    '3 张',
+    '1.5 MiB',
+    'data:image/png;base64,',
+  ])
+    assert.ok(instructions.includes(part))
+  await checkWidth(page)
+  await page.locator('.agent-list').click()
+  stage = layout + ' permission changes'
+  await page.locator('.agent-edit').click()
+  await scope('events:rsvp').click()
+  await page.locator('.agent-preview').click()
+  const reduced = await action(page, '.agent-create', 'update')
+  assert.ok(reduced.keys[0].previewOnly && !reduced.keys[0].scopes.includes('events:rsvp'))
+  // The live tool must honor a preview-only change immediately, even with the old token.
+  const sample = {
+    title: '预览限制验证',
+    location: '测试场地',
+    startsAt: new Date(Date.now() + 86400000).toISOString(),
+  }
+  const tryEvent = (body) =>
+    fetch(site.origin + '/api/agent/v1/events', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'error',
+    })
+  const preview = await tryEvent({ ...sample, dryRun: true })
+  assert.equal(preview.status, 200)
+  assert.equal((await preview.json()).dryRun, true)
+  assert.equal((await tryEvent(sample)).status, 403)
+
+  assert.equal((await me(token)).status, 200)
+  await action(page, '.agent-pause', 'pause')
+  assert.equal((await me(token)).status, 401)
+  await page.locator('.agent-resume').click()
+  await action(page, '.uni-modal__btn_primary', 'resume')
+  assert.equal((await me(token)).status, 200)
+  await page.locator('.agent-edit').click()
+  await scope('posts:edit').click()
+  assert.ok((await selected()).includes('posts:read'))
+  await scope('posts:read').click()
+  assert.ok(!(await selected()).includes('posts:edit'))
+  await scope('posts:edit').click()
+  await page.locator('.agent-live').click()
+  await page.locator('.agent-access .button-hover').first().waitFor({ state: 'detached' })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await checkSecret(page)
+  await checkWidth(page)
+  await page.getByText('已恢复', { exact: true }).waitFor({ state: 'hidden' })
+  if (layout === 'mobile') {
+    const prior = page.viewportSize()
+    await page.setViewportSize({ width: 320, height: 675 })
+    await checkWidth(page)
+    await page.setViewportSize(prior)
+  }
+  await page.screenshot({ path: '.qa/agent-edit-' + layout + '.png', fullPage: true })
+  await page.locator('.agent-create').click()
+  await page.locator('.uni-modal__btn_default').click()
+  assert.equal((await me(token)).status, 200)
+  await page.locator('.agent-create').click()
+  const replacement = await action(page, '.uni-modal__btn_primary', 'rotate')
+  await checkSecret(page, true)
+  assert.ok(replacement.keys[0].scopes.includes('posts:edit') && !replacement.keys[0].previewOnly)
+  assert.equal((await me(token)).status, 401)
+  assert.equal((await me(replacement.token)).status, 200)
+  stage = layout + ' clipboard unavailable'
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw new Error('blocked')
+    }
+  })
+  await page.locator('.agent-copy').click()
+  await page.locator('.agent-manual').waitFor()
+  await checkSecret(page, true)
+  let manual = false
+  page.once('dialog', async (dialog) => {
+    manual = dialog.type() === 'prompt' && dialog.defaultValue() === replacement.token
+    await dialog.accept(dialog.defaultValue())
+  })
+  await page.locator('.agent-manual').click()
+  await page.locator('.agent-manual').waitFor({ state: 'detached' })
+  assert.ok(manual)
+  await checkSecret(page, true)
+  await page.locator('.agent-hide').click()
+  await page.locator('.agent-history').click()
+  await page.locator('.log-item').first().waitFor()
+  const log = await page.locator('.log-action').allTextContents()
+  assert.deepEqual(log.slice(0, 4), ['换发令牌', '恢复授权', '暂停授权', '调整授权'])
+  await checkSecret(page)
+  await page.locator('.agent-list').click()
   stage = layout + ' revoke'
   await page.locator('.agent-revoke').click()
   const revoked = await action(page, '.uni-modal__btn_primary', 'revoke')
   assert.equal(revoked.keys.length, 0)
   await page.locator('.agent-key').waitFor({ state: 'detached' })
   assert.equal((await me(token)).status, 401)
+  assert.equal((await me(replacement.token)).status, 401)
   assert.equal(errors, 0)
   console.log(
     'PASS',
@@ -274,6 +388,7 @@ async function exercise(page, layout, days) {
 async function lostResponse(page, fault) {
   stage = 'interrupted grant and reload'
   const name = '临时活动助手'
+  await page.locator('.agent-new').click()
   await page.locator('.agent-name input').fill(name)
   fault.dropGrant = true
   await page.locator('.agent-create').click()
@@ -281,16 +396,25 @@ async function lostResponse(page, fault) {
   assert.ok(fault.issued)
   await checkSecret(page)
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await account(page)
-  const listing = await action(page, '.agent-open', 'list')
+  await page.locator('.agent-key .error').waitFor()
+  const listing = await action(page, '.agent-refresh', 'list')
   assert.equal(listing.keys.length, 1)
   assert.equal(listing.issuedId, listing.keys[0].id)
   await page.locator('.agent-key .error').waitFor()
-  await page.locator('.agent-name input').fill(name)
-  await page.locator('.agent-create[disabled]').waitFor()
+  await page.locator('.agent-new[disabled]').waitFor()
+  stage = 'lost grant plus rate-limited rotation'
+  fault.limitRotation = true
+  await page.locator('.agent-rotate').click()
+  await page.locator('.agent-create').click()
+  await page.locator('.uni-modal__btn_primary').click()
+  await page.locator('.summary .error').waitFor()
+  assert.ok(!fault.limitRotation)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator('.agent-key .error').waitFor()
+  await page.locator('.agent-new[disabled]').waitFor()
   await page.locator('.agent-revoke').click()
   await action(page, '.uni-modal__btn_primary', 'revoke')
-  await page.locator('.agent-create:not([disabled])').waitFor()
+  await page.locator('.agent-new:not([disabled])').waitFor()
   await checkSecret(page)
   assert.equal(errors, 0)
   console.log('PASS lost grant response, reload, duplicate prevention and scoped revocation')
@@ -307,6 +431,9 @@ try {
   const desktop = await register(false, site.code, '社区测试员')
   await exercise(desktop, 'desktop', 7)
   stage = 'mobile registration'
+  await desktop.goto(site.origin, { waitUntil: 'domcontentloaded' })
+  await desktop.locator('.sync-state.live').waitFor()
+  await account(desktop)
   await desktop.locator('.management').click()
   await desktop.getByText('生成邀请码', { exact: true }).click()
   const invite = (await desktop.locator('.invitation .code').innerText()).trim()

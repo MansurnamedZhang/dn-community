@@ -11,7 +11,7 @@ import { dueReminders } from '../server/reminders.mjs'
 import { sweepAdmissions } from '../server/event-program.mjs'
 import { database } from './sql.mjs'
 import { checkSource } from './source.mjs'
-import { handleAgent } from './agent.mjs'
+import { handleAgent, memberAgentKeys } from './agent.mjs'
 import { chatRequest, chatAudience } from '../server/chat.mjs'
 import { identityAction } from '../server/identity.mjs'
 import { enabled as wechatEnabled, wechatIdentity } from './wechat-login.mjs'
@@ -225,11 +225,20 @@ export class CommunityHub extends DurableObject {
         }
         // Do not link personal credentials or mint other ways into this shared test account.
         check(
-          !['deviceCode', 'invite'].includes(data.type) &&
+          !['deviceCode', 'invite', 'agentKeys'].includes(data.type) &&
             (data.type !== 'identity' || data.op === 'profile'),
           '测试账号仅支持在小程序使用专用登录码，不可绑定个人身份或签发其他凭证',
           403,
         )
+      }
+      if (data.type === 'agentKeys') {
+        check(
+          actor && !this.isTrial && !url.search && request.headers.get('X-DN-Client') === 'weixin',
+          '不支持此授权入口',
+          403,
+        )
+        const { type, ...input } = data
+        return json(memberAgentKeys(request, this, auth, input))
       }
       if (data.type === 'identity') {
         const { op } = data
@@ -327,6 +336,7 @@ export class CommunityHub extends DurableObject {
     }
   }
   snapshot(result, request, changed = false) {
+    result.state.agentAccess = !this.isTrial
     if (classicAvatars(request)) {
       for (const member of [result.state.me, ...result.state.members]) {
         if (member.avatar > 10) member.avatar = 1

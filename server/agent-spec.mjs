@@ -5,6 +5,13 @@ const category = (value) => ({ type: 'string', enum: [...categories], default: v
 const entryId = string(80, '活动或帖子的编号')
 const title = string(60, '标题')
 const body = string(2000, '正文')
+const postVersion = {
+  type: 'integer',
+  minimum: 0,
+  maximum: Number.MAX_SAFE_INTEGER,
+  description: '帖子正文版本，初始为 0。编辑前请从 get_post 或 list_posts 获取最新版本。',
+}
+const postChanges = { title, body, category: { type: 'string', enum: [...categories] } }
 export const imageScope = 'images:upload'
 const images = {
   type: 'array',
@@ -44,6 +51,9 @@ function operation(name, scope, method, path, description, properties = {}, requ
     inputSchema.if = { properties: { kind: { const: 'topic' } } }
     inputSchema.then = { required: ['title'] }
   }
+  if (name === 'edit_post') {
+    inputSchema.anyOf = Object.keys(postChanges).map((key) => ({ required: [key] }))
+  }
   return { name, scope, method, path, description, inputSchema }
 }
 
@@ -62,8 +72,23 @@ export const operations = [
     { entryId },
     ['entryId'],
   ),
-  operation('list_posts', 'posts:read', 'GET', '/posts', '查找社区话题和动态。', filters),
-  operation('get_post', 'posts:read', 'GET', '/posts/{entryId}', '查看帖子详情。', { entryId }, ['entryId']),
+  operation(
+    'list_posts',
+    'posts:read',
+    'GET',
+    '/posts',
+    '查找话题和动态，含本人标记 mine 和正文版本 version。',
+    filters,
+  ),
+  operation(
+    'get_post',
+    'posts:read',
+    'GET',
+    '/posts/{entryId}',
+    '查看帖子详情，含本人标记 mine 和正文版本 version。',
+    { entryId },
+    ['entryId'],
+  ),
   operation(
     'create_event',
     'events:create',
@@ -96,6 +121,15 @@ export const operations = [
       category: category('日常闲聊'),
     },
     ['body'],
+  ),
+  operation(
+    'edit_post',
+    'posts:edit',
+    'POST',
+    '/posts/{entryId}/edit',
+    '仅可编辑本人发布的话题和动态。请先读取帖子并核对 mine 和 version。至少提供 title、body、category 中的一项，动态可用空字符串清空标题。省略的字段以及原图片、视频、话题用途和进度均保留。版本冲突时请重新读取并核对。',
+    { entryId, version: postVersion, ...postChanges },
+    ['entryId', 'version'],
   ),
   operation(
     'comment',
@@ -134,6 +168,15 @@ export const operations = [
   ),
 ]
 
+function requiredScopes({ name, scope }) {
+  if (!scope) return []
+  return name === 'edit_post' ? ['posts:read', scope] : [scope]
+}
+
+export function canUseOperation(scopes, operation) {
+  return requiredScopes(operation).every((scope) => scopes.includes(scope))
+}
+
 // Upload is an additional grant on a particular publication, never a standalone tool.
 export function canUploadImages(scopes, operation) {
   if (!scopes.includes(imageScope)) return false
@@ -155,6 +198,7 @@ function resultSchema(name, method) {
       name: text,
       agent: text,
       scopes: array(text),
+      previewOnly: { type: 'boolean', description: '仅限预览的令牌返回 true，写入时须传 dryRun=true。' },
       expiresAt: { type: 'integer', description: '令牌过期时间，Unix 毫秒时间戳。' },
     })
   }
@@ -170,11 +214,13 @@ function resultSchema(name, method) {
         capacity: integer,
       },
       create_post: { kind: text, title, category: text },
+      edit_post: { kind: text, title, category: text, version: postVersion },
       comment: { commentId: text },
       join_event: { joined: flag },
       leave_event: { joined: flag },
     }[name]
     let preview = { entryId, ...summary }
+    if (name === 'edit_post') preview.body = body
     if (name === 'comment') preview = { entryId, body: text, replyTo: text }
     if (name.startsWith('create_')) {
       summary.imageCount = {
@@ -216,6 +262,9 @@ function resultSchema(name, method) {
       feeFen: { type: 'integer', minimum: 0, description: '每人报名费，单位为分。0 表示免费。' },
       joined: flag,
     })
+  } else {
+    entry.version = postVersion
+    entry.mine = { type: 'boolean', description: '是否由当前令牌所属成员发布。' }
   }
   if (name.startsWith('list_')) return object({ items: array(object({ ...entry, excerpt: text })) })
   const comment = object({
@@ -246,7 +295,9 @@ function httpOperation({ name, scope, method, path, description, inputSchema }) 
   }
   const op = {
     operationId: name,
-    description: scope ? description + ' 需要权限 ' + scope + '。' : description,
+    description: scope
+      ? description + ' 需要权限 ' + requiredScopes({ name, scope }).join(' 和 ') + '。'
+      : description,
     parameters,
     responses: {
       200: { description: '操作结果', content: json(resultSchema(name, method)) },
@@ -276,7 +327,7 @@ export function openapi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'DN营里见',
-      version: '1.1.0',
+      version: '1.2.0',
       description:
         '使用独立的智能体令牌。仅代表令牌所属成员操作。写入前可用 dryRun 预览，幂等键也可通过 Idempotency-Key 请求头提供。',
     },

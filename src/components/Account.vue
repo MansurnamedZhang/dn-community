@@ -20,20 +20,21 @@ import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
 import DeviceCode from '@/components/DeviceCode.vue'
 // #ifdef H5
-import { defineAsyncComponent } from 'vue'
 import InstallGuide from '@/components/InstallGuide.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { useDesktop } from '@/lib/webLayout'
 
-const AgentAccess =
-  import.meta.env.VITE_DN_MODE === 'shared'
-    ? defineAsyncComponent(() => import('@/components/web/AgentAccess.vue'))
-    : null
 const desktop = useDesktop()
 const icons = { event: 'calendar-days', topic: 'messages-square', note: 'image' }
 // #endif
 
 const emit = defineEmits<{ events: []; navigate: [page: string] }>()
+function openWithKey(event: KeyboardEvent) {
+  if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+    event.preventDefault()
+    go('/agents/access')
+  }
+}
 const listingCount = computed(
   () => state.listings.filter((e) => e.authorId === state.me.id && e.status === 'active').length,
 )
@@ -304,8 +305,22 @@ async function signOut() {
         </view>
       </view>
       <DeviceCode v-if="isShared" :key="state.me.id" />
+      <button
+        v-if="isShared && state.me.active && state.agentAccess"
+        class="panel row agent-open"
+        role="button"
+        tabindex="0"
+        @keydown="openWithKey"
+        @tap="go('/agents/access')"
+      >
+        <view class="agent-symbol"><DnIcon name="shield-check" color="green" :size="39" /></view>
+        <view class="agent-summary">
+          <view>Agent 授权</view>
+          <view class="agent-caption">连接 Codex、OpenBot，管理权限与使用记录</view>
+        </view>
+        <DnIcon name="chevron-right" color="muted" :size="32" />
+      </button>
       <!-- #ifdef H5 -->
-      <AgentAccess v-if="AgentAccess && isShared" :key="'agent-' + state.me.id" />
       <InstallGuide v-if="isShared" class="account-install" />
       <!-- #endif -->
     </view>
@@ -317,6 +332,29 @@ async function signOut() {
 </template>
 
 <style scoped>
+.agent-open {
+  width: 100%;
+  margin-top: 22rpx;
+  gap: 22rpx;
+  text-align: left;
+  color: #1c352c;
+}
+.agent-symbol {
+  border-radius: 24rpx;
+  padding: 16rpx;
+  background: #eaf5ee;
+}
+.agent-summary {
+  flex: 1;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.agent-caption {
+  font-weight: 400;
+  color: #64776e;
+  font-size: 24rpx;
+  margin-top: 5rpx;
+}
 .closed-receipt {
   margin: 14px 0;
   border-radius: 14px;

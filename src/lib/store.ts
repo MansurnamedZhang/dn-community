@@ -82,6 +82,7 @@ const empty = (): Snapshot => ({
   topicTools: false,
   videoPosts: false,
   postEditing: false,
+  agentAccess: false,
   blockedIds: [],
   unavailableDirectIds: [],
   chatReports: [],
@@ -117,7 +118,6 @@ export function loginGuard() {
   const before = withdrawal()
   return () => before === withdrawal() && String(uni.getStorageSync(SESSION) || '') === token
 }
-// #ifdef H5
 export interface AgentKey {
   id: string
   name: string
@@ -125,33 +125,86 @@ export interface AgentKey {
   createdAt: number
   expiresAt: number
   lastUsedAt: number | null
+  revision: number
+  paused: boolean
+  previewOnly: boolean
 }
 
-// Issued credentials only reach the initiating view, never the shared snapshot or storage.
+export interface AgentHistory {
+  keyId: string
+  name: string
+  action: string
+  at: number
+}
+
+export type AgentAction = 'list' | 'create' | 'update' | 'rotate' | 'pause' | 'resume' | 'revoke'
+export interface AgentResult {
+  keys: AgentKey[]
+  history: AgentHistory[]
+  token?: string
+  issuedId?: string
+}
+
+// A management response is never a snapshot. In particular its one-time token
+// must never reach the member session, replay queue, analytics or persisted state.
 export async function agentKeys(
-  action: 'list' | 'create' | 'revoke',
+  action: AgentAction,
   input: Record<string, unknown> = {},
-): Promise<{ keys: AgentKey[]; token?: string; issuedId?: string }> {
+): Promise<AgentResult> {
   const generation = epoch
-  if (!isShared.value || !token || !state.me.active) throw new Error('请先登录共享社区')
-  const response = await fetch('/api/agent/keys', {
-    method: 'POST',
-    credentials: 'omit',
-    cache: 'no-store',
-    redirect: 'error',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    body: JSON.stringify({ ...input, action }),
+  const current = loginGuard()
+  if (!isShared.value || !token || !state.me.active || !state.agentAccess || !current())
+    throw new Error('请先登录共享社区')
+  const headers = { ...clientHeaders, 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }
+  let status = 0
+  let data: (AgentResult & { error?: string }) | undefined
+  // #ifdef H5
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  try {
+    const response = await fetch('/api/agent/keys', {
+      method: 'POST',
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: controller.signal,
+      headers,
+      body: JSON.stringify({ ...input, action }),
+    })
+    status = response.status
+    data = await response.json()
+  } catch {
+    throw new Error('无法连接社区，请刷新授权列表核对结果。')
+  } finally {
+    clearTimeout(timer)
+  }
+  // #endif
+  // #ifdef MP-WEIXIN
+  const reply = await new Promise<UniApp.RequestSuccessCallbackResult>((resolve, reject) => {
+    uni.request({
+      url: base + '/api/action',
+      method: 'POST',
+      timeout: 15000,
+      header: headers,
+      data: { ...input, action, type: 'agentKeys' },
+      success: resolve,
+      fail: () => reject(new Error('无法连接社区，请刷新授权列表核对结果。')),
+    })
   })
-  const data = await response.json()
-  if (generation !== epoch || !state.me.active) throw new Error('当前身份已变更')
-  if (response.status === 401) {
+  status = reply.statusCode
+  data = reply.data as AgentResult
+  // #endif
+  if (generation !== epoch || !state.me.active || !state.agentAccess || !current())
+    throw new Error('当前身份已变更')
+  if (status === 401) {
     clearSession()
     returnToGate()
   }
-  if (!response.ok || !Array.isArray(data?.keys)) throw new Error(data?.error || '暂时无法管理 Agent 授权')
+  if (status !== 200 || !Array.isArray(data?.keys) || !Array.isArray(data?.history))
+    throw Object.assign(new Error(data?.error || '暂时无法管理 Agent 授权'), { status })
   return data
 }
-// #endif
+
 // The socket only carries invalidations. Always re-read state using the current user's session.
 const live = createLiveSync(
   {
@@ -671,6 +724,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
             topicTools: result.state.topicTools === true,
             videoPosts: result.state.videoPosts === true,
             postEditing: result.state.postEditing === true,
+            agentAccess: result.state.agentAccess === true,
             eventRefunds: result.state.eventRefunds ?? [],
             closedPayments: result.state.closedPayments ?? [],
             blockedIds: result.state.blockedIds ?? [],

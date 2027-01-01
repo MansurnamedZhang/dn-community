@@ -199,7 +199,8 @@ async function checkImagePublishing(member, originalToken, event, entryId) {
 try {
   const api = await send(base + 'openapi.json')
   assert.equal(api.servers[0].url, site.origin + '/api/agent/v1')
-  assert.equal(Object.values(api.paths).flatMap(Object.values).length, 10)
+  assert.equal(Object.values(api.paths).flatMap(Object.values).length, 11)
+  assert.equal(api.paths['/posts/{entryId}/edit'].post.operationId, 'edit_post')
   assert.equal(
     api.paths['/events'].get.responses[200].content['application/json'].schema.properties.items.items
       .properties.url.format,

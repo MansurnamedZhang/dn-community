@@ -46,7 +46,7 @@ function parameters(op, url, body, entryId, key) {
   }
   check(!url.search, '写入参数请放在 JSON 正文中')
   if (entryId) {
-    check(!Object.hasOwn(body, 'entryId'), '路径中已有活动编号')
+    check(!Object.hasOwn(body, 'entryId'), '路径中已有内容编号')
     body.entryId = entryId
   }
   if (key !== null) {
@@ -62,6 +62,21 @@ function links(result, origin) {
   return result.items ? { ...result, items: result.items.map(withLink) } : withLink(result)
 }
 
+// The mini program uses the existing gateway's action path. Both routes share
+// the same owner checks and quotas, with a separate budget for revocations.
+export function memberAgentKeys(request, hub, auth, input) {
+  const { sql } = hub
+  const { me } = currentSession(sql, auth)
+  check(new TextEncoder().encode(JSON.stringify(input)).length <= 2048, '请求过大', 413)
+  const op = ['create', 'rotate'].includes(input.action)
+    ? 'issue'
+    : ['revoke', 'pause', 'resume', 'update'].includes(input.action)
+      ? input.action
+      : 'list'
+  hub.limit(request, 'agent-key-' + op + ':' + me.id, op === 'issue' ? 30 : 120)
+  return sql.transaction(() => manageAgentKeys(sql, auth, input))
+}
+
 export async function handleAgent(request, url, hub, inputBody, json, headers) {
   const { pathname: path, origin } = url
   const { sql } = hub
@@ -73,13 +88,9 @@ export async function handleAgent(request, url, hub, inputBody, json, headers) {
   }
   if (path === '/api/agent/keys') {
     check(method === 'POST' && !url.search, '请使用 POST', 405)
-    // Only authenticated member requests count. Even a shared network cannot use up
-    // another member's quota for revocation by listing keys or calling tools.
-    const { me } = currentSession(sql, auth)
+    currentSession(sql, auth)
     const input = await inputBody(request, 2048)
-    const operation = ['create', 'revoke'].includes(input.action) ? input.action : 'list'
-    hub.limit(request, 'agent-key-' + operation + ':' + me.id, operation === 'create' ? 30 : 120)
-    return json(sql.transaction(() => manageAgentKeys(sql, auth, input)))
+    return json(memberAgentKeys(request, hub, auth, input))
   }
 
   hub.limit(request, 'agent-access', 360)
@@ -138,7 +149,8 @@ export async function handleAgent(request, url, hub, inputBody, json, headers) {
         400,
       )
     }
-    const result = mcpCall(body, currentAgent(sql, auth).scopes, execute)
+    const current = currentAgent(sql, auth)
+    const result = mcpCall(body, current.scopes, execute, current)
     return result.status === 202
       ? new Response(null, { status: 202, headers })
       : json(result.body, result.status)

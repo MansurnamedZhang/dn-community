@@ -193,6 +193,62 @@ test('评论回执仅含编号，预览无新编号和通知，回复须同帖�
   assert.doesNotMatch(JSON.stringify(detail), /private-|authorId|members|notices/)
 })
 
+test('编辑仅限活跃原作者的帖子，预览和提交同样拒绝越权、篡改字段和版本冲突', (t) => {
+  const { run } = community(t)
+  const { entryId } = run('create_post', topic)
+  const event = run('create_event', outing)
+  const edit = { entryId, version: 0, body: '新正文' }
+  const before = run('get_post', { entryId })
+  assert.equal(before.mine, true)
+  assert.equal(before.version, 0)
+  assert.equal(run('get_post', { entryId }, other).mine, false)
+  assert.equal(run('list_posts', {}, other).items[0].mine, false)
+  for (const dryRun of [true, false]) {
+    const input = { ...edit, dryRun }
+    for (const actor of [other, { ...other, role: 'admin' }, { ...me, active: false }]) {
+      fails(() => run('edit_post', input, actor), 403)
+    }
+    for (const id of [event.entryId, 'missing']) fails(() => run('edit_post', { ...input, entryId: id }), 404)
+    fails(() => run('edit_post', { ...input, version: 1 }), 409)
+    fails(() => run('edit_post', { entryId, version: 0, dryRun }))
+    for (const patch of [
+      { version: undefined },
+      { version: '0' },
+      { version: -1 },
+      { title: '' },
+      { body: ' ' },
+      { category: null },
+      { kind: 'topic' },
+      { topicType: 'help' },
+      { pinned: true },
+      { video: null },
+      { images: [] },
+      { likes: [] },
+    ]) {
+      fails(() => run('edit_post', { ...input, ...patch }))
+    }
+  }
+  assert.deepEqual(run('get_post', { entryId }), before)
+})
+
+test('动态可清空标题，分类和正文可独立更新，不改变内容时不增加版本', (t) => {
+  const { run } = community(t)
+  const { entryId } = run('create_post', { kind: 'note', ...topic })
+  const edit = (version, patch) => run('edit_post', { entryId, version, ...patch })
+  const summary = { entryId, kind: 'note', title: '', category: '日常闲聊', version: 1 }
+  assert.deepEqual(edit(0, { title: '' }), summary)
+  assert.deepEqual(edit(1, { body: topic.body }), summary)
+  assert.deepEqual(edit(1, { category: '运动户外' }), { ...summary, category: '运动户外', version: 2 })
+  fails(() => edit(1, { body: '旧草稿' }), 409)
+  const post = run('get_post', { entryId })
+  assert.equal(post.body, topic.body.trim())
+  assert.equal(post.title, '')
+  assert.equal(post.version, 2)
+  const item = run('list_posts').items[0]
+  assert.equal(item.version, 2)
+  assert.equal(item.mine, true)
+})
+
 test('报名和退出只返回本人状态，预览回滚，满员、重复报名和已开始沿用社区规则', (t) => {
   const { run, sql } = community(t)
   const { entryId } = run('create_event', { ...outing, capacity: 1 }, other)
@@ -227,6 +283,7 @@ test('逐操作拒绝多余字段、伪造身份、管理操作以及参数类�
     get_post: { entryId: post.entryId },
     get_event: { entryId },
     create_post: topic,
+    edit_post: { entryId: post.entryId, version: 0, body: '更新' },
     create_event: outing,
     comment: { entryId, body: '留言' },
     join_event: { entryId },

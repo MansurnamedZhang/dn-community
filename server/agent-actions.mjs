@@ -1,6 +1,8 @@
 import { applyAgentAction } from './community.mjs'
 import { check, text } from './input.mjs'
+import { editPost } from './post-edit.mjs'
 
+const editable = ['title', 'body', 'category']
 const fields = {
   list_events: ['query', 'limit', 'includePast'],
   list_posts: ['query', 'limit'],
@@ -18,6 +20,7 @@ const fields = {
     'dryRun',
   ],
   create_post: ['kind', 'title', 'body', 'category', 'images', 'dryRun'],
+  edit_post: ['entryId', 'version', ...editable, 'dryRun'],
   comment: ['entryId', 'body', 'replyTo', 'dryRun'],
   join_event: ['entryId', 'version', 'dryRun'],
   leave_event: ['entryId', 'dryRun'],
@@ -47,7 +50,7 @@ function read(sql, me, name, args) {
   const event = name === 'list_events' || name === 'get_event'
   const where = [event ? "e.kind='event'" : "e.kind IN ('topic','note')"]
   if (event) where.push('NOT EXISTS (SELECT 1 FROM event_controls c WHERE c.entryId=e.id AND c.hidden=1)')
-  const params = event ? [me.id] : []
+  const params = [me.id]
   if (list) {
     const { limit = 10, includePast = false } = args
     const query = text(args.query, '搜索词', 60, false)
@@ -68,19 +71,20 @@ function read(sql, me, name, args) {
     where.push('e.id=?')
     params.push(text(args.entryId, '内容编号', 80), 1)
   }
-  const eventColumns = event
+  const extraColumns = event
     ? `, e.startsAt, e.deadline, e.location, e.capacity, e.cancelled,
        COALESCE((SELECT version FROM event_controls WHERE entryId=e.id),0) AS version,
        COALESCE((SELECT f.feeFen FROM event_fees f WHERE f.entryId=e.id),0) AS feeFen,
        (SELECT count(*) FROM attendees WHERE entryId=e.id) AS attendeeCount,
        EXISTS(SELECT 1 FROM attendees WHERE entryId=e.id AND userId=?) AS joined`
-    : ''
+    : `, COALESCE((SELECT postVersion FROM post_edits WHERE entryId=e.id),0) AS version,
+       e.authorId=? AS mine`
   const items = sql.all(
     `SELECT e.id AS entryId, e.kind, e.title, e.category, e.createdAt,
        ${list ? 'substr(e.body,1,180) AS excerpt' : 'e.body'},
        (SELECT count(*) FROM likes WHERE entryId=e.id) AS likeCount,
        (SELECT count(*) FROM comments WHERE entryId=e.id) AS commentCount
-       ${eventColumns}
+       ${extraColumns}
      FROM entries e WHERE ${where.join(' AND ')}
      ORDER BY ${event ? 'e.startsAt' : 'e.createdAt DESC'}, e.rowid DESC LIMIT ?`,
     ...params,
@@ -92,7 +96,7 @@ function read(sql, me, name, args) {
       item.deadline = beijing(item.deadline)
       item.cancelled = Boolean(item.cancelled)
       item.joined = Boolean(item.joined)
-    }
+    } else item.mine = Boolean(item.mine)
   }
   if (list) return { items }
   const [entry] = items
@@ -139,6 +143,36 @@ function create(sql, me, name, args) {
   return { entryId, ...summary }
 }
 
+// Keep the full member edit action out of applyAgentAction. Only pass text fields to editPost,
+// which checks authorship and the version inside this same write transaction.
+function edit(sql, me, entryId, args) {
+  const { version } = args
+  check(Number.isSafeInteger(version) && version >= 0, '请提供有效的帖子版本')
+  check(
+    editable.some((key) => Object.hasOwn(args, key)),
+    '请至少提供标题、正文或分类中的一项',
+  )
+  const entry = sql.get(
+    `SELECT id,authorId,kind,title,body,category,images FROM entries
+     WHERE id=? AND kind IN ('topic','note')`,
+    entryId,
+  )
+  check(entry, '帖子不存在或已删除', 404)
+  const input = { kind: entry.kind, version }
+  for (const key of editable) input[key] = Object.hasOwn(args, key) ? args[key] : entry[key]
+  editPost(sql, me, entry, input, Date.now())
+
+  // An unchanged edit keeps the current version. Return the persisted, normalized values.
+  const result = sql.get(
+    `SELECT e.id AS entryId,e.kind,e.title,e.category,e.body,COALESCE(p.postVersion,0) AS version
+     FROM entries e LEFT JOIN post_edits p ON p.entryId=e.id WHERE e.id=?`,
+    entryId,
+  )
+  if (args.dryRun) return { dryRun: true, preview: { ...result } }
+  const { body, ...summary } = result
+  return summary
+}
+
 // The caller owns the write transaction and must roll it back for every dry run,
 // including notifications produced by the normal community actions.
 export function runAgentAction(sql, me, name, args) {
@@ -156,6 +190,7 @@ export function runAgentAction(sql, me, name, args) {
   if (name === 'create_event' || name === 'create_post') return create(sql, me, name, args)
 
   const entryId = text(args.entryId, '内容编号', 80)
+  if (name === 'edit_post') return edit(sql, me, entryId, args)
   if (name === 'comment') {
     const { body, replyTo } = args
     const { commentId } = applyAgentAction(sql, me, { type: 'comment', entryId, body, replyTo })

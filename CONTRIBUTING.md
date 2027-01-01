@@ -91,7 +91,8 @@ npm start
 | 本地微信包 | `npm run build:mp` 后运行 `npm run test:mp` |
 | 共享服务 | `npm run build:shared` 后运行 `npm run test:shared` |
 | 网页跨版本访问 | 运行 `npm run build:shared` 后执行 `npm run test:recovery`。覆盖页面资源失效、断网、重复刷新保护和未保存的草稿。旧文件保留方式见[共享版维护说明](docs/shared.md#网页跨版本访问) |
-| 双端业务 | 完成下方构建后按需运行 `npm run test:chat`、`test:cross`、`test:commerce`、`test:photos`、`test:agent`，每个脚本均用 `npm run` 启动 |
+| Agent 授权 | 共享构建后运行 `npm run test:agent`，使用本机临时成员验证双端授权、暂停、换发、编辑和试用账号隔离。详见[接入指南](docs/agent.md) |
+| 双端业务 | 完成下方构建后按需运行 `npm run test:chat`、`test:cross`、`test:commerce`、`test:photos`，每个脚本均用 `npm run` 启动 |
 
 ### 不用真实账号跑双端联调
 

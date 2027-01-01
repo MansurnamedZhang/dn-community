@@ -1,7 +1,8 @@
 import { digest } from './access.mjs'
-import { currentAgent } from './agent-keys.mjs'
+import { currentAgent, recordAgentAction } from './agent-keys.mjs'
 import { runAgentAction } from './agent-actions.mjs'
 import { operations, validateAgentArgs } from './agent-protocol.mjs'
+import { canUseOperation } from './agent-spec.mjs'
 import { check } from './input.mjs'
 
 const day = 86400000
@@ -22,10 +23,13 @@ export function executeAgent(sql, transaction, auth, name, input) {
   try {
     return transaction(() => {
       const grant = currentAgent(sql, auth)
-      check(!op.scope || grant.scopes.includes(op.scope), '该 Agent 没有此权限', 403)
+      check(canUseOperation(grant.scopes, op), '该 Agent 没有此权限', 403)
       validateAgentArgs(op, input, grant.scopes)
-      const now = Date.now()
       const { idempotencyKey, ...args } = input
+      if (op.method !== 'GET' && grant.previewOnly) {
+        check(args.dryRun === true, '此令牌仅允许预览，请明确传入 dryRun: true', 403)
+      }
+      const now = Date.now()
       // Use the exact same identifiers for the signature, lookup and actual mutation.
       if (args.entryId !== undefined) args.entryId = args.entryId.trim()
       if (args.replyTo !== undefined) args.replyTo = args.replyTo.trim()
@@ -34,7 +38,13 @@ export function executeAgent(sql, transaction, auth, name, input) {
       }
       if (name === 'agent_info') {
         return {
-          data: { name: grant.me.name, agent: grant.name, scopes: grant.scopes, expiresAt: grant.expiresAt },
+          data: {
+            name: grant.me.name,
+            agent: grant.name,
+            scopes: grant.scopes,
+            expiresAt: grant.expiresAt,
+            ...(grant.previewOnly && { previewOnly: true }),
+          },
         }
       }
       const run = () => runAgentAction(sql, grant.me, name, args)
@@ -85,6 +95,9 @@ export function executeAgent(sql, transaction, auth, name, input) {
         JSON.stringify(data),
         Math.min(grant.expiresAt, now + (idempotencyKey ? day : twoMinutes)),
       )
+      // A normalized edit can leave the post unchanged. Keep its retry receipt only.
+      if (name === 'edit_post' && data.version === args.version) return { data }
+      recordAgentAction(sql, grant.me.id, grant.id, grant.name, name, now)
       return {
         data,
         changed: true,

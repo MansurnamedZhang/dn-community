@@ -43,10 +43,24 @@ export const schema = `
     createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, lastUsedAt INTEGER
   );
   CREATE INDEX IF NOT EXISTS agent_keys_by_member ON agent_keys(userId,expiresAt);
+  CREATE TABLE IF NOT EXISTS agent_key_controls (
+    keyId TEXT PRIMARY KEY REFERENCES agent_keys(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL, paused INTEGER NOT NULL, previewOnly INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS agent_history (
+    userId TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, keyId TEXT NOT NULL,
+    name TEXT NOT NULL, action TEXT NOT NULL, at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agent_history_by_member ON agent_history(userId,at);
+  CREATE INDEX IF NOT EXISTS agent_history_expiry ON agent_history(at);
   CREATE TABLE IF NOT EXISTS agent_issue_requests (
     requestHash TEXT PRIMARY KEY, expiresAt INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS agent_issue_expiry ON agent_issue_requests(expiresAt);
+  CREATE TABLE IF NOT EXISTS agent_issue_ids (
+    requestHash TEXT PRIMARY KEY REFERENCES agent_issue_requests(requestHash) ON DELETE CASCADE,
+    keyId TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS agent_receipts (
     keyId TEXT NOT NULL REFERENCES agent_keys ON DELETE CASCADE,
     requestHash TEXT NOT NULL, signature TEXT NOT NULL, result TEXT NOT NULL,
