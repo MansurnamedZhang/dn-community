@@ -16,6 +16,10 @@ const post = (page, title) => page.locator('.post').filter({ hasText: title })
 async function home(page) {
   await page.goto(origin + '/')
   await page.reload()
+  if (page.viewportSize().width < 600) {
+    await page.getByText('社区话题', { exact: true }).click()
+    await page.locator('.filter-toggle').click()
+  }
   await type(page, 'all').waitFor()
 }
 async function open(width, height) {

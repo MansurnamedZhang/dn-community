@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
 <template>
   <view class="browser-login">
     <view class="between pair-header">
-      6 位码登录
+      <text role="heading" aria-level="1">6 位码登录</text>
       <button v-bind="keyboardButton" class="row pair-close" @tap="close">
         <WebIcon name="arrow-left" :size="16" />
         返回
@@ -261,7 +261,11 @@ onBeforeUnmount(() => {
       </button>
     </template>
     <view v-if="!approved" class="pair-note pair-fallback">
-      也可点「返回」，在「已有账号」下用密码或 12 位登录码登录。
+      {{
+        desktop
+          ? '也可点「返回」，在「已有账号」下用密码或 12 位登录码登录。'
+          : '返回后也可使用密码或 12 位登录码登录。'
+      }}
     </view>
   </view>
 </template>
@@ -376,5 +380,17 @@ onBeforeUnmount(() => {
 .pair-fallback {
   margin-top: 10px;
   text-align: left;
+}
+@media screen and (max-width: 959.98px) {
+  .pair-header {
+    font-size: clamp(22px, 6.5vw, 27px);
+    color: #172d23;
+  }
+  .pair-submit {
+    min-height: var(--gate-action-height, 48px);
+    background: #126b50;
+    border-radius: 12px;
+    font-size: 17px;
+  }
 }
 </style>

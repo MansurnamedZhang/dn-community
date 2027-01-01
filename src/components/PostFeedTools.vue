@@ -1,41 +1,45 @@
 <template>
-  <view class="feed-tools" @keydown="onKeydown">
-    <view v-if="filters.mode === 2" class="choices relations" role="group" aria-label="按参与方式筛选">
-      <button
-        v-for="r in relations"
-        :key="r.key"
-        class="choice"
-        role="button"
-        tabindex="0"
-        :class="{ selected: filters.relation === r.key }"
-        :aria-pressed="filters.relation === r.key"
-        @tap="emit('relation', r.key)"
-      >
-        {{ r.name }}
-      </button>
-    </view>
-    <view class="choices order" role="group" aria-label="列表排序">
-      <button
-        v-for="o in orders"
-        :key="o.key"
-        class="choice"
-        role="button"
-        tabindex="0"
-        :class="{ sorted: filters.order === o.key }"
-        :aria-pressed="filters.order === o.key"
-        @tap="emit('order', o.key)"
-      >
-        {{ o.name }}
-      </button>
-    </view>
-    <view v-if="filters.order === 'waiting'" class="explain">还没人回复的求助和招募，较早发布的排在前面</view>
-    <view v-if="filters.order === 'progress'" class="explain">按最近回复、小结或进度更新时间排列</view>
-    <TopicFilters
-      v-if="filters.mode === 0"
-      :filters="filters"
-      @type="emit('type', $event)"
-      @status="emit('status', $event)"
-    />
+  <view class="feed-tools" :class="{ folded: hideFilters }" @keydown="onKeydown">
+    <template v-if="!hideFilters">
+      <view v-if="filters.mode === 2" class="choices relations" role="group" aria-label="按参与方式筛选">
+        <button
+          v-for="r in relations"
+          :key="r.key"
+          class="choice"
+          role="button"
+          tabindex="0"
+          :class="{ selected: filters.relation === r.key }"
+          :aria-pressed="filters.relation === r.key"
+          @tap="emit('relation', r.key)"
+        >
+          {{ r.name }}
+        </button>
+      </view>
+      <view class="choices order" role="group" aria-label="列表排序">
+        <button
+          v-for="o in orders"
+          :key="o.key"
+          class="choice"
+          role="button"
+          tabindex="0"
+          :class="{ sorted: filters.order === o.key }"
+          :aria-pressed="filters.order === o.key"
+          @tap="emit('order', o.key)"
+        >
+          {{ o.name }}
+        </button>
+      </view>
+      <view v-if="filters.order === 'waiting'" class="explain">
+        还没人回复的求助和招募，较早发布的排在前面
+      </view>
+      <view v-if="filters.order === 'progress'" class="explain">按最近回复、小结或进度更新时间排列</view>
+      <TopicFilters
+        v-if="filters.mode === 0"
+        :filters="filters"
+        @type="emit('type', $event)"
+        @status="emit('status', $event)"
+      />
+    </template>
     <button
       v-if="visible && filters.pending"
       class="pending"
@@ -105,7 +109,7 @@ import type {
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
 
-const props = defineProps<{ filters: TopicFilterOptions; empty?: EmptyOptions }>()
+const props = defineProps<{ filters: TopicFilterOptions; empty?: EmptyOptions; hideFilters?: boolean }>()
 const emit = defineEmits<{
   type: [type: TypeFilter]
   status: [status: StatusFilter]
@@ -235,6 +239,22 @@ function onKeydown(event: KeyboardEvent) {
   border-radius: 10px;
 }
 /* #ifdef H5 */
+.dn-mobile .feed-tools {
+  padding: 0 12px;
+  font-size: 13px;
+}
+.dn-mobile .feed-tools.folded {
+  /* Keep the reading sentinel observable while sorting controls are collapsed. */
+  min-height: 1px;
+  border-bottom: 0;
+}
+.dn-mobile .folded > :first-child {
+  margin-top: 12px;
+}
+.dn-mobile .feed-tools .choice {
+  font-size: 13px;
+  min-height: 44px;
+}
 button:focus-visible {
   outline: 2px solid #78bb9d;
   outline-offset: -2px;

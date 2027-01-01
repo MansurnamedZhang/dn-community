@@ -15,11 +15,21 @@ export function initWebInstall() {
 
 export function createWebInstall(browser: Window) {
   const { userAgent, maxTouchPoints } = browser.navigator
+  // Android browsers often include a Chrome token even with a different menu.
+  const oppoBrowser = /HeyTapBrowser|OppoBrowser|OPlusBrowser|ColorOSBrowser|com\.heytap\.browser/i.test(
+    userAgent,
+  )
+  const chromeBrowser =
+    /\bChrome\/\d/i.test(userAgent) &&
+    !/Browser|EdgA\/|OPR\/|Version\/|\bwv\b|MicroMessenger|Quark|DuckDuckGo/i.test(userAgent)
   const mode = browser.matchMedia?.('(display-mode: standalone)')
   const standalone = () =>
     !!(mode?.matches || (browser.navigator as Navigator & { standalone?: boolean }).standalone)
   const state = reactive({
     site: browser.location.origin + '/',
+    apk: /DNCommunityAndroid\//i.test(userAgent),
+    oppoBrowser,
+    chromeBrowser,
     wechat: /MicroMessenger/i.test(userAgent),
     apple: /iPad|iPhone|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && maxTouchPoints > 1),
     android: /Android/i.test(userAgent),
@@ -53,7 +63,7 @@ export function createWebInstall(browser: Window) {
   }
   browser.addEventListener('beforeinstallprompt', (event) => {
     const candidate = event as InstallEvent
-    if (state.standalone || state.wechat || typeof candidate.prompt !== 'function') return
+    if (state.apk || state.standalone || state.wechat || typeof candidate.prompt !== 'function') return
     event.preventDefault()
     pending = candidate
     state.installed = false

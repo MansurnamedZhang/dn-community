@@ -1,8 +1,14 @@
 <template>
   <view class="page board">
     <view class="between heading">
-      <view class="title">社区活动</view>
-      <button class="primary launch" @tap="go('/pages/write?kind=event')">
+      <view class="title" role="heading" aria-level="1">活动</view>
+      <button
+        class="primary launch"
+        role="button"
+        tabindex="0"
+        @tap="go('/pages/write?kind=event')"
+        @keydown.enter.space.prevent="go('/pages/write?kind=event')"
+      >
         <DnIcon name="plus" color="white" :size="32" />
         发起活动
       </button>
@@ -10,57 +16,114 @@
     <view class="panel calendar">
       <Schedule ref="schedule" :selected="day" :mode="mode" @select="selectDay" @month-change="showMonth" />
     </view>
-    <view class="row filters">
+    <view class="row filters" role="group" aria-label="活动筛选">
       <view
         v-for="tab in filters"
         :key="tab"
         class="filter tap"
         :class="{ current: mode === tab }"
         role="button"
+        tabindex="0"
         :aria-pressed="mode === tab"
         @tap="changeMode(tab)"
+        @keydown.enter.space.prevent="changeMode(tab)"
       >
         {{ tab }}
       </view>
     </view>
-    <view class="event panel tap" v-for="(item, i) in visible" :key="item.id" @tap="detail(item.id)">
-      <view class="photo">
-        <SmartCover :src="cover(item)" :eager="i < 3" />
-        <text v-if="item.program && item.program.template !== '自由活动'" class="template-label cut">
-          {{ item.program.template }}
-        </text>
-        <view v-if="!item.cancelled && !item.hidden" class="event-share">
-          <ShareTrigger :item="item" icon-only tone="white" />
+    <view class="event panel" v-for="(item, i) in visible" :key="item.id">
+      <view
+        class="event-main tap"
+        role="button"
+        tabindex="0"
+        :aria-label="
+          '查看活动详情，' +
+          item.title +
+          '，' +
+          eventRange(item) +
+          '，' +
+          status(item) +
+          (item.feeFen ? '，' + priceLabel(item.feeFen) + '每人' : '')
+        "
+        @tap="detail(item.id)"
+        @keydown.enter.space.prevent="detail(item.id)"
+      >
+        <view class="photo">
+          <SmartCover :src="cover(item)" size="auto" :eager="i < 3" :priority="i === 0 ? 'high' : 'normal'" />
+          <text v-if="item.program && item.program.template !== '自由活动'" class="template-label cut">
+            {{ item.program.template }}
+          </text>
+        </view>
+        <view class="description">
+          <view class="between meta">
+            <view class="row when">
+              <!-- #ifdef H5 -->
+              <WebIcon name="calendar-days" :size="15" />
+              <!-- #endif -->
+              <text>{{ eventRange(item) }}</text>
+            </view>
+            <text class="state" :class="{ muted: !active(item) }">{{ status(item) }}</text>
+          </view>
+          <view class="between headline">
+            <view class="section-title cut">{{ item.title }}</view>
+            <!-- #ifdef H5 -->
+            <view v-if="item.attendees.length" class="row faces" aria-hidden="true">
+              <Avatar v-for="id in item.attendees.slice(0, 3)" :key="id" :user="member(id)" :size="54" />
+              <text v-if="attendeeCount(item) > 3" class="extra">+{{ attendeeCount(item) - 3 }}</text>
+            </view>
+            <!-- #endif -->
+          </view>
+          <view class="row place">
+            <DnIcon name="map-pin" color="muted" :size="26" />
+            <text class="cut">{{ item.location }}</text>
+          </view>
+          <view class="row participants">
+            <text v-if="item.feeFen" class="event-price">{{ priceLabel(item.feeFen) }}/人</text>
+            <view class="row organizer">
+              <view class="cut"><MemberName :user="member(item.authorId)" /></view>
+              <text>发起</text>
+            </view>
+            <text>· {{ attendeeCount(item) }}/{{ item.capacity }} 人</text>
+          </view>
         </view>
       </view>
-      <view class="description">
-        <view class="between meta">
-          <text>{{ eventRange(item) }}</text>
-          <text class="state" :class="{ muted: !active(item) }">{{ status(item) }}</text>
-        </view>
-        <view class="section-title cut">{{ item.title }}</view>
-        <view class="row place">
-          <DnIcon name="map-pin" color="muted" :size="26" />
-          <text class="cut">{{ item.location }}</text>
-        </view>
-        <view class="row participants">
-          <text v-if="item.feeFen" class="event-price">{{ priceLabel(item.feeFen) }}/人</text>
-          <view class="row organizer">
-            <view class="cut"><MemberName :user="member(item.authorId)" /></view>
-            <text>发起</text>
-          </view>
-          <text>· {{ attendeeCount(item) }}/{{ item.capacity }} 人</text>
-        </view>
+      <view v-if="!item.cancelled && !item.hidden" class="event-share">
+        <ShareTrigger :item="item" icon-only tone="white" />
       </view>
     </view>
     <view v-if="!visible.length" class="panel empty">
-      <view>{{ emptyMessage }}</view>
+      <view role="status">{{ emptyMessage }}</view>
       <view v-if="nextMonthHint" class="hint">{{ nextMonthHint }}</view>
-      <button v-if="day !== undefined" class="link" @tap="changeMode(mode)">全部日期</button>
-      <button v-else-if="month !== undefined" class="link" @tap="showAllDates">
+      <button
+        v-if="day !== undefined"
+        class="link"
+        role="button"
+        tabindex="0"
+        @tap="changeMode(mode)"
+        @keydown.enter.space.prevent="changeMode(mode)"
+      >
+        全部日期
+      </button>
+      <button
+        v-else-if="month !== undefined"
+        class="link"
+        role="button"
+        tabindex="0"
+        @tap="showAllDates"
+        @keydown.enter.space.prevent="showAllDates"
+      >
         {{ mode === '我参与的' ? '查看我参与的全部活动' : '查看全部' + mode + '活动' }}
       </button>
-      <button v-else class="link" @tap="go('/pages/write?kind=event')">发起一场活动</button>
+      <button
+        v-else
+        class="link"
+        role="button"
+        tabindex="0"
+        @tap="go('/pages/write?kind=event')"
+        @keydown.enter.space.prevent="go('/pages/write?kind=event')"
+      >
+        发起一场活动
+      </button>
     </view>
   </view>
 </template>
@@ -88,6 +151,10 @@ import MemberName from '@/components/MemberName.vue'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
 import SmartCover from './SmartCover.vue'
+// #ifdef H5
+import Avatar from './Avatar.vue'
+import WebIcon from './web/WebIcon.vue'
+// #endif
 const props = defineProps<{ initialDay?: number }>()
 const schedule = ref<{ collapse: () => void }>()
 const day = ref(props.initialDay)
@@ -179,11 +246,14 @@ const nextMonthHint = computed(() => {
   font-weight: 700;
 }
 .event {
+  position: relative;
+  margin-bottom: 20rpx;
+  padding: 24rpx;
+}
+.event-main {
   display: flex;
   align-items: center;
   gap: 24rpx;
-  margin-bottom: 20rpx;
-  padding: 24rpx;
 }
 .photo {
   position: relative;
@@ -279,4 +349,191 @@ const nextMonthHint = computed(() => {
     height: 112px;
   }
 }
+/* #ifdef H5 */
+.dn-mobile .board {
+  max-width: 700px;
+  padding: 14px var(--mobile-gutter, 14px) 0;
+  font-size: 14px;
+}
+.dn-mobile .heading {
+  margin-bottom: 12px;
+}
+.dn-mobile .heading .title {
+  color: #192d26;
+  font-size: 23px;
+  line-height: 1.4;
+}
+.dn-mobile .launch {
+  min-height: 44px;
+  padding: 0 15px;
+  gap: 6px;
+  border-radius: 10px;
+  font-size: 14px;
+  background: #126b50;
+}
+.dn-mobile .launch :deep(.glyph) {
+  width: 17px !important;
+  height: 17px !important;
+}
+.dn-mobile .board .panel {
+  border-radius: 16px;
+  border: 1px solid #e5eae7;
+  box-shadow: 0 2px 5px #17322706;
+}
+.dn-mobile .calendar {
+  padding: 12px 8px 2px;
+}
+.dn-mobile .filters {
+  gap: 18px;
+  padding: 2px 4px 6px;
+}
+.dn-mobile .filter {
+  position: relative;
+  padding: 0;
+  border-radius: 0;
+  min-height: 46px;
+  min-width: 44px;
+  font-size: 15px;
+  color: #54695e;
+}
+.dn-mobile .filter.current {
+  color: #126b50;
+  background: none;
+  font-weight: 650;
+}
+.dn-mobile .current::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  width: 28px;
+  height: 3px;
+  border-radius: 3px;
+  background: #157654;
+}
+.dn-mobile .event {
+  padding: 0;
+  margin-bottom: 14px;
+}
+.dn-mobile .event-main {
+  display: block;
+  border-radius: 16px;
+}
+.dn-mobile .photo {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2.08;
+  max-height: 270px;
+  border-radius: 15px 15px 0 0;
+  background: #edf2ef;
+}
+.dn-mobile .event-share {
+  top: 10px;
+  right: 10px;
+  background: #0a261d99;
+}
+.dn-mobile .event-share :deep(.share-trigger) {
+  width: 44px;
+  height: 44px;
+}
+.dn-mobile .event-share :deep(.glyph) {
+  width: 18px !important;
+  height: 18px !important;
+}
+.dn-mobile .template-label {
+  left: 10px;
+  bottom: 10px;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+.dn-mobile .description {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 14px 14px;
+}
+.headline {
+  order: -1;
+  gap: 9px;
+}
+.dn-mobile .section-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 680;
+  line-height: 1.5;
+  color: #172b24;
+}
+.faces {
+  flex: none;
+  padding-left: 6px;
+}
+.faces :deep(.picture),
+.extra {
+  width: 30px !important;
+  height: 30px !important;
+  border: 2px solid #fff;
+  margin-left: -6px;
+  border-radius: 50%;
+}
+.extra {
+  min-width: max-content;
+  padding: 0 4px;
+  text-align: center;
+  color: #255c47;
+  background: #e7f1e9;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 26px;
+}
+.dn-mobile .meta,
+.dn-mobile .place,
+.dn-mobile .participants {
+  gap: 5px;
+  font-size: 13px;
+  color: #52695f;
+  font-weight: 400;
+}
+.when {
+  gap: 6px;
+}
+.dn-mobile .state {
+  font-weight: 600;
+  color: #126b50;
+}
+.dn-mobile .state.muted {
+  color: #687871;
+}
+.dn-mobile .place :deep(.glyph) {
+  width: 15px !important;
+  height: 15px !important;
+}
+.dn-mobile .participants {
+  margin-top: 1px;
+  gap: 5px 8px;
+  font-size: 12px;
+}
+.dn-mobile .event-price {
+  font-size: 14px;
+}
+.dn-mobile .organizer {
+  gap: 4px;
+}
+.dn-mobile .empty {
+  font-size: 14px;
+  padding: 30px 12px;
+}
+.dn-mobile .hint {
+  font-size: 13px;
+}
+.dn-mobile .link {
+  min-height: 44px;
+  margin-top: 8px;
+  color: #126b50;
+}
+/* #endif */
 </style>

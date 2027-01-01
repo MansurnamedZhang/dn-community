@@ -31,7 +31,7 @@ async function copyLink() {
 
 <template>
   <view
-    v-if="!hint || (!wide && !added && !web.dismissed)"
+    v-if="!web.apk && (!hint || (!wide && !added && !web.dismissed))"
     class="install-guide"
     :class="{ 'install-hint': hint }"
   >
@@ -81,8 +81,19 @@ async function copyLink() {
           在 Safari 中点「分享」→「添加到主屏幕」→「添加」。
         </view>
         <view v-else-if="web.android" class="step">
-          <text class="platform">安卓手机</text>
-          在 Chrome 中点右上角「⋮」→「添加到主屏幕」或「安装应用」，按提示确认。
+          <text class="platform">{{ web.oppoBrowser ? 'OPPO 浏览器' : '安卓手机' }}</text>
+          <template v-if="web.oppoBrowser">
+            打开浏览器底部菜单，查看是否有「添加到桌面」或「添加到主屏幕」。
+          </template>
+          <template v-else-if="web.chromeBrowser">
+            在 Chrome 中点右上角「⋮」→「添加到主屏幕」或「安装应用」，按提示确认。
+          </template>
+          <template v-else>
+            打开浏览器底部或顶部的菜单，查找「添加到桌面」「添加到主屏幕」或「安装应用」。
+          </template>
+          <view class="guide-fallback">
+            找不到入口？可先收藏网页，或复制下方链接，换一个支持添加到桌面的浏览器打开。
+          </view>
         </view>
         <view v-else class="step">
           在浏览器菜单里选「添加到主屏幕」或「安装应用」。用 iPhone 时请在 Safari 中点「分享」。
@@ -187,6 +198,9 @@ async function copyLink() {
   display: block;
   color: #172923;
   font-weight: 600;
+}
+.guide-fallback {
+  margin-top: 8px;
 }
 .copy-link {
   color: #167450;

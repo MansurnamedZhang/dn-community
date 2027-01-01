@@ -18,7 +18,15 @@ defineProps<{ user: Member; editable?: boolean }>()
           {{ user.active ? '社区成员' : '已离开社区' }}
         </view>
       </view>
-      <button v-if="editable" class="row edit" @tap="go('/pages/edit')">
+      <button
+        v-if="editable"
+        class="row edit"
+        role="button"
+        tabindex="0"
+        @tap="go('/pages/edit')"
+        @keydown.enter.prevent="go('/pages/edit')"
+        @keydown.space.prevent="go('/pages/edit')"
+      >
         <DnIcon name="pencil" color="green" :size="26" />
         编辑资料
       </button>

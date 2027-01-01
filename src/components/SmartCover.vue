@@ -22,19 +22,74 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { acquireImage, prioritizeImage } from '@/lib/imageCache'
 import { imageSources } from '@/lib/imageSources'
+import { coverSize, type CoverBox } from '@/lib/coverSizing'
 import { usePhotoVisibility } from '@/lib/photoVisibility'
 
 const props = defineProps<{
   src: string
-  size?: 'thumb' | 'preview'
+  size?: 'thumb' | 'preview' | 'auto'
   eager?: boolean
   priority?: 'high' | 'normal' | 'low'
 }>()
 const emit = defineEmits<{ error: [url: string] }>()
-const sources = computed(() => imageSources(props.src, props.size || 'thumb'))
+const vm = getCurrentInstance()
+const box = ref<CoverBox>()
+let disconnect: (() => void) | undefined
+onMounted(() => {
+  if (props.size !== 'auto') return
+  // #ifdef H5
+  const el = vm?.proxy?.$el
+  const measure = () => {
+    const { width, height } = el.getBoundingClientRect()
+    if ((width && height) || typeof ResizeObserver !== 'function')
+      box.value = { width, height, dpr: window.devicePixelRatio }
+  }
+  if (typeof ResizeObserver === 'function') {
+    if (props.priority === 'high') measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    disconnect = () => observer.disconnect()
+  } else measure()
+  // #endif
+  // #ifdef MP-WEIXIN
+  let generation = 0
+  const measureWeixin = () => {
+    const id = ++generation
+    const dpr = uni.getWindowInfo?.()?.pixelRatio || 1
+    if (vm?.proxy && uni.createSelectorQuery) {
+      uni
+        .createSelectorQuery()
+        .in(vm.proxy)
+        .select('.cover-frame')
+        .boundingClientRect((rect) => {
+          if (id !== generation) return
+          const { width = 0, height = 0 } = (Array.isArray(rect) ? rect[0] : rect) || {}
+          if ((width && height) || !box.value) box.value = { width, height, dpr }
+        })
+        .exec()
+    } else box.value = { width: 0, height: 0, dpr }
+  }
+  measureWeixin()
+  if (uni.onWindowResize && uni.offWindowResize) {
+    uni.onWindowResize(measureWeixin)
+    disconnect = () => {
+      generation++
+      uni.offWindowResize(measureWeixin)
+    }
+  }
+  // #endif
+})
+const sources = computed(() => {
+  if (props.size !== 'auto') return imageSources(props.src, props.size || 'thumb')
+  const preview = imageSources(props.src, 'preview')
+  // Packaged thumbnails are square crops. Keep the full illustration for wide banners.
+  if (preview.original.startsWith('/static/art/')) return preview
+  if (!box.value) return { ...preview, display: '' }
+  return coverSize(box.value, preview.ratio) === 'thumb' ? imageSources(props.src, 'thumb') : preview
+})
 const { visible } = usePhotoVisibility('.cover-frame', !!props.eager)
 const active = computed(() => props.eager || visible.value)
 const display = ref('')
@@ -103,7 +158,10 @@ watch(
     if (priority === 'high' && active.value && !ready.value) prioritizeImage(requested)
   },
 )
-onBeforeUnmount(() => reset())
+onBeforeUnmount(() => {
+  disconnect?.()
+  reset()
+})
 </script>
 
 <style scoped>

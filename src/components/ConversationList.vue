@@ -17,8 +17,10 @@ import Avatar from './Avatar.vue'
 import ChatBlockButton from './ChatBlockButton.vue'
 import DnIcon from './Icon.vue'
 import MemberName from './MemberName.vue'
+import SmartCover from './SmartCover.vue'
+import { cover } from '@/lib/events'
 
-const props = defineProps<{ compact: boolean; unread: number }>()
+const props = defineProps<{ compact: boolean; unread: number; toolsVisible: boolean }>()
 const foldedSize = 4
 const categories = [
   { key: 'all', name: '全部' },
@@ -85,6 +87,7 @@ const rows = computed(() => {
       ...chat,
       key: chat.kind + ':' + chat.targetId,
       title: peer?.name || event?.title || '',
+      image: event && props.compact ? cover(event) : '',
       peer,
       preview,
       draft: chatDraft(chat).trim().slice(0, 100),
@@ -130,7 +133,7 @@ async function update(chat: ChatSummary, action: 'pin' | 'mute' | 'read') {
 
 <template>
   <view class="panel conversations" @keydown.esc="menu = ''">
-    <view class="chat-tools">
+    <view v-show="toolsVisible || !!word || category !== 'all' || showBlocked" class="chat-tools">
       <view v-if="searching" class="row chat-search" @keydown.esc.stop="toggleSearch">
         <DnIcon name="search" color="muted" :size="32" />
         <input
@@ -212,7 +215,8 @@ async function update(chat: ChatSummary, action: 'pin' | 'mute' | 'read') {
           @tap="openChat(chat.kind, chat.targetId)"
           @keydown.enter.space.prevent="openChat(chat.kind, chat.targetId)"
         >
-          <view v-if="chat.kind === 'event'" class="row group-icon">
+          <SmartCover v-if="chat.image" class="event-picture" :src="chat.image" size="thumb" />
+          <view v-else-if="chat.kind === 'event'" class="row group-icon">
             <DnIcon name="users" color="green" :size="42" />
           </view>
           <Avatar v-else-if="chat.peer" :user="chat.peer" :size="84" />
@@ -603,6 +607,83 @@ async function update(chat: ChatSummary, action: 'pin' | 'mute' | 'read') {
   }
   .empty {
     padding: 48px 20px;
+  }
+}
+/* #endif */
+/* #ifdef H5 */
+@media (max-width: 959px) {
+  .conversations {
+    border-radius: 0;
+    box-shadow: none;
+    border: 0;
+  }
+  .chat-tools {
+    padding: 0 16px;
+  }
+  .conversation {
+    margin-inline: clamp(14px, 4.6vw, 28px) 6px;
+  }
+  .chat-row {
+    padding: 18px 0;
+    gap: 12px;
+    min-height: 88px;
+  }
+  .chat-title {
+    color: #18372b;
+    font-size: 17px;
+    font-weight: 650;
+    line-height: 1.5;
+  }
+  .unseen .chat-title {
+    font-weight: 750;
+  }
+  .preview {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .chat-line .time {
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .chat-line + .chat-line {
+    margin-top: 4px;
+  }
+  .chat-row .event-picture,
+  .chat-row :deep(.picture) {
+    width: clamp(46px, 13.6vw, 58px) !important;
+    height: clamp(46px, 13.6vw, 58px) !important;
+    flex: none;
+    border-radius: 50%;
+    overflow: hidden;
+  }
+  .chat-more,
+  .draft-pad {
+    flex: none;
+    min-height: 44px;
+    width: 38px;
+  }
+  .chat-unread {
+    min-width: 20px;
+    line-height: 20px;
+    font-size: 12px;
+  }
+  .filters {
+    gap: clamp(8px, 3.4vw, 20px);
+  }
+  .filter-tab {
+    height: 46px;
+    font-size: 14px;
+  }
+  .filter-total {
+    font-size: 11px;
+  }
+  .chat-search-toggle {
+    width: 38px;
+    height: 44px;
+  }
+  .crowded {
+    flex-wrap: wrap;
+    row-gap: 0;
   }
 }
 /* #endif */

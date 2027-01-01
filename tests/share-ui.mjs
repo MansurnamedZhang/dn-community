@@ -311,6 +311,7 @@ async function feed(client, event, topic, listing) {
     await p.keyboard.press('Escape')
     await p.locator('.share-sheet').waitFor({ state: 'detached' })
   }
+  if (mobile) await p.locator('.main-stream .mode').filter({ hasText: '社区话题' }).tap()
   const topicPost = p.locator('.post:visible').filter({ hasText: topic.label }).first()
   await topicPost.waitFor()
   await shot(p, layout + '-feed', '.post')

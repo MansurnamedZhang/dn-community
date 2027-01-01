@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { defineComponent, h, ref } from 'vue'
 import { keyboardButton } from '@/lib/webLayout'
+import WebIcon from '@/components/web/WebIcon.vue'
 
 const props = defineProps<{
+  mobile?: boolean
   recovering: boolean
   busy: boolean
   authenticate: (identifier: string, password: string) => Promise<void>
@@ -62,7 +64,12 @@ async function submit(event: SubmitEvent) {
 </script>
 
 <template>
-  <NativeForm class="web-login" :aria-label="recovering ? '重置密码' : '账号密码登录'" :aria-busy="busy">
+  <NativeForm
+    class="web-login"
+    :class="{ 'mobile-form': mobile }"
+    :aria-label="recovering ? '重置密码' : '账号密码登录'"
+    :aria-busy="busy"
+  >
     <template v-if="recovering">
       <view class="recovery-title">重置密码</view>
       <view class="recovery-warning">
@@ -105,7 +112,7 @@ async function submit(event: SubmitEvent) {
         :disabled="busy"
         @tap="emit('forgot')"
       >
-        忘记密码？
+        {{ mobile ? '忘记密码' : '忘记密码？' }}
       </button>
     </view>
     <view class="password-row">
@@ -129,7 +136,8 @@ async function submit(event: SubmitEvent) {
         :disabled="busy"
         @tap="reveal = !reveal"
       >
-        {{ reveal ? '隐藏' : '显示' }}
+        <WebIcon v-if="mobile" :name="reveal ? 'eye-off' : 'eye'" :size="23" />
+        <template v-else>{{ reveal ? '隐藏' : '显示' }}</template>
       </button>
     </view>
     <template v-if="recovering">
@@ -251,5 +259,42 @@ async function submit(event: SubmitEvent) {
 .gate-error {
   color: #952f24;
   margin-top: 10px;
+}
+.mobile-form .field-name {
+  color: #172d23;
+  font-size: 16px;
+  line-height: 24px;
+  margin: 18px 0 7px;
+}
+.mobile-form .field-name:first-child {
+  margin-top: 0;
+}
+.mobile-form .web-field {
+  border-radius: 11px;
+  padding-left: 15px;
+  font-size: 17px;
+}
+.mobile-form .web-field::placeholder {
+  color: #69766f;
+}
+.mobile-form .web-forgot {
+  font-size: 15px;
+}
+.mobile-form .web-password-toggle {
+  display: flex;
+  width: 46px;
+  align-items: center;
+  justify-content: center;
+  color: #465d52;
+}
+.mobile-form .gate-submit {
+  margin-top: clamp(22px, 7vw, 28px);
+  min-height: var(--gate-action-height, 48px);
+  border-radius: 12px;
+  font-size: 17px;
+}
+.mobile-form .recovery-title {
+  margin-top: 0;
+  font-size: 25px;
 }
 </style>

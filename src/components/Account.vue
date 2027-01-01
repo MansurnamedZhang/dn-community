@@ -20,18 +20,18 @@ import ProfileCard from '@/components/ProfileCard.vue'
 import DnIcon from '@/components/Icon.vue'
 import DeviceCode from '@/components/DeviceCode.vue'
 // #ifdef H5
-import AccountSecurity from '@/components/AccountSecurity.vue'
+import { useDeskViewState } from '@/lib/deskViewState'
 import DevicePair from '@/components/DevicePair.vue'
 import InstallGuide from '@/components/InstallGuide.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
-import { useDesktop } from '@/lib/webLayout'
+import { keyboardButton, useDesktop } from '@/lib/webLayout'
 
 const desktop = useDesktop()
 const icons = { event: 'calendar-days', topic: 'messages-square', note: 'image' }
 // #endif
 
 const emit = defineEmits<{ events: []; navigate: [page: string] }>()
-const deviceCodeVersion = ref(0)
+const { historyIndex: selected, securityOpen, deviceCodeVersion } = useDeskViewState()
 function openWithKey(event: KeyboardEvent) {
   if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
     event.preventDefault()
@@ -47,7 +47,6 @@ const heading = computed(() => {
   // #endif
   return '我的'
 })
-const selected = ref(0)
 const refunds = computed(() => (selected.value === 0 ? (state.eventRefunds ?? []) : []))
 const closed = computed(() => (selected.value === 0 ? (state.closedPayments ?? []) : []))
 const reporting = ref('')
@@ -146,7 +145,15 @@ function summary(item: Entry) {
   return parts.join(' · ')
 }
 
+let confirmingSignOut = false
+function signOutWithKey(event: KeyboardEvent) {
+  // uni.showModal confirms on document keyup. Let only a subsequent Enter reach it.
+  if (confirmingSignOut) return
+  event.stopPropagation()
+  void signOut()
+}
 async function signOut() {
+  if (confirmingSignOut) return
   const user = state.me
   let message = ['member', 'admin', 'other'].includes(user.id)
     ? '退出后可切换演示身份或使用邀请码加入。'
@@ -171,7 +178,12 @@ async function signOut() {
           : '已绑定微信可在小程序重新登录，也可用其他已登录设备生成登录码。若两种方式都不可用，请联系社区负责人恢复。'
     // #endif
   }
-  if ((await confirm('退出当前账号？', message)) && state.me.id === user.id) logout()
+  confirmingSignOut = true
+  try {
+    if ((await confirm('退出当前账号？', message)) && state.me.id === user.id) logout()
+  } finally {
+    confirmingSignOut = false
+  }
 }
 </script>
 
@@ -186,13 +198,41 @@ async function signOut() {
     <view class="owner">
       <ProfileCard :user="state.me" editable />
       <!-- #ifdef H5 -->
-      <AccountSecurity
+      <view
         v-if="isShared && state.me.active"
-        :key="state.me.id"
-        @device-codes-changed="deviceCodeVersion++"
-      />
+        class="panel security-card"
+        :class="{ invitation: !state.me.webLoginSet }"
+      >
+        <button
+          v-if="state.me.webLoginSet"
+          v-bind="keyboardButton"
+          class="row account-security-open"
+          @tap="securityOpen = true"
+        >
+          <DnIcon name="shield-check" color="green" :size="38" aria-hidden="true" />
+          账号与安全
+          <WebIcon name="chevron-right" color="#78837d" :size="18" />
+        </button>
+        <template v-else>
+          <view class="row card-title">
+            <DnIcon name="shield-check" color="green" :size="38" aria-hidden="true" />
+            账号与安全
+          </view>
+          <view class="card-copy">设置登录名和密码，换设备也能登录。忘记密码时可用备用码找回账号。</view>
+          <button v-bind="keyboardButton" class="primary account-setup" @tap="securityOpen = true">
+            设置登录账号
+          </button>
+        </template>
+      </view>
       <!-- #endif -->
-      <button class="panel between my-showcase" @tap="emit('navigate', 'my-showcase')">
+      <button
+        class="panel between my-showcase"
+        role="button"
+        tabindex="0"
+        @keydown.enter.prevent="emit('navigate', 'my-showcase')"
+        @keydown.space.prevent="emit('navigate', 'my-showcase')"
+        @tap="emit('navigate', 'my-showcase')"
+      >
         <view class="row action">我的橱窗</view>
         <view class="row hint">
           {{ listingCount ? '展示中 ' + listingCount + ' 件' : '展示产品、服务或闲置' }}
@@ -201,11 +241,11 @@ async function signOut() {
       </button>
       <!-- #ifdef H5 -->
       <view v-if="!desktop" class="row web-links">
-        <button class="row" @tap="emit('navigate', 'members')">
+        <button v-bind="keyboardButton" class="row" @tap="emit('navigate', 'members')">
           <WebIcon name="users" :size="18" />
           成员广场
         </button>
-        <button class="row" @tap="emit('navigate', 'saved')">
+        <button v-bind="keyboardButton" class="row" @tap="emit('navigate', 'saved')">
           <WebIcon name="bookmark" :size="18" />
           收藏夹
         </button>
@@ -258,7 +298,12 @@ async function signOut() {
             :key="group.label"
             class="tab"
             :class="{ active: selected === index }"
+            role="button"
+            tabindex="0"
+            :aria-pressed="selected === index"
             @tap="selected = index"
+            @keydown.enter.prevent="selected = index"
+            @keydown.space.prevent="selected = index"
           >
             {{ group.label }}
             <text class="count">
@@ -323,7 +368,16 @@ async function signOut() {
           </button>
           <!-- #endif -->
         </view>
-        <view v-for="item in current.items" :key="item.id" class="between entry" @tap="detail(item.id)">
+        <view
+          v-for="item in current.items"
+          :key="item.id"
+          class="between entry"
+          role="button"
+          tabindex="0"
+          @keydown.enter.prevent="detail(item.id)"
+          @keydown.space.prevent="detail(item.id)"
+          @tap="detail(item.id)"
+        >
           <!-- #ifdef H5 -->
           <view v-if="desktop" class="row icon" :class="item.kind">
             <WebIcon :name="icons[item.kind]" :size="19" />
@@ -362,7 +416,14 @@ async function signOut() {
       <InstallGuide v-if="isShared" class="account-install" />
       <!-- #endif -->
     </view>
-    <button class="row sign-out" @tap="signOut">
+    <button
+      class="row sign-out"
+      role="button"
+      tabindex="0"
+      @keyup.enter.prevent="signOutWithKey"
+      @keydown.space.prevent="signOut"
+      @tap="signOut"
+    >
       <DnIcon name="log-out" color="muted" :size="32" />
       {{ isShared ? '退出登录' : '切换身份 / 退出登录' }}
     </button>
@@ -535,6 +596,42 @@ async function signOut() {
   line-height: 88rpx;
 }
 /* #ifdef H5 */
+.security-card {
+  margin-top: 15px;
+  padding: 6px 16px;
+  color: #1c352c;
+  font-size: 15px;
+}
+.security-card.invitation {
+  background: #eef8f1;
+  border: 1px solid #cde5d6;
+  padding: 16px;
+}
+.card-title,
+.account-security-open {
+  gap: 9px;
+  font-weight: 650;
+}
+.account-security-open {
+  width: 100%;
+  min-height: 44px;
+}
+.account-security-open .web-icon {
+  margin-left: auto;
+}
+.card-copy {
+  font-size: 13px;
+  margin: 8px 0 14px;
+  color: #486658;
+  line-height: 1.65;
+}
+.security-card .primary,
+.security-card .secondary {
+  font-size: 15px;
+  min-height: 44px;
+  padding: 8px 14px;
+  width: 100%;
+}
 .web-links {
   gap: 12px;
   margin-top: 14px;

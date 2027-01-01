@@ -13,6 +13,9 @@ import { shareItem, shareUrl, usePosterPicker, type ShareTarget } from '@/lib/sh
 import { now, state } from '@/lib/store'
 import { makePoster, introLimit, posterText, type PosterTheme } from '@/lib/poster'
 import { createPosterImage, type PosterImage } from '@/lib/posterExport'
+// #ifdef H5
+import { androidPoster } from '@/lib/posterExport'
+// #endif
 import { gallery, illustration, type PosterArtwork, type PosterStyle } from '@/lib/posterArt'
 import { pickPosterPhoto, type PosterPhoto, type PosterPicker } from '@/lib/posterPhoto'
 import DnIcon from '@/components/Icon.vue'
@@ -108,7 +111,12 @@ let saved = '已发起下载'
 let saveFailed = '请长按海报保存，或在浏览器中打开后下载'
 let saveTip = '也可长按海报保存图片'
 // #ifdef H5
-if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+if (androidPoster()) {
+  saveLabel = '保存海报'
+  saved = '海报已保存到所选位置'
+  saveTip = '选择保存位置 · PNG 图片 · 1080 × 1440 像素'
+  saveFailed = '保存失败，请重新选择保存位置'
+} else if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
   saveTip = 'PNG 图片 · 1080 × 1440 像素'
   saveFailed = '下载未完成，请右键点击海报另存图片'
 }
@@ -288,6 +296,9 @@ async function useImage(action: 'save' | 'share') {
   } catch (reason) {
     if (current !== image.value || (reason as Error)?.name === 'AbortError') return
     message.value = action === 'share' ? '分享未完成，可以先保存图片再转发' : saveFailed
+    // #ifdef H5
+    if (action === 'save' && androidPoster() && reason instanceof Error) message.value = reason.message
+    // #endif
     if (reason instanceof Error && reason.message.startsWith('系统尚未')) {
       needsRetry.value = true
       message.value = '系统尚未返回结果，请确认是否已完成再重试'

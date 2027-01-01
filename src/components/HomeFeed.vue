@@ -11,12 +11,26 @@
               :aria-hidden="i !== slide"
               @tap="detail(activity.id)"
               @keydown.enter.space.prevent="detail(activity.id)"
+              @keydown.left.prevent="advance(-1)"
+              @keydown.right.prevent="advance(1)"
             >
+              <!-- #ifdef H5 -->
+              <view class="row event-line">
+                <WebIcon name="calendar-days" :size="18" />
+                <text class="event-title cut">
+                  {{ eventTime(activity.startsAt || 0) }} · {{ activity.title }}
+                </text>
+                <text v-if="activity.feeFen" class="line-fee">{{ priceLabel(activity.feeFen) }}/人</text>
+                <WebIcon name="chevron-right" :size="17" />
+              </view>
+              <!-- #endif -->
+              <!-- #ifndef H5 -->
               <view class="scene">
                 <SmartCover
                   :src="cover(activity)"
-                  size="preview"
+                  size="auto"
                   eager
+                  :deferred="i !== slide"
                   :priority="i === slide ? 'high' : 'low'"
                 />
               </view>
@@ -41,12 +55,19 @@
                   <DnIcon name="arrow-right" :size="28" />
                 </view>
               </view>
+              <!-- #endif -->
             </view>
           </swiper-item>
         </swiper>
         <view v-if="featured[slide]" class="feature-share">
+          <!-- #ifdef H5 -->
+          <ShareTrigger :item="featured[slide]" icon-only tone="green" />
+          <!-- #endif -->
+          <!-- #ifndef H5 -->
           <ShareTrigger :item="featured[slide]" tone="white" />
+          <!-- #endif -->
         </view>
+        <!-- #ifndef H5 -->
         <view v-if="featured.length > 1" class="row dots">
           <view
             v-for="(activity, index) in featured"
@@ -62,15 +83,11 @@
             <view class="indicator" :class="{ long: index === slide }" />
           </view>
         </view>
+        <!-- #endif -->
       </view>
       <view v-else class="panel between no-event">
         <!-- #ifdef H5 -->
-        <image
-          class="event-mascot"
-          mode="aspectFit"
-          aria-hidden="true"
-          :src="'/room/static/stickers/a01.png'"
-        />
+        <image class="event-mascot" mode="aspectFit" aria-hidden="true" :src="'/room/static/stickers/a01.png'" />
         <!-- #endif -->
         <text class="section-title">下一场活动等你发起</text>
         <button
@@ -98,86 +115,103 @@
       <!-- #ifdef H5 -->
       <slot />
       <!-- #endif -->
-      <view class="between feed-heading">
-        <view class="row modes" role="group" aria-label="社区内容">
-          <view
-            v-for="(m, i) in modes"
-            :key="m"
-            class="mode tap"
-            :class="{ active: i === mode }"
+      <view class="feed">
+        <view class="between feed-heading">
+          <view class="row modes" role="group" aria-label="社区内容">
+            <view
+              v-for="i in modeOrder"
+              :key="i"
+              class="mode tap"
+              :class="{ active: i === mode }"
+              role="button"
+              tabindex="0"
+              :aria-pressed="i === mode"
+              @tap="mode = i"
+              @keydown.enter.prevent="mode = i"
+              @keydown.space.prevent="mode = i"
+            >
+              {{ modes[i] }}
+            </view>
+          </view>
+          <!-- #ifdef H5 -->
+          <button
+            class="filter-toggle"
             role="button"
             tabindex="0"
-            :aria-pressed="i === mode"
-            @tap="mode = i"
-            @keydown.enter.prevent="mode = i"
-            @keydown.space.prevent="mode = i"
+            aria-label="筛选与排序"
+            :aria-expanded="showFilters"
+            :class="{ applied: filtered }"
+            @tap="showFilters = !showFilters"
+            @keydown.enter.space.prevent="showFilters = !showFilters"
           >
-            {{ m }}
-          </view>
-        </view>
-        <view
-          class="row tap quick"
-          role="button"
-          tabindex="0"
-          @keydown.enter.prevent="chooseWrite"
-          @keydown.space.prevent="chooseWrite"
-          @tap="chooseWrite"
-        >
-          <DnIcon name="plus" color="green" :size="30" />
-          {{ mode === 2 ? '发布' : mode === 1 ? '发动态' : '发话题' }}
-        </view>
-      </view>
-      <scroll-view scroll-x class="topics" :show-scrollbar="false">
-        <view class="row chips">
+            <WebIcon name="sliders-horizontal" :size="18" />
+          </button>
+          <!-- #endif -->
           <view
-            class="chip tap"
-            v-for="cat in allCategories"
-            :key="cat"
-            :class="{ current: category === cat }"
+            class="row tap quick"
             role="button"
             tabindex="0"
-            :aria-pressed="category === cat"
-            @tap="category = cat"
-            @keydown.enter.prevent="category = cat"
-            @keydown.space.prevent="category = cat"
+            @keydown.enter.prevent="chooseWrite"
+            @keydown.space.prevent="chooseWrite"
+            @tap="chooseWrite"
           >
-            {{ cat }}
+            <DnIcon name="plus" color="green" :size="30" />
+            {{ mode === 2 ? '发布' : mode === 1 ? '发动态' : '发话题' }}
           </view>
         </view>
-      </scroll-view>
-      <view class="stream">
-        <PostFeedTools
-          :filters="filters"
-          :empty="empty"
-          @type="selectType"
-          @status="topicStatus = $event"
-          @relation="relation = $event"
-          @order="order = $event"
-          @switch="mode = $event"
-          @fold="collapsed = !collapsed"
-          @reading="setReading"
-          @refresh="showNew"
-          @clear="clearFilters"
-          @write="chooseWrite"
-        />
-        <StreamItem
-          v-for="post in visible"
-          :key="post.id"
-          :item="post"
-          :count="replies.get(post.id)?.count || 0"
-          @filter="setFilter"
-        />
-        <button
-          v-if="posts.length > visible.length"
-          class="more"
-          role="button"
-          tabindex="0"
-          @tap="loadMore"
-          @keydown.enter.prevent="loadMore"
-          @keydown.space.prevent="loadMore"
-        >
-          查看更多
-        </button>
+        <scroll-view v-if="showFilters" scroll-x class="topics" :show-scrollbar="false">
+          <view class="row chips">
+            <view
+              class="chip tap"
+              v-for="cat in allCategories"
+              :key="cat"
+              :class="{ current: category === cat }"
+              role="button"
+              tabindex="0"
+              :aria-pressed="category === cat"
+              @tap="category = cat"
+              @keydown.enter.prevent="category = cat"
+              @keydown.space.prevent="category = cat"
+            >
+              {{ cat }}
+            </view>
+          </view>
+        </scroll-view>
+        <view class="stream">
+          <PostFeedTools
+            :filters="filters"
+            :empty="empty"
+            :hide-filters="!showFilters"
+            @type="selectType"
+            @status="topicStatus = $event"
+            @relation="relation = $event"
+            @order="order = $event"
+            @switch="mode = $event"
+            @fold="collapsed = !collapsed"
+            @reading="setReading"
+            @refresh="showNew"
+            @clear="clearFilters"
+            @write="chooseWrite"
+          />
+          <StreamItem
+            v-for="post in visible"
+            :key="post.id"
+            :item="post"
+            :count="replies.get(post.id)?.count || 0"
+            @filter="setFilter"
+          />
+          <button
+            v-if="posts.length > visible.length"
+            class="more"
+            role="button"
+            tabindex="0"
+            @tap="loadMore"
+            @keydown.enter.prevent="loadMore"
+            @keydown.space.prevent="loadMore"
+          >
+            查看更多
+          </button>
+        </view>
       </view>
     </view>
     <view class="side">
@@ -211,7 +245,7 @@
   </view>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import ShareTrigger from '@/components/ShareTrigger.vue'
 import DnIcon from './Icon.vue'
 import Schedule from './Schedule.vue'
@@ -224,12 +258,22 @@ import { eventTime, detail, go, state } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
 import { attendeeCount, cover, eventRange, status, upcoming } from '@/lib/events'
 // #ifdef H5
+import WebIcon from './web/WebIcon.vue'
 // #endif
 // 在栏目之间保留筛选和分页。离开时卸载列表，让图片和视频释放资源。
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const emit = defineEmits<{ events: [day?: number] }>()
 const modes = ['社区话题', '新鲜动态', '我参与的']
+let modeOrder = [0, 1, 2]
 const mode = ref(0)
+const showFilters = ref(true)
+// #ifdef H5
+// The desktop feed is rendered by CommunityDesk. Keep the store's original mode IDs.
+modeOrder = [1, 0, 2]
+mode.value =
+  state.entries.some((e) => e.kind === 'note') || !state.entries.some((e) => e.kind === 'topic') ? 1 : 0
+showFilters.value = false
+// #endif
 const slide = ref(0)
 watch(
   () => props.active,
@@ -258,6 +302,14 @@ const {
   popularity,
 } = useTopicFeed(state, mode, () => (category.value === '全部' ? '' : category.value), go)
 defineExpose({ writePath, chooseWrite })
+const filtered = computed(
+  () =>
+    category.value !== '全部' ||
+    filters.value.type !== 'all' ||
+    topicStatus.value !== 'all' ||
+    order.value !== 'latest' ||
+    relation.value !== 'all',
+)
 function clearFilters() {
   reset()
   category.value = '全部'
@@ -273,11 +325,21 @@ watch(
 function onSlide(e: { detail: { current: number } }) {
   slide.value = e.detail.current
 }
+async function advance(step: number) {
+  // #ifdef H5
+  if (featured.value.length < 2) return
+  const poster = document.activeElement?.closest('.feature')
+  slide.value = (slide.value + step + featured.value.length) % featured.value.length
+  await nextTick()
+  poster?.querySelector<HTMLElement>('.poster[tabindex="0"]')?.focus({ preventScroll: true })
+  // #endif
+}
 function openDay(day?: number) {
   emit('events', day)
 }
 function setFilter(name: string) {
   category.value = category.value === name ? '全部' : name
+  showFilters.value = true
 }
 function announcement() {
   uni.showModal({
@@ -825,6 +887,190 @@ const ranked = computed(() => {
   .stream :deep(.action),
   .stream :deep(.share-trigger) {
     min-height: 44px;
+  }
+}
+.dn-mobile .layout {
+  display: block;
+  max-width: 700px;
+  padding: 12px var(--mobile-gutter, 14px) 0;
+  font-size: 14px;
+}
+.dn-mobile .side {
+  display: none;
+}
+.dn-mobile .feature,
+.dn-mobile .slides {
+  height: 46px;
+  border-radius: 11px;
+}
+.dn-mobile .feature,
+.dn-mobile .no-event {
+  background: #e7f1e9;
+  color: #126b50;
+  box-shadow: none;
+}
+.dn-mobile .slides {
+  width: calc(100% - 46px);
+}
+.dn-mobile .poster:focus-visible {
+  outline-color: #126b50;
+}
+.event-line {
+  gap: 7px;
+  height: 100%;
+  padding: 0 7px 0 13px;
+}
+.dn-mobile .event-title {
+  display: block;
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-shadow: none;
+}
+.line-fee {
+  font-size: 12px;
+  font-weight: 600;
+  flex: none;
+}
+.dn-mobile .feature-share {
+  top: 1px;
+  right: 1px;
+  padding: 0;
+  background: none;
+}
+.dn-mobile .feature-share :deep(.share-trigger) {
+  width: 44px;
+  min-height: 44px;
+  background: none;
+}
+.dn-mobile .feature-share :deep(.share-trigger:focus-visible) {
+  outline-offset: -4px;
+}
+.dn-mobile .no-event {
+  padding: 2px 4px 2px 14px;
+  border-radius: 11px;
+}
+.dn-mobile .no-event .section-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.dn-mobile .no-event .primary {
+  background: transparent;
+  color: #126b50;
+}
+.dn-mobile .event-mascot {
+  display: none;
+}
+.dn-mobile .notice {
+  padding: 8px 12px;
+  gap: 8px;
+  font-size: 13px;
+  border-radius: 11px;
+  margin-top: 8px;
+}
+.dn-mobile .feed {
+  margin-top: 12px;
+  border: 1px solid #e5eae7;
+  border-radius: 16px;
+  box-shadow: 0 2px 5px #17322706;
+  background: #fff;
+}
+.dn-mobile .stream {
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+.dn-mobile .feed-heading {
+  gap: 0;
+  flex-wrap: nowrap;
+  padding: 0 12px;
+  border-bottom: 1px solid #e9edea;
+}
+.dn-mobile .modes {
+  gap: clamp(8px, 3vw, 22px);
+}
+.dn-mobile .mode {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 0;
+  min-height: 52px;
+  font-size: clamp(14px, 4vw, 16px);
+  color: #54695e;
+}
+.dn-mobile .mode.active {
+  color: #172e23;
+  font-weight: 680;
+}
+.dn-mobile .active::after {
+  bottom: 0;
+  width: 28px;
+  height: 3px;
+  background: #157654;
+}
+.filter-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  margin-left: auto;
+  color: #52695f;
+}
+.filter-toggle.applied::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #126b50;
+}
+.dn-mobile .quick {
+  padding: 0;
+  margin: 0;
+  min-height: 44px;
+  font-size: 13px;
+  gap: 3px;
+  white-space: nowrap;
+}
+.dn-mobile .quick :deep(.glyph),
+.dn-mobile .notice :deep(.glyph),
+.dn-mobile .feature-share :deep(.glyph) {
+  width: 17px !important;
+  height: 17px !important;
+}
+.dn-mobile .topics {
+  padding: 7px 12px;
+  margin: 0;
+}
+.dn-mobile .chips {
+  gap: 6px;
+}
+.dn-mobile .chip {
+  padding: 0 11px;
+  font-size: 13px;
+  line-height: 34px;
+  border-block: 5px solid transparent;
+  border-radius: 12px;
+  background-clip: padding-box;
+}
+@media screen and (max-width: 389px) {
+  .dn-mobile .feed-heading {
+    padding: 0 7px;
+  }
+  .dn-mobile .modes {
+    gap: clamp(6px, 2.2vw, 9px);
+  }
+  .dn-mobile .quick :deep(.glyph) {
+    display: none;
   }
 }
 /* #endif */

@@ -227,6 +227,7 @@ async function exercise(mobile, { storageState, portraitPath }) {
   const page = await open(mobile, storageState, images)
   const matches = (url) => url.origin === site.origin && url.pathname === portraitPath
   await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
+  if (mobile) await page.locator('.main-stream .mode').filter({ hasText: '社区话题' }).tap()
   const retry = page.locator('.post .gallery .photo.failed')
   await retry.waitFor()
   assert.match(await retry.innerText(), /重试/)

@@ -53,7 +53,11 @@
             @keydown.enter.prevent="switchTab(tab.key)"
             @keydown.space.prevent="switchTab(tab.key)"
           >
-            <view class="nav-symbol" aria-hidden="true">
+            <view
+              class="nav-symbol"
+              :class="{ 'has-unread': tab.key === 'inbox' && unread }"
+              aria-hidden="true"
+            >
               <WebIcon :name="tab.icon" :size="tab.key === 'write' ? 24 : 22" />
               <view v-if="tab.key === 'inbox' && unread" class="red-dot">
                 {{ unread > 99 ? '99+' : unread }}
@@ -88,11 +92,18 @@
           >
             <WebIcon :name="searching ? 'x' : 'search'" :size="22" />
           </button>
-          <button class="primary desktop-publish" @tap="publish()">
+          <button v-bind="keyboardButton" class="primary desktop-publish" @tap="publish()">
             <DnIcon name="plus" color="white" :size="34" />
             发布
           </button>
-          <view class="desktop-avatar tap" @tap="switchTab('account')">
+          <view
+            class="desktop-avatar tap"
+            role="button"
+            tabindex="0"
+            aria-label="我的空间"
+            @keydown.enter.space.prevent="switchTab('account')"
+            @tap="switchTab('account')"
+          >
             <Avatar :user="state.me" :size="70" />
           </view>
         </view>
@@ -157,8 +168,8 @@
     </view>
     <view role="main">
       <HomeFeed ref="feed" :active="showContent && page === 'community'" @events="openSchedule">
-        <WebAccountHint v-if="!searching" @account="switchTab('account')" />
-        <InstallGuide v-if="isShared && !searching" class="home-install" hint />
+        <WebAccountHint v-if="!apk && !searching" @account="switchTab('account')" />
+        <InstallGuide v-if="!apk && isShared && !searching" class="home-install" hint />
       </HomeFeed>
       <KeepAlive :max="3">
         <EventBoard
@@ -187,6 +198,10 @@
     </view>
     <view class="bottom-space" />
   </view>
+  <AccountSecurity
+    v-if="phase === 'ready' && state.me.active && isShared && page === 'account'"
+    :key="'account-security-' + state.me.id"
+  />
   <ShareSheet v-if="sharing" :target="sharing" @close="closeShare" />
   <!-- #endif -->
 </template>
@@ -222,7 +237,10 @@ import SavedDesk from '@/components/web/SavedDesk.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 import InstallGuide from '@/components/InstallGuide.vue'
 import { nextTick } from 'vue'
-import { useDesktop } from '@/lib/webLayout'
+import { keyboardButton, useDesktop } from '@/lib/webLayout'
+import { provideDeskViewState } from '@/lib/deskViewState'
+import AccountSecurity from '@/components/AccountSecurity.vue'
+const apk = navigator.userAgent.includes('DNCommunityAndroid/')
 const desktop = useDesktop()
 const positions = new Map<string, number>()
 const showContent = computed(() => !searching.value || !query.value.trim())
@@ -247,6 +265,17 @@ const tabs = [
   { key: 'account', name: '我的', icon: 'user-round' },
 ]
 const page = ref('community')
+provideDeskViewState(page)
+// Reset only when the guest gate is replaced. Preserve a returning member's scroll on back.
+watch(
+  () => phase.value === 'ready' && state.me.active,
+  (active, previous) => {
+    if (active && !previous) {
+      positions.clear()
+      scrollMobile()
+    }
+  },
+)
 watch(
   () => state.me.id,
   (id, previous) => {
@@ -625,6 +654,13 @@ onShow(() => {
     gap: 5px;
     font-size: 15px;
   }
+  .nav-symbol.has-unread {
+    margin-right: 14px;
+  }
+  .nav-item .red-dot {
+    right: -13px;
+    top: -9px;
+  }
   .tools {
     gap: 8px;
   }
@@ -636,10 +672,10 @@ onShow(() => {
 @media screen and (max-width: 859px) {
   .root {
     --mobile-nav-height: 66px;
-    --mobile-gutter: clamp(10px, 3.6vw, 22px);
+    --mobile-gutter: clamp(13px, 4.5vw, 22px);
   }
   .header {
-    height: 60px;
+    height: 66px;
     padding-inline: var(--mobile-gutter) 6px;
     gap: 4px;
   }
@@ -647,12 +683,12 @@ onShow(() => {
     gap: 8px;
   }
   .brand-img {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
   }
   .brand {
-    font-size: 18px;
+    font-size: 19px;
   }
   .opc {
     font-size: 11px;
@@ -661,7 +697,7 @@ onShow(() => {
     margin-right: 2px;
     font-size: 13px;
     padding-inline: 10px;
-    border-radius: 13px;
+    border-radius: 11px;
   }
   .tools .icon-button {
     width: 44px;
@@ -689,16 +725,11 @@ onShow(() => {
   .nav-symbol {
     height: 30px;
   }
-  .selected .nav-symbol::before {
-    content: '';
-    position: absolute;
-    inset: 0 -13px;
-    border-radius: 16px;
-    background: #def1e4;
-    z-index: -1;
+  .selected .nav-symbol :deep(svg) {
+    stroke-width: 2.35;
   }
   .create .nav-symbol {
-    width: 48px;
+    width: 50px;
     min-height: 30px;
     height: 30px;
     border-radius: 11px;

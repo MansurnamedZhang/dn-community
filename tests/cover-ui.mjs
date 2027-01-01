@@ -120,14 +120,50 @@ async function checkImage(frame, dimensions, asset) {
   return info.src
 }
 
+// The phone's text-only swiper must not start any event downloads, even when swiped.
+async function checkMobileSlides(page) {
+  const slides = page.locator('.feature .slides')
+  const selected = slides.locator('.poster[tabindex="0"]')
+  const box = await slides.boundingBox()
+  assert.ok(box && box.height >= 44 && box.height < 60)
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    for (const [index, title] of [titles.first, titles.local, titles.next].entries()) {
+      if (index) {
+        for (let i = 0; i <= 10; i++) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: i ? 'touchMove' : 'touchStart',
+            touchPoints: [{ x: box.x + box.width * (0.85 - 0.07 * i), y: box.y + box.height / 2 }],
+          })
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      }
+      await selected.locator('.event-title').filter({ hasText: title }).waitFor()
+      await page.waitForFunction(
+        (poster) => {
+          const viewport = poster.closest('.slides').getBoundingClientRect()
+          const current = poster.getBoundingClientRect()
+          return Math.abs(current.x - viewport.x) < 1 && Math.abs(current.width - viewport.width) < 1
+        },
+        await selected.elementHandle(),
+      )
+    }
+    assert.equal(await slides.locator('.cover-picture').count(), 0)
+  } finally {
+    await cdp.detach()
+  }
+}
+
 async function exercise(site, fixture, mobile) {
   const context = await browser.newContext({
     viewport: { width, height: mobile ? 844 : 900 },
+    deviceScaleFactor: mobile ? 2 : 1,
     isMobile: mobile,
     hasTouch: mobile,
     serviceWorkers: 'block',
   })
   const requests = []
+  const backgrounds = []
   const count = (path) => requests.filter((request) => request === path).length
   const releaseState = Promise.withResolvers()
   const sequence = []
@@ -137,6 +173,8 @@ async function exercise(site, fixture, mobile) {
   await context.route('**/*', async (route, request) => {
     const url = new URL(request.url())
     if (url.origin !== site.origin) return route.abort()
+    if (url.pathname.includes('studio-window') || url.pathname === '/static/art/lake.png')
+      backgrounds.push(url.pathname)
     if (url.pathname === '/api/state' && deniedOnce) {
       refreshes++
       if (persistent && refreshes > 1) return route.abort()
@@ -173,8 +211,10 @@ async function exercise(site, fixture, mobile) {
   const listings = () => (mobile ? page.locator('.showcase-link').click() : nav('小橱窗'))
   const event = (title) => page.locator('.board .event').filter({ hasText: title })
   const card = (title) => page.locator('.listing-card').filter({ hasText: title })
-  const poster = (title, index) =>
-    mobile ? page.locator('.poster').filter({ hasText: title }) : page.locator('.spotlight .scene').nth(index)
+  const poster = (index) => page.locator('.spotlight .scene').nth(index)
+  const firstLine = page
+    .locator('.feature .poster[tabindex="0"] .event-title')
+    .filter({ hasText: titles.first })
   // The shared CSP permits blob: as an image source, not as a fetch destination.
   const readable = (blob) =>
     page.evaluate((url) => {
@@ -188,6 +228,11 @@ async function exercise(site, fixture, mobile) {
   try {
     stage = 'viewer login'
     await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
+    await page.locator(mobile ? '.gate-lake' : '.gate-studio').evaluate((img) => img.decode())
+    assert.equal(backgrounds.length, 1)
+    if (mobile) assert.match(backgrounds[0], /studio-window-1080-.*\.webp$/)
+    else assert.match(backgrounds[0], /studio-window-560-.*\.webp$/)
+    if (mobile) await page.locator('.gate .join-mode').click()
     await page.locator('.gate-code input').fill(fixture.invite)
     await page.locator('.gate-name input').fill('合成图片观众')
     await page.locator('.policy-consent').click()
@@ -200,45 +245,63 @@ async function exercise(site, fixture, mobile) {
     const { first, next, tail, product, denied } = Object.fromEntries(
       Object.entries(titles).map(([name, title]) => [name, photo(state, title)]),
     )
-    const start = performance.now()
-    stage = 'first preview and both adjacent slides'
-    const firstBlob = await checkImage(poster(titles.first, 0), [960, 538])
-    const firstMs = Math.round(performance.now() - start)
-    await checkImage(poster(titles.local, 1), [1080, 420], 'coffee.png')
-    await checkImage(poster(titles.next, 2), [960, 538])
-    assert.equal(count(first.preview), 1)
-    assert.equal(count(next.preview), 1)
     await page.locator('.sync-state.live').waitFor()
+    let firstBlob, firstMs
+    if (mobile) {
+      stage = 'swipe the text-only event banner without fetching covers'
+      await firstLine.waitFor()
+      await checkMobileSlides(page)
+      assert.deepEqual(requests, [])
 
-    stage = 'switch to the preloaded coffee illustration'
-    await page
-      .locator(mobile ? '.dots .touch' : '.carousel .slide')
-      .nth(1)
-      .click()
-    await page.waitForFunction(
-      (slide) => {
-        const viewport = slide.closest('.slides, .spotlight').getBoundingClientRect()
-        const box = slide.getBoundingClientRect()
-        return box.width > 0 && Math.abs(box.x - viewport.x) < 1 && Math.abs(box.width - viewport.width) < 1
-      },
-      await poster(titles.local, 1).elementHandle(),
-    )
-    await checkImage(poster(titles.local, 1), [1080, 420], 'coffee.png')
-    if (!mobile) await page.locator('.hero-title').filter({ hasText: titles.local }).waitFor()
+      stage = 'high-DPI event previews and uncropped packaged source'
+      const start = performance.now()
+      await nav('活动')
+      firstBlob = await checkImage(event(titles.first), [960, 538])
+      firstMs = Math.round(performance.now() - start)
+      await checkImage(event(titles.local), [1080, 420], 'coffee.png')
+      await checkImage(event(titles.next), [960, 538])
+      assert.equal(count(first.preview), 1)
+      assert.equal(count(next.preview), 1)
+      assert.equal(count(first.thumb) + count(next.thumb), 0)
+    } else {
+      const start = performance.now()
+      stage = 'first preview and both adjacent slides'
+      firstBlob = await checkImage(poster(0), [960, 538])
+      firstMs = Math.round(performance.now() - start)
+      await checkImage(poster(1), [1080, 420], 'coffee.png')
+      await checkImage(poster(2), [960, 538])
+      assert.equal(count(first.preview), 1)
+      assert.equal(count(next.preview), 1)
 
-    stage = 'event thumbnails and lazy loading'
-    await nav('活动')
-    await checkImage(event(titles.first), [360, 202])
-    await checkImage(event(titles.local), [328, 328], 'coffee-thumb.png')
-    await checkImage(event(titles.next), [360, 202])
-    assert.equal(count(first.thumb), 1)
-    assert.equal(count(next.thumb), 1)
+      stage = 'switch to the preloaded coffee illustration'
+      await page.locator('.carousel .slide').nth(1).click()
+      await page.waitForFunction(
+        (slide) => {
+          const viewport = slide.closest('.slides, .spotlight').getBoundingClientRect()
+          const box = slide.getBoundingClientRect()
+          return box.width > 0 && Math.abs(box.x - viewport.x) < 1 && Math.abs(box.width - viewport.width) < 1
+        },
+        await poster(1).elementHandle(),
+      )
+      await checkImage(poster(1), [1080, 420], 'coffee.png')
+      await page.locator('.hero-title').filter({ hasText: titles.local }).waitFor()
+
+      stage = 'event thumbnails and lazy loading'
+      await nav('活动')
+      await checkImage(event(titles.first), [360, 202])
+      await checkImage(event(titles.local), [328, 328], 'coffee-thumb.png')
+      await checkImage(event(titles.next), [360, 202])
+      assert.equal(count(first.thumb), 1)
+      assert.equal(count(next.thumb), 1)
+    }
+    stage = 'lazy-load the distant event only when scrolled into view'
     const last = event(titles.tail)
     assert.ok((await last.boundingBox()).y > page.viewportSize().height + 450)
-    assert.equal(count(tail.thumb), 0)
+    const tailPath = mobile ? tail.preview : tail.thumb
+    assert.equal(count(tail.preview) + count(tail.thumb), 0)
     await last.scrollIntoViewIfNeeded()
-    await checkImage(last, [360, 202])
-    assert.equal(count(tail.thumb), 1)
+    await checkImage(last, mobile ? [960, 538] : [360, 202])
+    assert.equal(count(tailPath), 1)
 
     stage = 'denied thumbnail triggers a fresh state request'
     const [refresh] = await Promise.all([
@@ -283,18 +346,25 @@ async function exercise(site, fixture, mobile) {
     const before = requests.length
     const back = performance.now()
     await nav('社区')
-    assert.ok((await checkImage(poster(titles.first, 0), [960, 538])) === firstBlob)
+    if (mobile) {
+      await firstLine.waitFor()
+      await nav('活动')
+      assert.equal(await checkImage(event(titles.first), [960, 538]), firstBlob)
+      await nav('社区')
+      await firstLine.waitFor()
+    } else {
+      assert.equal(await checkImage(poster(0), [960, 538]), firstBlob)
+      await checkImage(poster(2), [960, 538])
+      await checkImage(page.locator('.plan').filter({ hasText: titles.first }), [360, 202])
+    }
     const backMs = Math.round(performance.now() - back)
-    await checkImage(poster(titles.next, 2), [960, 538])
-    if (!mobile) await checkImage(page.locator('.plan').filter({ hasText: titles.first }), [360, 202])
     assert.equal(requests.length, before)
     // Exact viewer signatures, with no original, packaged-art, or 403 fallback requests.
     const successful = [
       first.preview,
       next.preview,
-      first.thumb,
-      next.thumb,
-      tail.thumb,
+      ...(mobile ? [] : [first.thumb, next.thumb]),
+      tailPath,
       product.thumb,
       denied.thumb,
     ]
@@ -326,9 +396,12 @@ async function exercise(site, fixture, mobile) {
     // this viewer, but the storage origin keeps rejecting exactly the same signed thumbnail.
     stage = 'persistent rejection permits just one automatic reconciliation'
     deniedOnce = false
+    backgrounds.length = 0
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.locator('.sync-state.live').waitFor()
-    await checkImage(poster(titles.first, 0), [960, 538])
+    if (mobile) await firstLine.waitFor()
+    else await checkImage(poster(0), [960, 538])
+    assert.equal(backgrounds.length, 0, 'restoring a session must not request login artwork')
     sequence.length = 0
     refreshes = 0
     persistent = true

@@ -1183,20 +1183,7 @@ onUnload(() => {
   // even though its temporary URL and bytes must be released immediately.
   if (clipPath.value) missingVideo = true
   clearClip()
-  // One recovery slot per member and source. Never replace a draft from another
-  // page, recreate one the user cleared, or keep a duplicate after publishing.
-  const key = draftKey.value
-  if (
-    !key ||
-    !recoveryBaseline ||
-    busy.value ||
-    eventConflict.value ||
-    draft.value ||
-    readLocal(key, undefined)
-  )
-    return
-  const data = snapshot()
-  if (JSON.stringify(data) !== recoveryBaseline) saveLocal(key, data)
+  keepEventText(false)
 })
 
 const videoEnabled = computed(() => isPost.value && state.videoPosts === true)
@@ -1241,8 +1228,44 @@ function currentEditor() {
   const route = pages[pages.length - 1]?.route
   return !route || route === 'pages/write'
 }
+// A system picker can put the WebView in the background long enough for Android
+// to reclaim it. Reuse the existing member-specific text-only draft policies.
+function beforeMediaPicker() {
+  // #ifdef H5
+  if (!navigator.userAgent.includes('DNCommunityAndroid/')) return
+  if (isPost.value) return keepPost()
+  keepEventText(true)
+  // #endif
+}
+// Only refresh a checkpoint created by this editor. Leave explicit saves and
+// concurrent changes (including deletion in another window) alone.
+function keepEventText(picker: boolean) {
+  const key = draftKey.value
+  if (!key || !recoveryBaseline || busy.value || eventConflict.value) return
+  const existing = readLocal<EventDraft | undefined>(key, undefined)
+  if (pickerCheckpoint) {
+    if (pickerCheckpoint.key !== key || JSON.stringify(existing) !== pickerCheckpoint.value) return
+  } else if (existing || draft.value) return
+  const data = snapshot()
+  const serialized = JSON.stringify(data)
+  if (serialized === recoveryBaseline) {
+    if (pickerCheckpoint && saveLocal(key)) {
+      pickerCheckpoint = undefined
+      draft.value = undefined
+      activeDraft = ''
+    }
+    return
+  }
+  if (serialized === activeDraft) return
+  if (saveLocal(key, data) && picker) {
+    pickerCheckpoint = { key, value: serialized }
+    draft.value = data
+    activeDraft = serialized
+  }
+}
 function choose() {
   if (postLocked.value || reading.value || paths.value.length >= 3) return
+  beforeMediaPicker()
   const session = owner.value
   uni.chooseImage({
     count: 3 - paths.value.length,
@@ -1257,6 +1280,7 @@ function choose() {
 }
 function chooseMovie() {
   if (postLocked.value || reading.value || !videoEnabled.value || clipPath.value) return
+  beforeMediaPicker()
   const session = owner.value
   // #ifdef H5
   selectMovie((file) => {
@@ -1666,6 +1690,7 @@ const templateKey = computed(() => storageKey.value && storageKey.value + ':temp
 const draft = ref<EventDraft>()
 let recoveryBaseline: string | null | undefined
 let activeDraft = ''
+let pickerCheckpoint: { key: string; value: string } | undefined
 const templates = ref<PersonalTemplate[]>([])
 const templateName = ref('')
 watch(
@@ -1735,6 +1760,7 @@ async function saveDraft() {
     return
   const data = snapshot()
   if (!saveLocal(draftKey.value, data)) return toast(localError)
+  pickerCheckpoint = undefined
   draft.value = data
   activeDraft = JSON.stringify(data)
   toast('已存本机，不含图片、受邀名单和收款说明')
@@ -1752,6 +1778,7 @@ async function restoreDraft() {
 async function clearDraft() {
   if (!(await confirm('清除本机草稿？', '当前页面填写的内容仍会保留。'))) return
   if (!saveLocal(draftKey.value)) return toast(localError)
+  pickerCheckpoint = undefined
   draft.value = undefined
   recoveryBaseline = null
   activeDraft = ''

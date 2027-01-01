@@ -325,6 +325,10 @@ try {
     for (const key of ['showModal', 'open', 'close']) delete proto[key]
   })
   const other = await issue(phone, 'approve-375')
+  for (const key of ['Tab', 'Tab', 'Shift+Tab']) {
+    await phone.keyboard.press(key)
+    assert.equal(await phone.locator(dialog + ' :focus').count(), 1)
+  }
   await match(phone, mobile, other, '手机浏览器', 'approve-375')
   await decide(phone, mobile, other, true, 'approve-375')
   for (const page of [pc, mobile, phone]) await verifySession(page, me.id)

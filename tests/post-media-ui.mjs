@@ -113,6 +113,7 @@ try {
   await page.setViewportSize({ width: 375, height: 840 })
   await page.goto(origin + '/')
   await page.reload()
+  await page.getByText('社区话题', { exact: true }).click()
   await click('.post .clip .play')
   await page.waitForFunction(() => document.querySelector('.post .clip video')?.currentTime > 0)
   assert.ok(!page.url().includes('detail'))

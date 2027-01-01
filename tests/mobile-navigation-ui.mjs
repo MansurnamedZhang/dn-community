@@ -55,7 +55,8 @@ async function capture(page, label) {
 
 async function checkHome(page) {
   await page.locator('.home-install .guide-toggle').waitFor()
-  await page.locator('.feature .cover-picture.ready').first().waitFor()
+  await page.locator('.feature .poster[tabindex="0"] .event-title').first().waitFor()
+  assert.equal(await page.locator('.feature .cover-picture').count(), 0)
   assert.deepEqual(await page.locator('.nav-label').allInnerTexts(), ['社区', '活动', '发布', '消息', '我的'])
   for (const width of [320, 390, 768, 860, 959]) {
     await page.setViewportSize({ width, height: 844 })
@@ -177,7 +178,7 @@ async function checkAccountSwitch(page) {
   assert.equal(await page.locator('.navigation').count(), 0)
   await login(page, host)
   await scrollAt(page, 0)
-  assert.equal(await page.locator('.mode.active').innerText(), '社区话题')
+  assert.equal(await page.locator('.mode.active').innerText(), '新鲜动态')
   await nav(page, '我的')
   await page.locator('.profile .identity').filter({ hasText: host.state.me.name }).waitFor()
   await nav(page, '社区')

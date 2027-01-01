@@ -1,9 +1,20 @@
 <template>
   <view class="gate" :class="{ shared: isShared, embedded }">
+    <!-- #ifdef H5 -->
+    <img
+      v-if="!embedded && desktop && phase === 'login'"
+      class="gate-studio"
+      alt=""
+      fetchpriority="high"
+      :srcset="studioFailed ? undefined : studioSet"
+      :src="studioFailed ? studioOriginal : studio"
+      @error="studioFailed = true"
+    />
+    <!-- #endif -->
     <!-- #ifdef MP-WEIXIN -->
     <view v-if="isShared && !embedded" :style="{ height: brandTop + 'px' }" />
     <!-- #endif -->
-    <view v-if="!embedded" class="row brand">
+    <view v-if="!embedded && !photoBrand" class="row brand">
       <image class="brand-img" src="/static/art/mark.png" />
       营里见
       <!-- #ifdef H5 -->
@@ -26,12 +37,22 @@
       <!-- #endif -->
     </view>
     <view class="panel entrance">
-      <image
-        v-if="!embedded && showGateImage"
-        src="/static/art/lake.png"
-        mode="aspectFill"
-        class="gate-image"
-      />
+      <view v-if="!embedded && mobileGate" class="gate-image">
+        <!-- #ifdef H5 -->
+        <img
+          v-if="phase === 'login'"
+          class="gate-lake"
+          alt=""
+          fetchpriority="high"
+          :src="isShared && !lakeFailed ? studioLarge : lake"
+          @error="lakeFailed = true"
+        />
+        <image v-if="photoBrand" class="brand-img photo-brand" src="/static/art/mark.png" alt="营里见" />
+        <!-- #endif -->
+        <!-- #ifdef MP-WEIXIN -->
+        <image v-if="phase === 'login'" class="gate-lake" :src="lake" mode="aspectFill" />
+        <!-- #endif -->
+      </view>
       <!-- #ifdef H5 -->
       <view v-if="shareLabel && phase === 'login'" class="share-intro">
         <view class="share-head">
@@ -99,7 +120,8 @@
       <view v-else class="access">
         <template v-if="isShared">
           <!-- #ifdef H5 -->
-          <view v-if="!shareLabel && !embedded" class="welcome">
+          <view v-if="mobilePassword" class="welcome login-mode" role="heading" aria-level="1">欢迎回来</view>
+          <view v-else-if="!shareLabel && !embedded" class="welcome">
             {{ returning ? '欢迎回到营里见' : '欢迎来到营里见' }}
           </view>
           <!-- #endif -->
@@ -122,7 +144,7 @@
               <DnIcon name="arrow-right" color="green" :size="34" aria-hidden="true" />
             </button>
           </view>
-          <view v-if="!embedded" class="row modes">
+          <view v-if="!embedded && !mobilePassword" class="row modes">
             <button
               class="join-mode"
               role="button"
@@ -154,6 +176,7 @@
           <WebLogin
             v-if="showWebLogin"
             :key="webMethod"
+            :mobile="!desktop && !embedded"
             :recovering="webMethod === 'recover'"
             :busy="busy"
             :authenticate="authenticate"
@@ -254,10 +277,10 @@
         </template>
         <!-- #ifdef H5 -->
         <template v-if="isShared">
-          <view v-if="returning && webMethod === 'password'" class="mobile-login-tip">
+          <view v-if="returning && webMethod === 'password' && !mobilePassword" class="mobile-login-tip">
             {{ embedded ? '可使用已有的 12 位登录码。' : '手机已登录？用 6 位码登录这台设备。' }}
           </view>
-          <view class="web-options">
+          <view class="web-options" :class="{ 'mobile-options': mobilePassword }">
             <button
               v-if="returning && webMethod !== 'password'"
               class="web-password-mode"
@@ -274,12 +297,24 @@
               :disabled="busy"
               @tap="pairing = true"
             >
-              <WebIcon name="monitor-smartphone" :size="18" />
+              <WebIcon v-if="mobilePassword" name="grip" :size="24" />
+              <WebIcon v-else name="monitor-smartphone" :size="18" />
               6 位码登录
+            </button>
+            <button
+              v-if="mobilePassword"
+              class="row join-mode"
+              v-bind="keyboardButton"
+              :disabled="busy"
+              @tap="setMode(false)"
+            >
+              <WebIcon name="user-round-plus" :size="22" />
+              邀请码入驻
             </button>
             <button
               v-if="webMethod !== 'code'"
               class="web-code-mode"
+              :class="{ 'mobile-login-tip': mobilePassword }"
               v-bind="keyboardButton"
               :disabled="busy"
               @tap="setWebMethod('code')"
@@ -330,6 +365,12 @@ import { legacyMember, confirmLegacyAccount } from '@/lib/store'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { initWebInstall } from '@/lib/webInstall'
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
+import studio from './web/studio-window-560.webp'
+import studioLarge from './web/studio-window-1080.webp'
+import studioOriginal from './web/studio-window.webp'
+const studioSet = studio + ' 1x, ' + studioLarge + ' 2x'
+const studioFailed = ref(false)
+const lakeFailed = ref(false)
 const desktop = useDesktop()
 const pairing = ref(false)
 type WebMethod = 'password' | 'code' | 'recover'
@@ -370,15 +411,32 @@ async function resumeAccount() {
   }
 }
 // #endif
-const showGateImage = computed(() => {
+const lake = '/static/art/lake.png'
+const mobileGate = computed(() => {
   // #ifdef H5
-  return !pairing.value
+  return !desktop.value && !pairing.value
   // #endif
   // #ifdef MP-WEIXIN
   return true
   // #endif
 })
 const props = defineProps<{ shareLabel?: string; shareTarget?: ShareTarget; embedded?: boolean }>()
+const photoBrand = computed(() => {
+  // #ifdef H5
+  return isShared.value && mobileGate.value && phase.value === 'login' && !props.shareLabel
+  // #endif
+  // #ifdef MP-WEIXIN
+  return false
+  // #endif
+})
+const mobilePassword = computed(() => {
+  // #ifdef H5
+  return photoBrand.value && !props.embedded && returning.value && webMethod.value === 'password'
+  // #endif
+  // #ifdef MP-WEIXIN
+  return false
+  // #endif
+})
 const loginCodeLabel = computed(() => (isShared.value ? '12 位登录码' : '一次性登录码'))
 const emit = defineEmits<{ leaveShare: []; loginBusy: [busy: boolean] }>()
 const codeSubmitClass = computed(() => {
@@ -416,13 +474,10 @@ const roles = [
 // Prefer sign-in there so an existing member need not register a second time.
 let preferLogin = Boolean(props.embedded || (isShared.value && hasPriorLogin()))
 // #ifdef H5
-if (
-  typeof window !== 'undefined' &&
-  isShared.value &&
-  !applications.value.length &&
-  initWebInstall().state.standalone
-)
-  preferLogin = true
+if (typeof window !== 'undefined' && isShared.value) {
+  const { apk, standalone } = initWebInstall().state
+  if (apk || (standalone && !applications.value.length)) preferLogin = true
+}
 // #endif
 const returning = ref(preferLogin),
   agreed = ref(false),
@@ -432,6 +487,18 @@ const returning = ref(preferLogin),
   busy = ref(false)
 // Keep the venue form unavailable until this login attempt has settled.
 if (props.embedded) watch(busy, (value) => emit('loginBusy', value), { flush: 'sync' })
+// #ifdef H5
+// A long, expanded install guide can otherwise leave the new form's back button above the viewport.
+if (!props.embedded && isShared.value && typeof window !== 'undefined') {
+  watch(
+    [returning, webMethod, pairing],
+    () => {
+      if (!desktop.value && phase.value === 'login') window.scrollTo(0, 0)
+    },
+    { flush: 'post' },
+  )
+}
+// #endif
 // On an expired session the prior-login flag may only be set after Gate mounts.
 // Read it when entering login, never on a clock tick or an application refresh.
 watch(phase, (next) => {
@@ -577,6 +644,12 @@ async function enter(demo?: string) {
 .gate-image {
   width: 100%;
   height: 226rpx;
+  background: linear-gradient(125deg, #d5e9dc, #edf3dd 55%, #c6e1d4);
+}
+.gate-lake {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
   display: block;
 }
 .access {
@@ -938,6 +1011,105 @@ async function enter(demo?: string) {
     padding: 28px;
   }
 }
+@media screen and (max-width: 959.98px) {
+  .gate.shared:not(.embedded) {
+    --gate-gutter: clamp(18px, 6.25vw, 30px);
+    --gate-action-height: clamp(48px, 12.8vw, 54px);
+    max-width: none;
+    min-height: 100vh;
+    min-height: 100svh;
+    padding: 0 0 calc(16px + env(safe-area-inset-bottom));
+    background: #fff;
+    color: #172d23;
+  }
+  .shared .brand,
+  .shared .share-intro,
+  .shared .access,
+  .shared :deep(.install-guide) {
+    width: 100%;
+    max-width: 500px;
+    margin: 0 auto;
+    padding: 0 var(--gate-gutter);
+  }
+  .shared .brand {
+    padding-top: calc(18px + env(safe-area-inset-top));
+    padding-bottom: 16px;
+  }
+  .shared .entrance {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .shared .gate-image {
+    position: relative;
+    height: min(60vw, 300px);
+    height: clamp(132px, min(60vw, 27svh), 300px);
+  }
+  .shared .gate-lake {
+    object-position: 50% 57%;
+  }
+  .shared .photo-brand {
+    position: absolute;
+    left: max(8vw, calc(50% - 224px));
+    top: 27%;
+    width: clamp(54px, 17vw, 80px);
+    height: clamp(54px, 17vw, 80px);
+    border-radius: 26%;
+    box-shadow: 0 3px 14px rgb(15 47 34 / 14%);
+  }
+  .shared .share-intro,
+  .shared .access {
+    padding-top: clamp(18px, 5.6vw, 26px);
+  }
+  .shared .welcome.login-mode {
+    display: block;
+    color: #172d23;
+    font-size: clamp(27px, 8vw, 34px);
+    font-weight: 700;
+    line-height: 1.35;
+    margin-bottom: clamp(18px, 5.6vw, 26px);
+  }
+  .shared .field {
+    border-radius: 11px;
+    background: #f9fbfa;
+  }
+  .shared .primary {
+    min-height: var(--gate-action-height);
+    background: #126b50;
+    border-radius: 12px;
+    font-size: 17px;
+  }
+  .shared .mobile-options {
+    margin-top: 0;
+  }
+  .mobile-options .pair-start,
+  .mobile-options .join-mode {
+    flex: 0 0 100%;
+    justify-content: center;
+    gap: 11px;
+    margin-top: 14px;
+    min-height: var(--gate-action-height);
+    border-radius: 12px;
+    background: #e8f2ec;
+    color: #105d45;
+    font-size: 17px;
+    line-height: 1.4;
+    text-decoration: none;
+  }
+  .mobile-options .pair-start {
+    margin-top: 18px;
+  }
+  .mobile-options .web-code-mode {
+    margin-top: 4px;
+    padding: 0 16px;
+  }
+  .shared .access :deep(.policy-links) {
+    justify-content: center;
+    gap: 0 4px;
+  }
+  .shared :deep(.install-guide) {
+    padding-top: 8px;
+  }
+}
 @media screen and (min-width: 960px) {
   .gate,
   .gate.shared {
@@ -960,7 +1132,15 @@ async function enter(demo?: string) {
     content: '';
     position: absolute;
     inset: 0 49% 0 0;
-    background: #1b4737 url('./web/studio-window.webp') center 56% / cover no-repeat;
+    background: #1b4737;
+  }
+  .gate-studio {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 51%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 56%;
   }
   .gate .brand,
   .gate .entrance,

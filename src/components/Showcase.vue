@@ -96,7 +96,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
+import { useListingViewState } from '@/lib/deskViewState'
 import { listingCategories } from '@/lib/model'
 import { identityText } from '@/lib/memberBadges'
 import { go, member, phase, state } from '@/lib/store'
@@ -108,10 +109,7 @@ import { keyboardButton } from '@/lib/webLayout'
 
 const props = defineProps<{ initialMine?: boolean }>()
 const categories = ['全部', ...listingCategories]
-const mine = ref(!!props.initialMine)
-const category = ref('全部')
-const query = ref('')
-const limit = ref(24)
+const { mine, category, query, limit } = useListingViewState(props.initialMine)
 const filtered = computed(() => category.value !== '全部' || !!query.value.trim())
 const results = computed(() => {
   const keyword = query.value.trim().toLowerCase()
@@ -143,13 +141,6 @@ function switchScope(value: boolean) {
 watch(
   () => props.initialMine,
   (value) => switchScope(!!value),
-)
-watch(
-  () => state.me.id,
-  () => {
-    mine.value = false
-    reset()
-  },
 )
 watch([query, category], () => {
   limit.value = 24

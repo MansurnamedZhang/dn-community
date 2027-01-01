@@ -1,7 +1,13 @@
 <template>
   <view class="post tap" :class="{ moment: item.kind === 'note' }" @tap="detail(item.id)">
     <view class="between post-top">
-      <view class="row author" @tap.stop="person(item.authorId)">
+      <view
+        class="row author"
+        role="button"
+        tabindex="0"
+        @tap.stop="person(item.authorId)"
+        @keydown.enter.space.prevent="person(item.authorId)"
+      >
         <Avatar :user="author" :size="68" />
         <view class="author-info">
           <view class="name cut"><MemberName :user="author" /></view>
@@ -11,7 +17,13 @@
           </view>
         </view>
       </view>
-      <view class="row label" @tap.stop="emit('filter', item.category)">
+      <view
+        class="row label"
+        role="button"
+        tabindex="0"
+        @tap.stop="emit('filter', item.category)"
+        @keydown.enter.space.prevent="emit('filter', item.category)"
+      >
         <text class="hash">#</text>
         {{ item.category }}
       </view>
@@ -24,15 +36,44 @@
     <PhotoGallery v-if="item.images.length" :urls="item.images" />
     <PostVideo v-if="item.video" :entry-id="item.id" :path="item.video" />
     <view class="row post-bottom">
-      <view class="row action">
+      <view
+        class="row action"
+        role="button"
+        tabindex="0"
+        :aria-label="'查看详情，' + count + ' 条评论'"
+        @keydown.enter.space.prevent="detail(item.id)"
+      >
         <DnIcon name="message-circle" color="muted" :size="32" />
         {{ count || '评论' }}
       </view>
-      <view class="row action" :class="{ liked }" @tap.stop="toggleLike">
+      <view
+        class="row action"
+        role="button"
+        tabindex="0"
+        :aria-label="'点赞，' + item.likes.length + ' 人已赞'"
+        :aria-pressed="liked"
+        :class="{ liked }"
+        @tap.stop="toggleLike"
+        @keydown.enter.space.prevent="toggleLike"
+      >
         <DnIcon name="heart" :color="liked ? 'red' : 'muted'" :size="32" />
         {{ item.likes.length || '点赞' }}
       </view>
       <ShareTrigger :item="item" />
+      <!-- #ifdef H5 -->
+      <button
+        v-if="!item.hidden"
+        class="row save"
+        role="button"
+        tabindex="0"
+        :aria-label="isSaved(item.id) ? '取消收藏' : '收藏到本机'"
+        :aria-pressed="isSaved(item.id)"
+        @tap.stop="toggleSaved(item.id)"
+        @keydown.enter.space.prevent="toggleSaved(item.id)"
+      >
+        <WebIcon :name="isSaved(item.id) ? 'bookmark-check' : 'bookmark'" :size="19" />
+      </button>
+      <!-- #endif -->
     </view>
   </view>
 </template>
@@ -50,6 +91,10 @@ import TopicLatest from './TopicLatest.vue'
 import { topicPreview } from './useTopicFeed'
 import Avatar from './Avatar.vue'
 import DnIcon from './Icon.vue'
+// #ifdef H5
+import WebIcon from './web/WebIcon.vue'
+import { isSaved, toggleSaved } from '@/lib/webSaved'
+// #endif
 const props = defineProps<{ item: Entry; count: number }>()
 const emit = defineEmits<{ filter: [category: string] }>()
 const author = computed(() => member(props.item.authorId))
@@ -59,8 +104,11 @@ const busy = ref(false)
 async function toggleLike() {
   if (busy.value) return
   busy.value = true
-  await act('like', { entryId: props.item.id })
-  busy.value = false
+  try {
+    await act('like', { entryId: props.item.id })
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 <style scoped>
@@ -158,4 +206,93 @@ async function toggleLike() {
     margin-top: 14px;
   }
 }
+/* #ifdef H5 */
+.dn-mobile .post {
+  padding: 16px clamp(12px, 3.7vw, 20px) 5px;
+  background: transparent;
+  border-color: #e9edea;
+}
+.dn-mobile .post:last-child {
+  border-bottom: 0;
+}
+.dn-mobile .post-top {
+  gap: 8px;
+}
+.dn-mobile .author {
+  gap: 10px;
+  min-height: 44px;
+}
+.dn-mobile .author :deep(.picture) {
+  width: 40px !important;
+  height: 40px !important;
+}
+.dn-mobile .name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #192d26;
+}
+.dn-mobile .time {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #697b71;
+}
+.dn-mobile .label {
+  font-size: 12px;
+  color: #36745c;
+  background: #edf5ef;
+  border-radius: 7px;
+  line-height: 26px;
+  padding: 0 9px;
+  gap: 4px;
+}
+.dn-mobile .subject {
+  margin: 12px 0 0;
+  font-size: 18px;
+  font-weight: 680;
+  line-height: 1.5;
+  color: #172b24;
+}
+.dn-mobile .body,
+.dn-mobile .post :deep(.note-text) {
+  margin-top: 7px;
+  font-size: 15px;
+  line-height: 1.75;
+  color: #354c41;
+}
+.dn-mobile .post :deep(.gallery) {
+  gap: 6px;
+  margin-top: 12px;
+}
+.dn-mobile .post :deep(.photo) {
+  border-radius: 11px;
+}
+.dn-mobile .post-bottom {
+  gap: clamp(8px, 4vw, 24px);
+  margin-top: 5px;
+}
+.dn-mobile .action,
+.dn-mobile .post :deep(.share-trigger),
+.dn-mobile .save {
+  min-width: 44px;
+  min-height: 44px;
+  gap: 6px;
+  font-size: 13px;
+  color: #5c7067;
+  padding: 0;
+}
+.dn-mobile .post-bottom :deep(.glyph) {
+  width: 18px !important;
+  height: 18px !important;
+}
+.dn-mobile .liked {
+  color: #d05549;
+}
+.dn-mobile .save {
+  margin: 0 -8px 0 auto;
+  justify-content: center;
+}
+.dn-mobile .save[aria-pressed='true'] {
+  color: #126b50;
+}
+/* #endif */
 </style>

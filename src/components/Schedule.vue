@@ -1,24 +1,60 @@
 <template>
-  <view class="week" :class="{ expanded }">
+  <view class="week" :class="{ expanded, compact, 'has-reset': selected !== undefined || away }">
     <view class="between date-head">
       <template v-if="compact">
         <text class="section-title">近期日程</text>
-        <view class="row all tap" @tap="emit('select')">
+        <view
+          class="row all tap"
+          role="button"
+          tabindex="0"
+          @tap="emit('select')"
+          @keydown.enter.space.prevent="emit('select')"
+        >
           查看全部
           <DnIcon name="chevron-right" :size="26" color="muted" />
         </view>
       </template>
       <template v-else>
-        <text class="section-title">{{ heading }}</text>
+        <text class="section-title" aria-live="polite">{{ heading }}</text>
         <view class="row arrows">
-          <button v-if="selected !== undefined" class="clear" @tap="emit('select', undefined)">
+          <button
+            v-if="selected !== undefined"
+            class="clear"
+            role="button"
+            tabindex="0"
+            @tap="emit('select', undefined)"
+            @keydown.enter.space.prevent="emit('select', undefined)"
+          >
             全部日期
           </button>
-          <button v-else-if="away" class="today-link" @tap="backToToday">今天</button>
-          <button class="arrow previous" :aria-label="expanded ? '上个月' : '上一周'" @tap="move(-1)">
+          <button
+            v-else-if="away"
+            class="today-link"
+            role="button"
+            tabindex="0"
+            @tap="backToToday"
+            @keydown.enter.space.prevent="backToToday"
+          >
+            今天
+          </button>
+          <button
+            class="arrow previous"
+            role="button"
+            tabindex="0"
+            :aria-label="expanded ? '上个月' : '上一周'"
+            @tap="move(-1)"
+            @keydown.enter.space.prevent="move(-1)"
+          >
             <DnIcon name="chevron-right" :size="32" />
           </button>
-          <button class="arrow next" :aria-label="expanded ? '下个月' : '下一周'" @tap="move(1)">
+          <button
+            class="arrow next"
+            role="button"
+            tabindex="0"
+            :aria-label="expanded ? '下个月' : '下一周'"
+            @tap="move(1)"
+            @keydown.enter.space.prevent="move(1)"
+          >
             <DnIcon name="chevron-right" :size="32" />
           </button>
         </view>
@@ -30,6 +66,10 @@
         :key="d.key"
         class="day tap"
         :class="{ today: d.today }"
+        role="button"
+        tabindex="0"
+        :aria-label="d.label"
+        @keydown.enter.space.prevent="choose(d.key)"
         @tap="choose(d.key)"
       >
         <text class="weekday">{{ d.week }}</text>
@@ -59,14 +99,18 @@
                 day: page.active && !d.outside,
                 today: d.today,
                 chosen: d.key === selected,
+                highlighted: d.key === (selected ?? today),
                 outside: d.outside,
               }"
               role="button"
-              :tabindex="page.active ? 0 : -1"
+              :tabindex="page.active && d.key === focusDay ? 0 : -1"
+              :data-day="page.active ? d.key : undefined"
               :aria-label="d.label"
+              :aria-current="d.today ? 'date' : undefined"
               :aria-pressed="d.key === selected"
               @tap="page.active && !dragged && choose(d.key)"
-              @keydown.enter.space.prevent="choose(d.key)"
+              @keydown.enter.space.prevent="page.active && choose(d.key)"
+              @keydown="page.active && navigate($event, d.key)"
             >
               <text v-if="!expanded" class="weekday">{{ d.week }}</text>
               <text class="num">{{ d.day }}</text>
@@ -78,9 +122,12 @@
       <button
         class="row calendar-toggle"
         hover-class="none"
+        role="button"
+        tabindex="0"
         :aria-label="expanded ? '收起月历' : '展开月历'"
         :aria-expanded="expanded"
         @tap="toggle"
+        @keydown.enter.space.prevent="toggle"
       >
         <view class="row handle" aria-hidden="true">
           <view class="caret">
@@ -92,7 +139,7 @@
   </view>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, ref, watch } from 'vue'
 import DnIcon from './Icon.vue'
 import { calendarDays, calendarTitle, monthStart, pageStep, weekdays, weekFor } from '@/lib/calendar'
 import { now, dayKey } from '@/lib/store'
@@ -101,7 +148,7 @@ import { type EventFilter, events, lastEventDay, matchesEventDay, myEvents } fro
 const props = defineProps<{ compact?: boolean; selected?: number; mode?: EventFilter }>()
 const emit = defineEmits<{ select: [day?: number]; monthChange: [firstDay?: number] }>()
 const today = computed(() => dayKey(now.value))
-const week = ref<number>()
+const week = ref(props.selected === undefined ? undefined : weekFor(props.selected, today.value))
 const month = ref<number>()
 watch(month, (start) => emit('monthChange', start))
 const expanded = computed(() => month.value !== undefined)
@@ -157,6 +204,28 @@ const pages = computed(() =>
 const heightClass = computed(() =>
   expanded.value ? 'rows-' + pages.value[current.value].days.length / 7 : '',
 )
+const focusDay = computed(() => {
+  const days = pages.value[current.value].days
+  const target = props.selected ?? today.value
+  return days.some((d) => !d.outside && d.key === target) ? target : first.value
+})
+const vm = getCurrentInstance()
+const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
+async function navigate(event: KeyboardEvent, key: number) {
+  // #ifdef H5
+  const offset = offsets[event.key]
+  if (!offset || event.altKey || event.ctrlKey || event.metaKey) return
+  event.preventDefault()
+  const target = key + offset
+  if (expanded.value) month.value = monthStart(target)
+  else if (target < first.value || target >= first.value + 7) week.value = weekFor(target, today.value)
+  emit('select', target)
+  await nextTick()
+  // All three swiper pages are mounted. Only the active one has data-day attributes.
+  const root: HTMLElement | undefined = vm?.proxy?.$el
+  root?.querySelector<HTMLElement>('[data-day="' + target + '"]')?.focus()
+  // #endif
+}
 
 function toggle() {
   if (expanded.value) collapse()
@@ -364,4 +433,143 @@ function choose(key: number) {
     font-size: 14px;
   }
 }
+/* #ifdef H5 */
+.dn-mobile .week {
+  position: relative;
+}
+.dn-mobile .week:not(.expanded) .date-head {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  height: 44px;
+}
+.dn-mobile .date-head .section-title {
+  padding-left: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #52695f;
+}
+.dn-mobile .week.has-reset:not(.expanded) .section-title {
+  display: none;
+}
+.dn-mobile .week.has-reset:not(.expanded) .arrows {
+  width: 100%;
+}
+.dn-mobile .expanded .date-head {
+  margin-bottom: 4px;
+}
+.dn-mobile .expanded .section-title {
+  font-size: 16px;
+  color: #192d26;
+  font-weight: 650;
+}
+.dn-mobile .arrows {
+  margin: 0;
+}
+.dn-mobile .arrow,
+.dn-mobile .clear,
+.dn-mobile .today-link {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 6px;
+}
+.dn-mobile .clear,
+.dn-mobile .today-link {
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: #126b50;
+}
+.dn-mobile .arrow {
+  width: 44px;
+  height: 44px;
+}
+.dn-mobile .arrow :deep(.glyph) {
+  width: 17px !important;
+  height: 17px !important;
+}
+.dn-mobile .calendar-toggle {
+  position: relative;
+  width: 84px;
+  height: 44px;
+  margin: 0 auto;
+}
+.dn-mobile .handle {
+  width: 56px;
+  height: 24px;
+  background: #edf5ef;
+  border-radius: 10px;
+}
+.dn-mobile .caret :deep(.glyph) {
+  width: 20px !important;
+  height: 20px !important;
+}
+.dn-mobile .date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.dn-mobile .calendar-swiper,
+.dn-mobile .cell {
+  height: 64px;
+}
+.dn-mobile .cell {
+  width: 100%;
+  max-width: 54px;
+  margin: 0 auto;
+  gap: 3px;
+  padding: 0;
+  border-radius: 10px;
+}
+.dn-mobile .cell:focus-visible {
+  outline: 2px solid #338361;
+  outline-offset: -3px;
+}
+.dn-mobile .expanded .cell {
+  height: 44px;
+  padding-top: 5px;
+}
+.dn-mobile .rows-4 {
+  height: 176px;
+}
+.dn-mobile .rows-5 {
+  height: 220px;
+}
+.dn-mobile .rows-6 {
+  height: 264px;
+}
+.dn-mobile .weekday {
+  font-size: 12px;
+  line-height: 18px;
+}
+.dn-mobile .weekday-row .weekday {
+  line-height: 30px;
+}
+.dn-mobile .num {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 23px;
+}
+.dn-mobile .expanded .num {
+  font-size: 14px;
+}
+.dn-mobile .pin {
+  width: 5px;
+  height: 5px;
+}
+.dn-mobile .cell.highlighted {
+  background: #146d51;
+  color: #fff;
+}
+.dn-mobile .highlighted .weekday {
+  color: #fff;
+}
+.dn-mobile .highlighted .pin.has {
+  background: #d6f69b;
+}
+.dn-mobile .cell.highlighted:focus-visible {
+  outline-color: #d6f69b;
+}
+/* #endif */
 </style>

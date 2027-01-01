@@ -13,6 +13,12 @@ const desktop = useDesktop()
 // #endif
 
 const picking = ref(false)
+const list = ref<'conversations' | 'notices'>('conversations')
+const filtersOpen = ref(false)
+function choose(key: typeof list.value) {
+  list.value = key
+  picking.value = false
+}
 const compact = computed(() => {
   // #ifdef H5
   if (desktop.value) return false
@@ -42,6 +48,13 @@ const filters = ['全部通知', '未读', '已读'] as const
 const filter = ref<(typeof filters)[number]>('全部通知')
 const reading = ref(false)
 const unread = computed(() => state.notices.reduce((n, item) => n + Number(!item.read), 0))
+const messageTabs = computed(
+  () =>
+    [
+      { key: 'conversations', name: '会话', count: chatUnread.value },
+      { key: 'notices', name: '通知', count: unread.value },
+    ] as const,
+)
 const noticeItems = computed(() => {
   const ids = new Set(state.entries.map((item) => item.id))
   for (const listing of state.listings) ids.add(listing.id)
@@ -67,11 +80,41 @@ async function markAllRead() {
 <template>
   <view v-if="state.me.active" class="page inbox">
     <view class="between heading">
-      <view class="row">
+      <!-- #ifdef H5 -->
+      <view v-if="compact" class="row message-tabs" role="group" aria-label="消息类型">
+        <button
+          v-for="option in messageTabs"
+          :key="option.key"
+          class="message-tab row"
+          role="button"
+          tabindex="0"
+          :aria-pressed="list === option.key"
+          @tap="choose(option.key)"
+          @keydown.enter.space.prevent="choose(option.key)"
+        >
+          {{ option.name }}
+          <text v-if="option.count" class="tab-unread">{{ option.count > 99 ? '99+' : option.count }}</text>
+        </button>
+      </view>
+      <button
+        v-if="compact && list === 'conversations' && !picking"
+        class="tools-toggle row"
+        role="button"
+        tabindex="0"
+        aria-label="会话筛选与搜索"
+        :aria-expanded="filtersOpen"
+        @tap="filtersOpen = !filtersOpen"
+        @keydown.enter.space.prevent="filtersOpen = !filtersOpen"
+      >
+        <WebIcon :name="filtersOpen ? 'x' : 'sliders-horizontal'" :size="19" />
+      </button>
+      <!-- #endif -->
+      <view v-if="!compact" class="row">
         <text class="title">{{ compact ? '消息' : '消息中心' }}</text>
         <text v-if="chatUnread + unread" class="tag count">{{ chatUnread + unread }} 条提醒</text>
       </view>
       <button
+        v-if="!compact || list === 'conversations'"
         class="new-chat"
         :class="picking ? 'secondary' : 'primary'"
         role="button"
@@ -85,8 +128,14 @@ async function markAllRead() {
     </view>
     <view class="columns">
       <ChatPicker v-if="picking" @select="startDirect" @close="picking = false" />
-      <ConversationList v-else :compact="compact" :unread="chatUnread" />
-      <view class="panel notifications">
+      <ConversationList
+        v-else
+        v-show="!compact || list === 'conversations'"
+        :compact="compact"
+        :tools-visible="!compact || filtersOpen"
+        :unread="chatUnread"
+      />
+      <view v-show="!compact || list === 'notices'" class="panel notifications">
         <TopicFollows v-if="state.topicTools" inbox />
         <view class="row filters">
           <button
@@ -386,6 +435,94 @@ async function markAllRead() {
   .show-all {
     width: fit-content;
     margin: 10px auto 0;
+  }
+}
+/* #endif */
+/* #ifdef H5 */
+@media (max-width: 959px) {
+  .page.inbox {
+    padding: 4px 0 0;
+    background: #fff;
+    min-height: calc(100vh - 133px);
+  }
+  .heading {
+    min-height: 56px;
+    padding: 0 clamp(14px, 4.6vw, 28px);
+    margin: 0;
+    gap: 5px;
+    border-bottom: 1px solid #e9eee9;
+  }
+  .message-tabs {
+    gap: clamp(12px, 4.8vw, 24px);
+    margin-right: auto;
+  }
+  .message-tab {
+    position: relative;
+    height: 55px;
+    border-radius: 0;
+    gap: 4px;
+    font-size: clamp(16px, 4.5vw, 19px);
+    font-weight: 600;
+    color: #65776e;
+  }
+  .message-tab[aria-pressed='true'] {
+    color: #113e30;
+    font-weight: 750;
+  }
+  .message-tab[aria-pressed='true']::before {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 1px;
+    width: 32px;
+    height: 4px;
+    background: #137451;
+    border-radius: 4px;
+  }
+  .tab-unread {
+    font-size: 12px;
+    line-height: 18px;
+    min-width: 18px;
+    padding: 0 4px;
+    border-radius: 12px;
+    background: #e7f3ec;
+    color: #126348;
+  }
+  .tools-toggle {
+    width: 40px;
+    min-height: 44px;
+    justify-content: center;
+    color: #496959;
+  }
+  .new-chat {
+    padding: 0 11px;
+    min-height: 38px;
+    font-size: 14px;
+    border-radius: 12px;
+    white-space: nowrap;
+    gap: 3px;
+  }
+  .notifications {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .columns {
+    gap: 0;
+  }
+}
+@media (max-width: 359px) {
+  .message-tabs {
+    gap: 10px;
+  }
+  .new-chat {
+    font-size: 13px;
+    padding: 0 8px;
+  }
+  .message-tab {
+    gap: 2px;
+  }
+  .tools-toggle {
+    width: 34px;
   }
 }
 /* #endif */

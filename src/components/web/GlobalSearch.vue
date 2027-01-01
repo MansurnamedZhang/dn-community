@@ -1,23 +1,33 @@
 <template>
-  <view class="finder" @keydown.esc.stop="close">
-    <view v-if="open" class="dismiss" @tap="close" />
+  <view
+    ref="finder"
+    class="finder"
+    :role="open ? 'dialog' : 'search'"
+    :aria-modal="open || undefined"
+    aria-label="搜索社区"
+  >
+    <view v-if="open" class="dismiss" @tap="dismiss" />
     <view class="searchbox" :class="{ open }">
       <button v-bind="keyboardButton" class="icon-button" aria-label="搜索社区" @tap="focusSearch">
         <WebIcon name="search" :size="18" />
       </button>
-      <input
-        class="query"
-        v-model="query"
-        :focus="open"
-        aria-label="搜索活动、话题、评论、橱窗或成员"
-        placeholder="搜索活动、话题、评论、橱窗或成员"
-        confirm-type="search"
-        @focus="open = true"
-        @confirm="pick()"
-        @keydown.up.prevent="move(-1)"
-        @keydown.down.prevent="move(1)"
-      />
-      <button v-bind="keyboardButton" v-if="open" aria-label="关闭搜索" class="icon-button" @tap="close">
+      <view class="query">
+        <!-- Native input events are synchronous. A throttled uni-input can reopen a dismissed search. -->
+        <component
+          :is="'input'"
+          type="search"
+          :value="query"
+          aria-label="搜索活动、话题、评论、橱窗或成员"
+          placeholder="搜索活动、话题、评论、橱窗或成员"
+          autocomplete="off"
+          @click="focusSearch"
+          @input="updateQuery"
+          @keydown.enter="confirmQuery"
+          @keydown.up.prevent="move(-1)"
+          @keydown.down.prevent="move(1)"
+        />
+      </view>
+      <button v-bind="keyboardButton" v-if="open" aria-label="关闭搜索" class="icon-button" @tap="dismiss">
         <WebIcon name="x" :size="16" />
       </button>
       <text v-else class="key">Ctrl K</text>
@@ -59,7 +69,7 @@
 </template>
 <script setup lang="ts">
 import { keyboardButton } from '@/lib/webLayout'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { onHide } from '@dcloudio/uni-app'
 import { state, detail, person } from '@/lib/store'
 import { searchContent, type SearchHit } from '@/lib/search'
@@ -67,6 +77,11 @@ import { memberMatches } from '@/lib/webPeople'
 import { badgeLabel } from '@/lib/memberBadges'
 import CommentMatch from '@/components/CommentMatch.vue'
 import WebIcon from './WebIcon.vue'
+const finder = ref<HTMLElement | ComponentPublicInstance>()
+function root(): HTMLElement | undefined {
+  return finder.value instanceof HTMLElement ? finder.value : finder.value?.$el
+}
+let previousFocus: HTMLElement | undefined
 const open = ref(false)
 const query = ref('')
 const scopes = ['全部', '活动', '话题', '动态', '橱窗', '成员']
@@ -96,18 +111,37 @@ watch([query, scope], () => {
 })
 function focusSearch() {
   open.value = true
-  document.querySelector<HTMLInputElement>('.finder input')?.focus()
+  root()?.querySelector('input')?.focus()
+}
+function updateQuery(event: Event) {
+  query.value = (event.target as HTMLInputElement).value
+  open.value = true
+}
+function confirmQuery(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
+  if (open.value) pick()
+  else focusSearch()
 }
 function close() {
   open.value = false
   query.value = ''
   scope.value = '全部'
-  document.querySelector<HTMLInputElement>('.finder input')?.blur()
+  previousFocus = undefined
+  root()?.querySelector('input')?.blur()
+}
+function dismiss() {
+  const target = previousFocus?.isConnected
+    ? previousFocus
+    : root()?.querySelector<HTMLElement>('.icon-button')
+  close()
+  target?.focus()
 }
 function move(by: number) {
+  if (!open.value) return focusSearch()
   if (!rows.value.length) return
   position.value = (position.value + by + rows.value.length) % rows.value.length
-  void nextTick(() => document.querySelector('.finder .hit.active')?.scrollIntoView({ block: 'nearest' }))
+  void nextTick(() => root()?.querySelector('.hit.active')?.scrollIntoView({ block: 'nearest' }))
 }
 function pick(i = position.value) {
   const row = rows.value[i]
@@ -118,10 +152,29 @@ function pick(i = position.value) {
 }
 function shortcut(e: KeyboardEvent) {
   const stack = getCurrentPages()
-  if (stack[stack.length - 1]?.route !== 'pages/index') return
-  if (e.key === 'Escape' && open.value) close()
+  if (
+    stack[stack.length - 1]?.route !== 'pages/index' ||
+    e.isComposing ||
+    document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not(.finder), uni-modal')
+  )
+    return
+  if (open.value && e.key === 'Escape') {
+    e.preventDefault()
+    return dismiss()
+  }
+  if (open.value && e.key === 'Tab') {
+    e.preventDefault()
+    // Results can change while open, so compute the focus order on each Tab.
+    const controls = Array.from(root()?.querySelectorAll<HTMLElement>('input, [tabindex="0"]') ?? [])
+    if (!controls.length) return
+    const index = controls.findIndex((element) => element === document.activeElement)
+    const next = index < 0 ? 0 : (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length
+    return controls[next].focus()
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
+    const active = document.activeElement
+    if (!open.value && active instanceof HTMLElement && active !== document.body) previousFocus = active
     focusSearch()
   }
 }
@@ -171,10 +224,24 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
 .query {
   flex: 1;
   min-width: 0;
+  height: 100%;
+}
+.query input {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  font-family: inherit;
   font-size: 14px;
   color: #192d26;
   height: 100%;
   background: transparent;
+}
+.query input::-webkit-search-cancel-button {
+  display: none;
+}
+.searchbox:focus-within {
+  border-color: #60a891;
 }
 .key {
   border-radius: 5px;

@@ -97,6 +97,36 @@ function posterImage(
 // #ifdef H5
 const filename = 'DN营里见.png'
 
+export function androidPoster() {
+  return navigator.userAgent.includes('DNCommunityAndroid/')
+}
+
+async function saveAndroidPoster(blob: Blob) {
+  const port = (window as Window & { dnPosterPort?: MessagePort }).dnPosterPort
+  if (!port) throw new Error('无法连接系统保存功能，请重新打开应用后重试')
+  if (port.onmessage) throw new Error('系统尚未返回操作结果，请勿重复操作')
+  if (blob.type !== 'image/png' || blob.size > 8 * 1024 * 1024) throw new Error('海报文件异常，请重新生成')
+  await new Promise<void>((resolve, reject) => {
+    const reader = new FileReader()
+    const finish = (status: unknown) => {
+      port.onmessage = null
+      if (status === 'saved') resolve()
+      else if (status === 'cancelled') reject(new Error('已取消保存'))
+      else reject(new Error('保存失败，请检查存储空间或更换保存位置'))
+    }
+    port.onmessage = (event) => finish(event.data)
+    reader.onerror = reader.onabort = () => finish('failed')
+    reader.onload = () => {
+      try {
+        port.postMessage(reader.result)
+      } catch {
+        finish('failed')
+      }
+    }
+    reader.readAsDataURL(blob)
+  })
+}
+
 function fileShare(blob: Blob) {
   try {
     if (!navigator.share || !navigator.canShare) return
@@ -116,6 +146,7 @@ async function webImage(content: PosterContent, isCurrent: () => boolean, art?: 
   if (!blob?.size) throw new Error(failed)
   const src = URL.createObjectURL(blob)
   async function save() {
+    if (androidPoster()) return saveAndroidPoster(blob!)
     const link = document.createElement('a')
     if (!('download' in link)) throw new Error('请长按海报保存图片')
     link.href = src

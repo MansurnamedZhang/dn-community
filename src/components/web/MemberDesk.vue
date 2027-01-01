@@ -82,17 +82,15 @@
 </template>
 <script setup lang="ts">
 import { keyboardButton } from '@/lib/webLayout'
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
+import { useDeskViewState } from '@/lib/deskViewState'
 import { state, person, go } from '@/lib/store'
 import { memberMatches } from '@/lib/webPeople'
 import Avatar from '../Avatar.vue'
 import MemberName from '../MemberName.vue'
 import WebIcon from './WebIcon.vue'
 const members = computed(() => state.members.filter((u) => u.active))
-const query = ref(''),
-  tag = ref(''),
-  mode = ref(0),
-  limit = ref(24)
+const { memberQuery: query, tag, mode, memberLimit: limit } = useDeskViewState()
 function clearFilters() {
   query.value = ''
   tag.value = ''

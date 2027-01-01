@@ -58,6 +58,7 @@ async function register(mobile, code, name, fault = {}) {
     if (/dn_agent_|Content Security Policy/.test(message.text())) errors++
   })
   await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
+  if (mobile) await page.locator('.gate .join-mode').click()
   await page.locator('.gate-code input').fill(code)
   await page.locator('.gate-name input').fill(name)
   await page.locator('.policy-consent').click()
@@ -164,7 +165,13 @@ async function checkSamples(page) {
       }),
     )
   }
-  await visibleImage('.poster', '手冲咖啡体验', 'coffee')
+  await page
+    .locator('.feature .poster[tabindex="0"] .event-title')
+    .filter({ hasText: '手冲咖啡体验' })
+    .waitFor()
+  await page.locator('.nav-item').filter({ hasText: '活动' }).click()
+  await visibleImage('.board .event', '手冲咖啡体验', 'coffee')
+  await page.locator('.nav-item').filter({ hasText: '社区' }).click()
   await page.getByText('新鲜动态', { exact: true }).click()
   await visibleImage('.post', '今天的工作台', 'studio')
   console.log('PASS member page renders first Agent cover and MCP note image after grant revocation')
