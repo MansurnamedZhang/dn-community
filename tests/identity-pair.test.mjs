@@ -28,6 +28,122 @@ function fixture(t) {
   return { sql, call, login, first, second, start, inspect, decide, poll }
 }
 
+function digitFixture(t) {
+  const f = fixture(t)
+  const issue = (who = f.first) => f.call({ op: 'pairCodeCreate' }, who)
+  const claim = (code, device = '手机浏览器') => f.call({ op: 'pairStart', mode: 'digits', code, device })
+  const status = ({ grant }, who = f.first) => f.call({ op: 'pairCodeStatus', grant }, who)
+  const decide = ({ grant }, proof, approve, who = f.first) =>
+    f.call({ op: 'pairCodeDecision', grant, proof, approve }, who)
+  return { ...f, issue, claim, status, decideCode: decide }
+}
+
+test('6 位码从手机发码起计时，不因新设备输入重置，数据库只保留摘要', (t) => {
+  const { sql, issue, status, claim, poll, decideCode } = digitFixture(t)
+  const created = issue()
+  assert.ok(/^\d{6}$/.test(created.code))
+  assert.equal(created.expiresAt, now + 120000)
+  assert.equal(status(created).status, 'waiting')
+  for (const code of [123456, 'abcd12', '00000', '0000000', '', null])
+    assert.throws(() => claim(code), { status: 400 })
+  t.mock.timers.setTime(now + 119999)
+  const pair = claim(created.code, '<forged>')
+  const pending = status(created)
+  assert.equal(pair.expiresAt, created.expiresAt)
+  assert.equal(pending.device, '网页浏览器')
+  assert.ok(/^\d{4}$/.test(pair.pin) && pair.pin === pending.pin && pending.proof)
+  const row = sql.get('SELECT * FROM pair_codes')
+  assert.ok(
+    !Object.values(row).some((v) =>
+      [created.code, created.grant, pair.ticket, pair.secret, pending.proof, pair.pin].includes(v),
+    ),
+  )
+  assert.throws(() => claim(created.code), { status: 410 })
+  t.mock.timers.setTime(created.expiresAt)
+  assert.deepEqual(status(created), expired)
+  assert.throws(() => decideCode(created, pending.proof, true), { status: 410 })
+  assert.deepEqual(poll(pair), expired)
+  issue()
+  assert.equal(sql.get('SELECT count(*) AS n FROM pair_codes').n, 1)
+})
+
+test('重新生成、拒绝、取消和退出使临时授权失效，只有原会话能做决定', (t) => {
+  const { sql, call, issue, status, claim, poll, decideCode, first, second, login } = digitFixture(t)
+  const same = login('first', 'c'.repeat(64))
+  const prev = issue()
+  const abandoned = claim(prev.code)
+  const prevProof = status(prev).proof
+  const next = issue()
+  assert.ok(prev.code !== next.code)
+  assert.throws(() => claim(prev.code), { status: 410 })
+  assert.deepEqual(poll(abandoned), expired)
+  const pair = claim(next.code)
+  const { proof } = status(next)
+  for (const other of [second, same]) {
+    assert.deepEqual(status(next, other), expired)
+    assert.throws(() => decideCode(next, proof, true, other), { status: 410 })
+  }
+  assert.throws(() => decideCode(next, prevProof, true), { status: 409 })
+  assert.throws(() => decideCode(next, proof, 'true'), { status: 400 })
+  assert.deepEqual(decideCode(next, proof, false), { status: 'denied' })
+  assert.throws(() => decideCode(next, proof, true), { status: 409 })
+  assert.deepEqual(poll(pair), { status: 'denied' })
+  const cancelled = issue()
+  const blocked = claim(cancelled.code)
+  call({ op: 'pairCodeCancel', grant: cancelled.grant }, first)
+  assert.deepEqual(poll(blocked), expired)
+  const live = issue()
+  const current = claim(live.code)
+  call({ op: 'pairCancel', ticket: current.ticket, secret: blocked.secret })
+  assert.equal(status(live).status, 'pending')
+  decideCode(live, status(live).proof, true)
+  sql.run('DELETE FROM sessions WHERE hash=?', first.hash)
+  assert.deepEqual(poll(current), expired)
+})
+
+test('新旧协议隔离，签发失败回滚，改密撤权后不可领取，数字码仅能兑换一次', (t) => {
+  const { sql, call, issue, status, claim, poll, decideCode, first, second, inspect, decide } =
+    digitFixture(t)
+  const next = issue()
+  const current = claim(next.code)
+  assert.throws(() => inspect(current), { status: 410 })
+  assert.throws(() => decide(current, true), { status: 410 })
+  assert.throws(() => call({ op: 'pairCodeCreate' }), { status: 401 })
+  const { proof } = status(next)
+  decideCode(next, proof, true)
+  assert.deepEqual(decideCode(next, proof, true), { status: 'approved' })
+  assert.throws(
+    () =>
+      sql.transaction(true, () => {
+        assert.equal(handlePair(sql, { op: 'pairPoll', ...current }, null, now).memberId, first.me.id)
+        throw new Error('rollback issuance')
+      }),
+    /rollback issuance/,
+  )
+  assert.deepEqual(poll(current), { status: 'approved', memberId: first.me.id })
+  assert.deepEqual(poll(current), expired)
+  const revoked = issue()
+  const secondGrant = issue(second)
+  const pending = claim(revoked.code)
+  decideCode(revoked, status(revoked).proof, true)
+  revokePairs(sql, first.me.id)
+  assert.deepEqual(poll(pending), expired)
+  assert.equal(status(secondGrant, second).status, 'waiting')
+})
+
+test('6 位临时码允许前导零并保留固定宽度', (t) => {
+  const { sql, issue, claim, status } = digitFixture(t)
+  const issued = issue()
+  sql.run(
+    'UPDATE pair_codes SET codeHash=? WHERE grantHash=?',
+    digest('pair-code/000057'),
+    digest(issued.grant),
+  )
+  assert.throws(() => claim('57'), { status: 400 })
+  const request = claim('000057')
+  assert.equal(status(issued).pin, request.pin)
+})
+
 test('核对码只用于展示，二维码及浏览器凭据均只保存摘要，设备名称使用白名单', (t) => {
   const { sql, start, inspect, poll } = fixture(t)
   for (const device of ['电脑浏览器', '手机浏览器', '<伪造提示>', ['手机浏览器'], undefined]) {

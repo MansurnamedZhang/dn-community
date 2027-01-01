@@ -14,6 +14,7 @@ const guestOps = new Set([
   'venuePoll',
   'pairStart',
   'pairPoll',
+  'pairCancel',
 ])
 
 const miniProgramOps = new Set([
@@ -94,9 +95,9 @@ export function identityAction(
   }
   if (op.startsWith('pair')) {
     const { memberId, ...result } = handlePair(sql, input, session, now)
-    return memberId
-      ? { ...result, ...startSession(sql, memberId, now, { deviceKey: input.deviceKey }) }
-      : result
+    if (!memberId) return result
+    check(op === 'pairPoll', '登录请求无效', 403)
+    return { ...result, ...startSession(sql, memberId, now, { deviceKey: input.deviceKey }) }
   }
   check(op.startsWith('venue'), '不支持的身份操作')
   if (op === 'venueJoin' || op === 'venuePoll')

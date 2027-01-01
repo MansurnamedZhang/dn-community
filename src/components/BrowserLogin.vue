@@ -1,28 +1,70 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { defineComponent, h, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
-import { accessUrl, identityRequest } from '@/lib/identity'
-import { loginGuard } from '@/lib/store'
+import { identityRequest } from '@/lib/identity'
+import { loginGuard, phase } from '@/lib/store'
 import { keyboardButton } from '@/lib/webLayout'
-import AccessQr from '@/components/AccessQr.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 
+const props = defineProps<{ desktop: boolean }>()
 const emit = defineEmits<{ close: [] }>()
-const device = '电脑浏览器'
-const url = ref('')
+const device = ref('')
+// uni-app replaces template inputs. Keep a native text field for one-time codes.
+const NativeInput = defineComponent({ render: () => h('input') })
+const entry = ref('')
+const error = ref('')
 const pin = ref('')
+const remaining = ref(0)
 const message = ref('')
 const approved = ref(false)
+const starting = ref(false)
+const cancelled = '本机登录状态已变更，请重新获取 6 位码'
+const expired = '登录请求已过期，请在手机上重新生成 6 位码'
 let active = true
-let visible = true
-let starting = false
+let pageVisible = true
+let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
-let resume: (() => void) | undefined
+let clock: ReturnType<typeof setTimeout> | undefined
+// Keep credentials out of the rendered code, reactive state and error messages.
+interface Attempt {
+  ticket: string
+  secret: string
+  expiresAt: number
+  valid: () => boolean
+  polling: boolean
+}
+let attempt: Attempt | undefined
+
+function visible() {
+  return active && pageVisible && !document.hidden
+}
+
+function pause() {
+  clearTimeout(timer)
+  clearTimeout(clock)
+}
+
+function cancel(ticket: string, secret: string) {
+  // The server also expires abandoned codes. Never sign out a newly installed session.
+  if (phase.value === 'login' && ticket && secret)
+    void identityRequest('pairCancel', { ticket, secret }).catch(() => {})
+}
+
+function finish(text: string, abandon = false) {
+  pause()
+  const previous = attempt
+  attempt = undefined
+  entry.value = ''
+  error.value = ''
+  pin.value = ''
+  remaining.value = 0
+  message.value = text
+  if (previous && abandon) cancel(previous.ticket, previous.secret)
+}
 
 function dispose() {
   active = false
-  clearTimeout(timer)
-  resume = undefined
+  finish('', true)
 }
 
 function close() {
@@ -30,96 +72,144 @@ function close() {
   emit('close')
 }
 
-function pause() {
-  visible = false
-  clearTimeout(timer)
+function pageHide() {
+  // A browser may cache and later restore this document without remounting it.
+  generation++
+  if (attempt || starting.value) finish('本次登录已取消，请重新获取 6 位码', true)
+  entry.value = ''
 }
 
-function show() {
-  if (visible) return
-  visible = true
-  resume?.()
+function countdown() {
+  if (!attempt || !visible()) return
+  if (!attempt.valid()) return finish(cancelled, true)
+  const left = attempt.expiresAt - Date.now()
+  if (left <= 0) return finish(expired, true)
+  remaining.value = Math.ceil(left / 1000)
+  clock = setTimeout(countdown, left - (remaining.value - 1) * 1000)
+}
+
+async function poll() {
+  const current = attempt
+  if (!current || current.polling || !visible()) return
+  if (!current.valid()) return finish(cancelled, true)
+  if (Date.now() >= current.expiresAt) return finish(expired, true)
+  current.polling = true
+  const { ticket, secret } = current
+  try {
+    const { status } = await identityRequest(
+      'pairPoll',
+      { ticket, secret },
+      // Once the server issues the session this ticket is consumed. Backgrounding
+      // pauses future polls, but only cancellation or an identity change voids a reply.
+      () => attempt === current && active && current.valid() && Date.now() < current.expiresAt,
+    )
+    if (attempt !== current) return
+    if (!current.valid()) return finish(cancelled, true)
+    if (status === 'approved' || status === 'joined') {
+      approved.value = true
+      return finish('已确认，正在登录…')
+    }
+    if (status === 'denied') return finish('已在手机上拒绝登录')
+    if (status === 'expired') return finish(expired)
+    if (status !== 'pending') return finish('无法确认登录状态', true)
+  } catch (reason) {
+    if (attempt !== current || !visible()) return
+    if (!current.valid()) return finish(cancelled, true)
+    if ((reason as { status?: number })?.status === 507)
+      return finish('无法保存登录状态，请检查浏览器存储权限或可用空间后重试。', true)
+    return finish(Date.now() >= current.expiresAt ? expired : '暂时连不上社区', true)
+  } finally {
+    current.polling = false
+  }
+  if (visible()) timer = setTimeout(poll, 2500)
 }
 
 function visibilityChanged() {
-  if (document.hidden) pause()
-  else show()
+  pause()
+  if (!visible()) return
+  countdown()
+  void poll()
 }
 
-function finish(text: string) {
-  clearTimeout(timer)
-  resume = undefined
-  url.value = ''
-  pin.value = ''
-  message.value = text
+function edit(event: Event) {
+  entry.value = (event.target as HTMLInputElement).value
+  error.value = ''
 }
 
-async function start() {
-  if (!active || starting || resume) return
-  // Bind the whole QR attempt to the original decision, including time spent
-  // between requests or in a background tab. Only an explicit refresh starts over.
+async function submit() {
+  if (!visible() || starting.value || attempt || message.value || phase.value !== 'login') return
+  // Accept grouped digits on paste without truncating a longer login code.
+  const code = entry.value.replace(/[\s-]/g, '')
+  if (!/^\d{6}$/.test(code)) {
+    error.value = '请输入手机上生成的 6 位数字'
+    return
+  }
+  // Only an explicit submission may bind a new attempt to a new login decision.
   const valid = loginGuard()
-  const cancelled = '本机登录状态已变更，请刷新二维码后重新扫码'
-  starting = true
-  message.value = ''
+  const version = generation
+  starting.value = true
+  error.value = ''
+  device.value = props.desktop ? '电脑浏览器' : '手机浏览器'
   try {
+    // pairStart cannot issue a session. Keep its reply available for cancellation
+    // if the user left while the one-time code was being claimed.
     const {
       ticket,
       secret,
       pin: digits,
       expiresAt,
-    } = await identityRequest('pairStart', { device }, () => active && valid())
-    if (!active) return
-    if (!valid()) return finish(cancelled)
-    const link = accessUrl('pair', ticket)
-    if (!link || !secret || !/^\d{4}$/.test(digits) || !expiresAt) return finish('无法生成登录二维码')
-    url.value = link
-    pin.value = digits
-    // Keep the poll secret out of the rendered QR, reactive state and error messages.
-    let polling = false
-    const current = () => active && resume === poll
-    const poll = async () => {
-      if (!current() || !visible) return
-      if (!valid()) return finish(cancelled)
-      if (polling) return
-      if (Date.now() >= expiresAt) return finish('二维码已过期')
-      polling = true
-      try {
-        const { status } = await identityRequest('pairPoll', { ticket, secret }, () => current() && valid())
-        if (!current()) return
-        if (!valid()) return finish(cancelled)
-        if (status === 'approved' || status === 'joined') {
-          approved.value = true
-          return finish('已确认，正在登录…')
-        }
-        if (status === 'denied') return finish('已在手机上拒绝登录')
-        if (status === 'expired') return finish('二维码已过期')
-        if (status !== 'pending') return finish('无法确认登录状态')
-      } catch {
-        if (current()) finish(valid() ? '暂时连不上社区' : cancelled)
-        return
-      } finally {
-        polling = false
-      }
-      if (visible) timer = setTimeout(poll, 2500)
+    } = await identityRequest('pairStart', { mode: 'digits', device: device.value, code }, valid)
+    if (!active || generation !== version || !valid() || phase.value !== 'login') {
+      cancel(ticket, secret)
+      if (active && generation === version) finish(cancelled)
+      return
     }
-    resume = poll
-    if (visible) timer = setTimeout(poll, 2500)
-  } catch {
-    if (active) finish(valid() ? '暂时无法生成登录二维码' : cancelled)
+    if (
+      !ticket ||
+      !secret ||
+      typeof digits !== 'string' ||
+      !/^\d{4}$/.test(digits) ||
+      !Number.isFinite(expiresAt)
+    ) {
+      cancel(ticket, secret)
+      return finish('暂时无法核对登录请求，请在手机上重新生成 6 位码')
+    }
+    attempt = { ticket, secret, expiresAt, valid, polling: false }
+    entry.value = ''
+    pin.value = digits
+    countdown()
+    if (attempt && visible()) timer = setTimeout(poll, 2500)
+  } catch (reason) {
+    if (!active || generation !== version) return
+    if (!valid()) return finish(cancelled)
+    const status = (reason as { status?: number })?.status
+    error.value =
+      status === 429
+        ? '尝试次数过多，请稍后再试'
+        : status && status >= 400 && status < 500
+          ? '6 位码无效或已过期，请核对或在手机上重新生成'
+          : '暂时无法核对 6 位码，请稍后重试'
   } finally {
-    starting = false
+    starting.value = false
   }
 }
 
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged)
-  return start()
+  window.addEventListener('pagehide', pageHide)
 })
-onHide(pause)
-onShow(show)
+onHide(() => {
+  pageVisible = false
+  pause()
+})
+onShow(() => {
+  if (pageVisible) return
+  pageVisible = true
+  visibilityChanged()
+})
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', visibilityChanged)
+  window.removeEventListener('pagehide', pageHide)
   dispose()
 })
 </script>
@@ -127,32 +217,51 @@ onBeforeUnmount(() => {
 <template>
   <view class="browser-login">
     <view class="between pair-header">
-      扫码登录
+      6 位码登录
       <button v-bind="keyboardButton" class="row pair-close" @tap="close">
         <WebIcon name="arrow-left" :size="16" />
         返回
       </button>
     </view>
-    <view class="pair-hint">用手机相机或微信「扫一扫」打开网页。若手机上尚未登录，请先登录原账号。</view>
-    <view v-if="url" class="pair-qr">
-      <AccessQr :value="url" />
-    </view>
-    <view v-else class="pair-state" role="status">
-      {{ message || '正在生成登录二维码…' }}
-      <button v-if="message && !approved" v-bind="keyboardButton" class="row pair-refresh" @tap="start">
+    <template v-if="pin">
+      <view class="pair-hint">请在已登录的手机上核对数字并确认登录。</view>
+      <view class="pair-check">
+        <view>待登录设备 · {{ device }}</view>
+        <view class="pair-pin">{{ pin }}</view>
+        <view class="pair-countdown" role="timer">{{ remaining }} 秒后过期</view>
+      </view>
+      <view class="pair-note">这 4 位数字仅供核对，无需输入。若数字不一致，请在手机上拒绝登录。</view>
+    </template>
+    <view v-else-if="message" class="pair-state" role="status">
+      {{ message }}
+      <button v-if="!approved" v-bind="keyboardButton" class="row pair-refresh" @tap="finish('')">
         <WebIcon name="rotate-ccw" :size="16" />
-        刷新二维码
+        重新输入 6 位码
       </button>
     </view>
-    <template v-if="url">
-      <view class="row pair-check" role="status">
-        {{ device }}
-        <text class="pair-pin">{{ pin }}</text>
-      </view>
-      <view class="pair-note">请核对设备和 4 位数字。若不一致，请在手机上拒绝登录。</view>
+    <template v-else>
+      <view class="pair-hint">在已登录的手机上打开「我的 → 登录其他设备」，生成 6 位码后在这里输入。</view>
+      <NativeInput
+        class="pair-input"
+        type="text"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        enterkeyhint="go"
+        aria-label="6 位临时码"
+        placeholder="输入 6 位临时码"
+        :value="entry"
+        :disabled="starting"
+        :aria-invalid="!!error"
+        @input="edit"
+        @keydown.enter.prevent="submit"
+      />
+      <view v-if="error" class="pair-error" role="alert">{{ error }}</view>
+      <button v-bind="keyboardButton" class="primary pair-submit" :disabled="starting" @tap="submit">
+        {{ starting ? '正在核对…' : '请求登录' }}
+      </button>
     </template>
     <view v-if="!approved" class="pair-note pair-fallback">
-      无法扫码？点「返回」，在「已有账号」下用密码或一次性登录码登录。
+      也可点「返回」，在「已有账号」下用密码或 12 位登录码登录。
     </view>
   </view>
 </template>
@@ -177,6 +286,49 @@ onBeforeUnmount(() => {
   margin: 10px 0 16px;
   text-align: left;
 }
+.pair-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 54px;
+  padding: 0 10px;
+  border: 1px solid #c9d8cf;
+  border-radius: 11px;
+  background: #f9fbfa;
+  color: #17392d;
+  text-align: center;
+  font: inherit;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  font-variant-numeric: tabular-nums;
+}
+.pair-input::placeholder {
+  color: #60736a;
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.pair-input:focus {
+  outline: none;
+  border-color: #167450;
+  box-shadow: 0 0 0 3px #16745018;
+}
+.pair-error {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: left;
+  color: #952f24;
+}
+.pair-submit {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 14px;
+  border-radius: 11px;
+  font-size: 16px;
+}
 .pair-close,
 .pair-refresh {
   gap: 5px;
@@ -197,33 +349,29 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: #e8f3ec;
 }
-.pair-qr {
-  width: min(222px, 100%);
-  margin: auto;
-  padding: 8px;
-  border: 1px solid #deebe1;
-  border-radius: 16px;
-  background: white;
-}
 .pair-state {
-  padding: 72px 0;
+  padding: 54px 0;
 }
 .pair-check {
-  justify-content: center;
-  margin: 16px auto 10px;
-  max-width: 222px;
-  padding: 6px 0;
+  margin: 16px auto 12px;
+  padding: 18px 8px;
+  border-radius: 14px;
   background: #edf6f0;
   color: #104e39;
-  border-radius: 12px;
-  gap: 12px;
   font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 .pair-pin {
-  font-size: 26px;
+  margin: 8px 0;
+  padding-left: 0.16em;
+  font-size: clamp(30px, 10vw, 44px);
   font-weight: 700;
-  letter-spacing: 4px;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.16em;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.pair-countdown {
+  font-size: 13px;
 }
 .pair-fallback {
   margin-top: 10px;

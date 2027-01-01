@@ -1,4 +1,4 @@
-// The webpage now owns the QR canvas. Decode its rendered pixels and use the
+// Legacy clients still create QR tickets. Decode a local fixture and use the
 // actual compiled identity-only mini-program module, with local platform stubs.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 import { effectScope, ref, unref, watch } from 'vue'
 import { PhotonImage } from '@cf-wasm/photon'
 import jsQR from 'jsqr'
+import QRCode from 'qrcode'
 import { chromium } from 'playwright-core'
 import { loadWeixinStore } from './weixin-fixture.mjs'
 import { reviewSite } from '../scripts/review-local.mjs'
@@ -65,11 +66,11 @@ const uni = {
   },
 }
 
-async function newPage(mobile) {
+async function newPhone() {
   const page = await browser.newPage({
-    viewport: mobile ? { width: 375, height: 812 } : { width: 1340, height: 880 },
-    isMobile: mobile,
-    hasTouch: mobile,
+    viewport: { width: 375, height: 812 },
+    isMobile: true,
+    hasTouch: true,
     serviceWorkers: 'block',
   })
   page.on('pageerror', (e) => errors.push(e.message))
@@ -83,18 +84,23 @@ async function newPage(mobile) {
   return page
 }
 
-async function scanDesktop(page) {
-  const qr = page.locator('.pair-qr .access-qr')
-  await qr.locator('canvas').waitFor()
-  const png = PhotonImage.new_from_byteslice(await qr.screenshot({ animations: 'disabled' }))
+async function legacyLogin(op, fields) {
+  const response = await fetch(site.origin + '/api/login', {
+    method: 'POST',
+    headers: { Origin: site.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'identity', op, ...fields }),
+    redirect: 'error',
+  })
+  assert.equal(response.status, 200)
+  return response.json()
+}
+
+async function scanLegacyQr(url) {
+  const png = PhotonImage.new_from_byteslice(await QRCode.toBuffer(url, { errorCorrectionLevel: 'Q' }))
   try {
     const value = jsQR(new Uint8ClampedArray(png.get_raw_pixels()), png.get_width(), png.get_height())
-    assert.ok(value, '网页二维码不可识别')
-    const prefix = site.origin + '/#/pages/access?pair='
-    assert.ok(value.data.startsWith(prefix))
-    const ticket = value.data.slice(prefix.length)
-    assert.match(ticket, /^[a-f0-9]{32}$/)
-    return ticket
+    assert.ok(value?.data === url, '旧版登录二维码不可识别')
+    return value.data
   } finally {
     png.free()
   }
@@ -159,9 +165,9 @@ try {
   await tap('device-generate')
   tap('device-copy')
   const code = clipboard
-  assert.match(code, /^[A-F0-9]{12}$/)
+  assert.ok(/^[A-F0-9]{12}$/.test(code))
   // Logging in from another app on the same phone must not need a second camera.
-  const phone = await newPage(true)
+  const phone = await newPhone()
   await phone.locator('.login-mode').click()
   await phone.locator('.mobile-login-tip').waitFor()
   await phone.locator('.web-code-mode').click()
@@ -179,23 +185,25 @@ try {
     method: 'POST',
     body: JSON.stringify({ invite: code }),
     headers: { 'Content-Type': 'application/json' },
+    redirect: 'error',
   })
   assert.ok(replay.status >= 400 && replay.status < 500)
   assert.ok(!JSON.stringify([...storage]).includes(code))
   console.log('PASS 同手机小程序取码 → 手机网页登录 → 刷新仍在原账号，旧码不可重用')
 
-  const pc = await newPage(false)
-  await pc.locator('.pair-start').click()
-  const ticket = await scanDesktop(pc)
-  // Only rewrite the loopback origin. No request to a remote gateway is ever made.
-  scanned = api.webOrigin + '/#/pages/access?pair=' + ticket
+  const { ticket, secret, pin } = await legacyLogin('pairStart', { device: '电脑浏览器' })
+  assert.ok(/^[a-f0-9]{32}$/.test(ticket) && /^\d{4}$/.test(pin))
+  // The configured origin is scanned as text only. All HTTP requests stay on loopback.
+  scanned = await scanLegacyQr(api.webOrigin + '/#/pages/access?pair=' + ticket)
   await tap('device-scan')
-  assert.equal(destination, '/pages/access?pair=' + ticket)
+  assert.ok(destination === '/pages/access?pair=' + ticket)
   const details = await api.identityRequest('pairInspect', { ticket })
-  assert.equal(details.pin, (await pc.locator('.pair-pin').innerText()).trim())
-  assert.equal(await pc.locator('.nav-item').count(), 0)
+  assert.ok(details.pin === pin && details.device === '电脑浏览器')
+  assert.equal((await legacyLogin('pairPoll', { ticket, secret })).status, 'pending')
   await api.identityRequest('pairDecision', { ticket, approve: true })
-  await pc.locator('.web-desk').waitFor()
+  const paired = await legacyLogin('pairPoll', { ticket, secret })
+  assert.equal(paired.status, 'approved')
+  assert.ok(paired.token && paired.state.me.id === original && !paired.state.identityOnly)
   assert.ok(await store.refresh())
   assert.equal(store.state.me.id, original)
   assert.deepEqual(calls, [
@@ -207,7 +215,7 @@ try {
     '/api/state',
   ])
   assert.deepEqual(errors, [])
-  console.log('PASS PC 网页二维码实图解码 → 小程序扫码、核对数字并授权 → 独立网页会话')
+  console.log('PASS 旧版登录二维码本机生成与解码 → 小程序扫码、核对数字并授权 → 独立网页会话')
 } finally {
   unmount?.()
   scope.stop()

@@ -4,7 +4,7 @@
 
 小程序仅编译 `pages/index`、`pages/access` 和 `pages/legal`。微信请求发送 `X-DN-Client: weixin` 和 `X-DN-Avatars: identity-v1`，网页发送 `X-DN-Avatars: web-identity-v1`。小程序会话的状态仅含 `{identityOnly:true, me:{id,name,active,avatar}}`。社区内容、管理、聊天和媒体接口只供有相应权限的网页会话使用。旧网页会话需[本人确认](identity.md#身份与会话升级)。
 
-共享网页支持登录名和密码、备用码找回及设备撤销，详见[网页登录与恢复](identity.md)。密码和备用码不进入社区快照。负责人可在网页任免管理员，角色变更即时生效，权限边界见[多管理员](shared.md#多管理员)。
+共享网页支持登录名和密码、[6 位码登录](identity.md#用-6-位码登录新设备)、备用码找回及设备撤销，详见[网页登录与恢复](identity.md)。密码和备用码不进入社区快照。负责人可在网页任免管理员，角色变更即时生效，权限边界见[多管理员](shared.md#多管理员)。
 
 - 本机演示通过 POST /api/login 登录，参数为 {demo:'member'|'admin'|'other'} 或 {invite:string,name:string}。本地演示使用虚构账号。邀请码由管理员创建，注册后保留本机会话。用一次性登录码登录已有身份时发送 {invite:string}，需提供专属的一次性登录码，负责人补发的恢复码作废原会话，成员自助设备码保留原登录。POST /api/logout 只退出当前会话。
 - 仅负责人可通过 invite {memberId} 为在册普通成员补发登录码。图片读取需要使用接口返回的完整签名链接，停用、登录码换取新身份或注销都会使旧地址失效。删除原评论后其回复保留 replyTo='deleted'，已移除原文对应的消息保留 removed=true。

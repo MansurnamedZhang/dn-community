@@ -98,7 +98,7 @@ function copy() {
       </button>
     </view>
     <view class="section-title">手机网页登录</view>
-    <view class="device-info">在浏览器打开营里见，选择「已有账号 → 一次性登录码」，粘贴登录码。</view>
+    <view class="device-info">在浏览器打开营里见，选择「已有账号 → 12 位登录码」，粘贴登录码。</view>
     <button class="primary device-generate" :disabled="busy || scanning" @tap="generate">
       {{ busy ? '正在生成登录码…' : code ? '重新生成登录码' : '生成登录码' }}
       <DnIcon name="arrow-right" color="white" :size="36" aria-hidden="true" />
@@ -115,14 +115,12 @@ function copy() {
       @keydown.space.prevent="generate"
     >
       <WebIcon v-if="desktop" name="monitor-smartphone" :size="20" />
-      {{ busy ? '正在生成登录码…' : code ? '重新生成登录码' : '在另一台设备登录' }}
+      {{ busy ? '正在生成登录码…' : code ? '重新生成 12 位登录码' : '在另一台设备登录 · 12 位码' }}
       <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
     </button>
     <view class="device-info">
-      在新设备上选择「已有账号」→「一次性登录码」，输入这里生成的登录码。本机将保持登录。
-      <view v-if="!desktop">
-        也可用手机相机或微信「扫一扫」扫描本人电脑上的登录二维码。请核对设备和 4 位数字，再确认登录。
-      </view>
+      在新设备选择「已有账号 → 12 位登录码」，输入这里生成的码。要授权 6
+      位码登录，请点本页顶部的「登录其他设备」。
     </view>
     <!-- #endif -->
     <template v-if="code">

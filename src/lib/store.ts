@@ -609,6 +609,7 @@ export async function identityRpc(
     // #ifdef H5
     'pairStart',
     'pairPoll',
+    'pairCancel',
     // #endif
     'wxLogin',
     'venueInspect',
@@ -678,17 +679,26 @@ function sendRequest(
     timeout = 45000
   // #endif
   return new Promise<Result>((resolve, reject) => {
-    function rejectStaleLogin(issued?: string, written = false) {
+    // Only venue deliveries can re-issue the same member session after a lost response.
+    const reclaimable = data?.op === 'venueJoin' || data?.op === 'venuePoll'
+    function rejectStaleLogin(issued?: string, written = false, storageFailed = false) {
       // Only undo our own provisional write. A sibling tab may have already
       // installed a different session, including a deliberate new sign-in.
       if (issued) {
-        if (written && uni.getStorageSync(SESSION) === issued) uni.removeStorageSync(SESSION)
-        // A withdrawal can land inside removal of the logout marker itself.
-        if (written && isShared.value && before !== withdrawal() && !uni.getStorageSync(SESSION)) {
-          uni.setStorageSync('dn-explicit-logout', true)
-          uni.setStorageSync('dn-choose-identity', true)
+        let retained = false
+        try {
+          if (written && uni.getStorageSync(SESSION) === issued) uni.removeStorageSync(SESSION)
+          // A withdrawal can land inside removal of the logout marker itself.
+          if (written && isShared.value && before !== withdrawal() && !uni.getStorageSync(SESSION)) {
+            uni.setStorageSync('dn-explicit-logout', true)
+            uni.setStorageSync('dn-choose-identity', true)
+          }
+          retained = uni.getStorageSync(SESSION) === issued
+        } catch {
+          // If local cleanup failed, invalidate the newly issued credential at the server.
+          storageFailed = true
         }
-        if (uni.getStorageSync(SESSION) !== issued) {
+        if (!retained || storageFailed) {
           uni.request({
             url: base + '/api/logout',
             method: 'POST',
@@ -702,6 +712,8 @@ function sendRequest(
           })
         }
       }
+      if (storageFailed)
+        return reject(Object.assign(new Error('无法保存账号，请检查本机存储空间后重试'), { status: 507 }))
       reject(Object.assign(new Error('本机已退出或撤回同意，请重新确认'), { status: 409 }))
     }
     uni.request({
@@ -720,12 +732,17 @@ function sendRequest(
         // #ifdef H5
         if (path === 'state' && generation === epoch) syncBrowserSession()
         // #endif
-        if (path === 'login' && before !== withdrawal()) {
-          rejectStaleLogin((res.data as Result)?.token)
-          return
+        let stale
+        try {
+          if (path === 'login' && before !== withdrawal())
+            return rejectStaleLogin((res.data as Result)?.token)
+          stale = generation !== epoch || (identity?.current && !identity.current())
+        } catch {
+          const issued = path === 'login' && !reclaimable ? (res.data as Result)?.token : undefined
+          return rejectStaleLogin(issued, false, true)
         }
-        if (generation !== epoch || (identity?.current && !identity.current())) {
-          // A late QR approval still creates a session. Revoke only the
+        if (stale) {
+          // A late device approval still creates a session. Revoke only the
           // unused, newly issued credential. Venue deliveries may be retried.
           if (
             path === 'login' &&
@@ -798,39 +815,57 @@ function sendRequest(
             clearSession()
             returnToGate()
           }
-          reject(new Error(restricted ? '请使用登录码或扫码授权登录网页' : '请先更新身份服务，再重新登录'))
+          reject(new Error(restricted ? '请使用登录码或密码登录网页' : '请先更新身份服务，再重新登录'))
           return
         }
         if (path === 'login') {
           if (!result.token) return reject(new Error('登录失败'))
-          // Cover webviews without Web Locks and delayed storage events.
-          if (isShared.value && !legacyExchange && !mayExchangeSession(!!identity))
-            return rejectStaleLogin(result.token)
-          if (before !== withdrawal()) return rejectStaleLogin(result.token)
-          try {
-            uni.setStorageSync(SESSION, result.token)
-          } catch {
-            if (data?.type === 'webAccount') return rejectStaleLogin(result.token)
-            reject(new Error('无法保存账号，请检查本机存储空间后重试'))
-            return
-          }
           // Until all storage writes finish, the issued session is provisional.
           // loginGuard still compares against the previous in-memory token.
           const current = () =>
             generation === epoch && before === withdrawal() && uni.getStorageSync(SESSION) === result.token
-          if (!current()) return rejectStaleLogin(result.token, true)
-          if (isShared.value) {
-            for (const key of [...applicationKeys, wechatRestoreKey]) {
-              uni.removeStorageSync(key)
+          let saved = false
+          try {
+            // Cover webviews without Web Locks and delayed storage events.
+            if (isShared.value && !legacyExchange && !mayExchangeSession(!!identity))
+              return rejectStaleLogin(result.token)
+            if (before !== withdrawal()) return rejectStaleLogin(result.token)
+            uni.setStorageSync(SESSION, result.token)
+            saved = true
+            if (!current()) return rejectStaleLogin(result.token, true)
+            if (isShared.value) {
+              // Clear the admission receipt only after all other storage operations
+              // succeed. A failed preference write must not strand a new member.
+              uni.setStorageSync('dn-had-member', true)
+              if (!current()) return rejectStaleLogin(result.token, true)
+              uni.removeStorageSync('dn-explicit-logout')
               if (!current()) return rejectStaleLogin(result.token, true)
             }
-            uni.setStorageSync('dn-had-member', true)
+            uni.removeStorageSync('dn-choose-identity')
             if (!current()) return rejectStaleLogin(result.token, true)
-            uni.removeStorageSync('dn-explicit-logout')
-            if (!current()) return rejectStaleLogin(result.token, true)
+            if (isShared.value) {
+              for (const key of [wechatRestoreKey, ...applicationKeys]) {
+                uni.removeStorageSync(key)
+                if (!current()) return rejectStaleLogin(result.token, true)
+              }
+            }
+          } catch {
+            if (!reclaimable) return rejectStaleLogin(result.token, true, true)
+            // A venue retry returns the very same server credential. Roll back
+            // only this tab's provisional copy while the receipt is still usable.
+            if (saved) {
+              try {
+                if (!current()) return rejectStaleLogin(result.token, true)
+                if (applicationKeys.every((key) => uni.getStorageSync(key))) {
+                  uni.removeStorageSync(SESSION)
+                  saved = false
+                }
+              } catch {
+                return rejectStaleLogin(result.token, true, true)
+              }
+            }
+            if (!saved) return reject(new Error('无法保存账号，请检查本机存储空间后重试'))
           }
-          uni.removeStorageSync('dn-choose-identity')
-          if (!current()) return rejectStaleLogin(result.token, true)
           epoch++
           refreshing = undefined
           token = result.token

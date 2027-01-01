@@ -123,7 +123,7 @@ async function legacy(confirm, direct = false) {
   await page.close()
 }
 
-async function interruptedEnrollment() {
+async function interruptedEnrollment(failHint = false) {
   const file = join(import.meta.dirname, 'identity-enroll-' + randomUUID() + '.sqlite')
   const page = await open(375)
   let server
@@ -182,6 +182,7 @@ async function interruptedEnrollment() {
         assert.equal(json.status, 'joined')
         assert.equal(accepted, undefined)
         accepted = json
+        if (failHint) return route.fulfill({ status: response.status, json })
         await stop()
         const old = openDatabase(file, seedData)
         try {
@@ -194,8 +195,10 @@ async function interruptedEnrollment() {
       }
       if (op === 'venuePoll') {
         assert.equal(response.status, 200)
-        assert.equal(json.state.legacy, true)
-        assert.equal(json.state.identityOnly, true)
+        if (!failHint) {
+          assert.equal(json.state.legacy, true)
+          assert.equal(json.state.identityOnly, true)
+        }
         assert.equal(json.token, accepted.token)
         reclaimed++
       }
@@ -206,7 +209,29 @@ async function interruptedEnrollment() {
     await page.locator('.venue-name input').fill(name)
     await page.getByText('短期体验', { exact: true }).first().click()
     await page.locator('.policy-consent').click()
+    if (failHint) {
+      await page.evaluate(() => {
+        const original = Storage.prototype.setItem
+        Storage.prototype.setItem = function (key, value) {
+          if (key === 'dn-had-member') {
+            Storage.prototype.setItem = original
+            window.hintRejected = true
+            throw new DOMException('Storage full', 'QuotaExceededError')
+          }
+          return original.call(this, key, value)
+        }
+      })
+    }
     await page.locator('.venue-submit').click()
+    if (failHint) {
+      await page.locator('.venue-joined').filter({ hasText: name }).waitFor()
+      assert.ok(await page.evaluate(() => window.hintRejected))
+      assert.equal(reclaimed, 1)
+      await page.reload()
+      await page.locator('.venue-joined').filter({ hasText: name }).waitFor()
+      assert.equal(latestState.me.id, accepted.state.me.id)
+      return
+    }
     await page.locator('.legacy-confirm').waitFor()
     assert.equal(reclaimed, 1)
     assert.equal(await page.locator('.nav-item,.venue-joined').count(), 0)
@@ -226,7 +251,7 @@ async function interruptedEnrollment() {
   }
 }
 
-async function cancelledPair() {
+async function delayedPair(scenario) {
   const page = await open(1300)
   const pending = Promise.withResolvers()
   const release = Promise.withResolvers()
@@ -241,23 +266,72 @@ async function cancelledPair() {
     }
     await route.fulfill({ response })
   })
+  const issue = (op, fields) => site.action(site.reviewer, 'identity', { op, ...fields })
+  const { code, grant, status } = await issue('pairCodeCreate')
+  assert.ok(status === 'waiting' && grant && /^\d{6}$/.test(code))
+  await page.locator('.pair-start').click()
+  await page.locator('input.pair-input').fill(code)
   const started = page.waitForResponse(
     (r) => r.url() === site.origin + '/api/login' && r.request().postDataJSON().op === 'pairStart',
   )
-  await page.locator('.pair-start').click()
-  const { ticket } = await (await started).json()
-  await page.locator('.pair-pin').waitFor()
-  await site.action(site.reviewer, 'identity', { op: 'pairDecision', ticket, approve: true })
+  await page.locator('.pair-submit').click()
+  const response = await started
+  const request = response.request().postDataJSON()
+  assert.ok(request.mode === 'digits' && request.code === code)
+  const pin = await page.locator('.pair-pin').innerText()
+  assert.ok(/^\d{4}$/.test(pin) && pin === (await response.json()).pin)
+  assert.equal(await page.locator('.pair-qr,.pair-code').count(), 0)
+  const pair = await issue('pairCodeStatus', { grant })
+  assert.ok(pair.status === 'pending' && pair.proof && pair.pin === pin && pair.device === '电脑浏览器')
+  const decision = await issue('pairCodeDecision', { grant, proof: pair.proof, approve: true })
+  assert.equal(decision.status, 'approved')
   let deadline
   try {
     const unused = await Promise.race([
       pending.promise,
       new Promise((_, reject) => {
-        deadline = setTimeout(() => reject(new Error('扫码授权响应超时')), 10000)
+        deadline = setTimeout(() => reject(new Error('六位码授权响应超时')), 10000)
       }),
     ])
-    await page.locator('.pair-close').click()
-    await page.locator('.gate-submit').waitFor()
+    if (scenario === 'background') {
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      release.resolve()
+      await page.locator('.web-desk').waitFor()
+      await page.evaluate(() => {
+        delete document.hidden
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await page.reload()
+      await page.locator('.sync-state.live').waitFor()
+      return
+    }
+    if (scenario === 'cancel') {
+      await page.locator('.pair-close').click()
+      await page.locator('.gate-submit').waitFor()
+    } else if (scenario === 'read') {
+      await page.evaluate(() => {
+        const original = Storage.prototype.getItem
+        Storage.prototype.getItem = function (key) {
+          const value = original.call(this, key)
+          if (key === 'dn-hz-shared-session-v1' && value) {
+            Storage.prototype.getItem = original
+            throw new DOMException('Storage disabled', 'SecurityError')
+          }
+          return value
+        }
+      })
+    } else {
+      await page.evaluate((target) => {
+        const original = Storage.prototype.setItem
+        Storage.prototype.setItem = function (key, value) {
+          if (key === target) throw new DOMException('Storage full', 'QuotaExceededError')
+          original.call(this, key, value)
+        }
+      }, scenario)
+    }
     const logout = page.waitForResponse((r) => r.url() === site.origin + '/api/logout')
     release.resolve()
     assert.equal((await logout).status(), 200)
@@ -267,9 +341,50 @@ async function cancelledPair() {
     })
     assert.equal(res.status, 401)
     assert.equal(await page.locator('.nav-item,.web-desk').count(), 0)
+    if (scenario !== 'cancel') {
+      await page.locator('.pair-refresh').waitFor()
+      assert.ok(await page.evaluate(() => !localStorage.getItem('dn-hz-shared-session-v1')))
+      await page.reload()
+      await page.locator('.gate-submit').waitFor()
+    }
   } finally {
     clearTimeout(deadline)
     release.resolve()
+    await page.close()
+  }
+}
+
+async function deviceCodeWriteFailure() {
+  const page = await open(375)
+  try {
+    await page.locator('.login-mode').click()
+    await page.locator('.web-code-mode').click()
+    await page.locator('.gate-code input').fill(await site.issue())
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'dn-hz-shared-session-v1') throw new DOMException('Storage full', 'QuotaExceededError')
+        original.call(this, key, value)
+      }
+    })
+    const [login, logout] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url() === site.origin + '/api/login' && !!r.request().postDataJSON().invite,
+      ),
+      page.waitForResponse((r) => r.url() === site.origin + '/api/logout'),
+      page.locator('.gate-submit').click(),
+    ])
+    assert.equal(logout.status(), 200)
+    const { token } = await login.json()
+    assert.ok(token)
+    const res = await fetch(site.origin + '/api/state', {
+      headers: { Authorization: 'Bearer ' + token },
+      redirect: 'error',
+    })
+    assert.equal(res.status, 401)
+    await page.reload()
+    await page.locator('.gate-submit').waitFor()
+  } finally {
     await page.close()
   }
 }
@@ -285,9 +400,16 @@ try {
   console.log('PASS 未分类旧会话需本人确认，可恢复原账号或退出，刷新不会重新申请')
   await interruptedEnrollment()
   console.log('PASS 真实 SQLite 入驻成功后断网，模拟旧库重启，网页凭回执重领并确认原账号')
-  await cancelledPair()
+  await interruptedEnrollment(true)
+  console.log('PASS 入驻时登录提示存储失败，保留回执并重领同一账号')
+  await delayedPair('cancel')
+  await delayedPair('background')
+  await delayedPair('read')
+  await delayedPair('dn-hz-shared-session-v1')
+  await delayedPair('dn-had-member')
+  await deviceCodeWriteFailure()
   assert.deepEqual(errors, [])
-  console.log('PASS 电脑取消登录时回收已签发但尚未收到的网页会话')
+  console.log('PASS 取消或存储失败时回收已签发的网页会话，暂时切后台仍保留在途登录')
 } finally {
   await browser?.close()
   await site.close()

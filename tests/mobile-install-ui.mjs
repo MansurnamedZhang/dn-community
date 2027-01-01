@@ -58,7 +58,7 @@ try {
   assert.equal(await android.evaluate(() => window.copied), origin + '/')
   assert.equal(await android.locator('.site').innerText(), origin + '/')
   const guidance = await android.locator('.guide-login').innerText()
-  assert.match(guidance, /登录名和密码.*已登录的网页.*在另一台设备登录.*10\s*分钟.*一次性登录码/)
+  assert.match(guidance, /登录名和密码.*已登录的网页.*登录其他设备.*6\s*位码.*新设备输入.*原设备确认/)
   assert.doesNotMatch(guidance, /小程序/)
   assert.ok(await android.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await android.evaluate(() => window.dispatchEvent(new Event('appinstalled')))

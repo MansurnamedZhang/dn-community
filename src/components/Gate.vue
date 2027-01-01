@@ -26,7 +26,12 @@
       <!-- #endif -->
     </view>
     <view class="panel entrance">
-      <image v-if="!embedded" src="/static/art/lake.png" mode="aspectFill" class="gate-image" />
+      <image
+        v-if="!embedded && showGateImage"
+        src="/static/art/lake.png"
+        mode="aspectFill"
+        class="gate-image"
+      />
       <!-- #ifdef H5 -->
       <view v-if="shareLabel && phase === 'login'" class="share-intro">
         <view class="share-head">
@@ -87,7 +92,7 @@
         <PolicyConsent />
       </view>
       <view v-else-if="isShared && pairing && !embedded" class="access">
-        <BrowserLogin @close="pairing = false" />
+        <BrowserLogin :desktop="desktop" @close="pairing = false" />
         <PolicyConsent />
       </view>
       <!-- #endif -->
@@ -204,8 +209,8 @@
         <template v-if="!showWebLogin">
           <input
             v-model="code"
-            :placeholder="returning ? '一次性登录码' : '一次性邀请码'"
-            :aria-label="returning ? '一次性登录码' : '一次性邀请码'"
+            :placeholder="returning ? loginCodeLabel : '一次性邀请码'"
+            :aria-label="returning ? loginCodeLabel : '一次性邀请码'"
             class="field gate-code"
             :disabled="busy"
             :maxlength="isShared ? 48 : 24"
@@ -250,7 +255,7 @@
         <!-- #ifdef H5 -->
         <template v-if="isShared">
           <view v-if="returning && webMethod === 'password'" class="mobile-login-tip">
-            还没设置密码？可在已登录的设备上生成登录码。
+            {{ embedded ? '可使用已有的 12 位登录码。' : '手机已登录？用 6 位码登录这台设备。' }}
           </view>
           <view class="web-options">
             <button
@@ -263,29 +268,23 @@
               返回密码登录
             </button>
             <button
-              v-if="webMethod !== 'code'"
-              class="web-code-mode"
-              v-bind="keyboardButton"
-              :disabled="busy"
-              @tap="setWebMethod('code')"
-            >
-              {{
-                webMethod === 'recover'
-                  ? '使用负责人补发的 12 位登录码'
-                  : returning
-                    ? '一次性登录码'
-                    : '用登录码登录'
-              }}
-            </button>
-            <button
-              v-if="desktop && !embedded && webMethod !== 'recover'"
+              v-if="!embedded && webMethod !== 'recover'"
               class="row pair-start"
               v-bind="keyboardButton"
               :disabled="busy"
               @tap="pairing = true"
             >
               <WebIcon name="monitor-smartphone" :size="18" />
-              扫码登录
+              6 位码登录
+            </button>
+            <button
+              v-if="webMethod !== 'code'"
+              class="web-code-mode"
+              v-bind="keyboardButton"
+              :disabled="busy"
+              @tap="setWebMethod('code')"
+            >
+              {{ webMethod === 'recover' ? '使用负责人补发的 12 位登录码' : '12 位登录码' }}
             </button>
           </view>
           <PolicyConsent v-if="showWebLogin" :busy="busy" />
@@ -370,11 +369,17 @@ async function resumeAccount() {
     busy.value = false
   }
 }
-watch(desktop, (wide) => {
-  if (!wide) pairing.value = false
-})
 // #endif
+const showGateImage = computed(() => {
+  // #ifdef H5
+  return !pairing.value
+  // #endif
+  // #ifdef MP-WEIXIN
+  return true
+  // #endif
+})
 const props = defineProps<{ shareLabel?: string; shareTarget?: ShareTarget; embedded?: boolean }>()
+const loginCodeLabel = computed(() => (isShared.value ? '12 位登录码' : '一次性登录码'))
 const emit = defineEmits<{ leaveShare: []; loginBusy: [busy: boolean] }>()
 const codeSubmitClass = computed(() => {
   // #ifdef MP-WEIXIN

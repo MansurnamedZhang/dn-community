@@ -50,15 +50,15 @@ async function open(origin) {
   await page.goto(origin)
   return page
 }
-async function decode(page, kind, host) {
-  const qr = page.locator((kind === 'join' ? '.venue-qr' : '.pair-qr') + ' .access-qr')
+async function decodeVenue(page, host) {
+  const qr = page.locator('.venue-qr .access-qr')
   await qr.locator('canvas').waitFor()
   const { data, info } = await sharp(await qr.screenshot())
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true })
   const result = jsQR(new Uint8ClampedArray(data), info.width, info.height)?.data
-  const prefix = host + '/#/pages/access?' + kind + '='
+  const prefix = host + '/#/pages/access?join='
   assert.ok(result?.startsWith(prefix) && /^[a-f0-9]{32}$/.test(result.slice(prefix.length)))
   return result.slice(prefix.length)
 }
@@ -77,10 +77,12 @@ try {
   await p.locator('.venue-limit input').fill('2')
   await p.locator('.venue-hours input').fill('3')
   await p.locator('.venue-create').click()
-  await decode(p, 'join', alias)
+  await decodeVenue(p, alias)
   assert.equal(await p.locator('.venue-readers').count(), 0)
   assert.equal(await p.getByText('小程序内扫码', { exact: true }).count(), 0)
   console.log('PASS primary website renders a single venue QR pointing to the alias')
+  await p.goto(primary)
+  await p.locator('.nav-item').filter({ hasText: '我的' }).click()
   for (const site of [alias, primary]) {
     const pc = await open(site)
     await pc.locator('.login-mode').click()
@@ -89,10 +91,29 @@ try {
     await pc.locator('.web-code-mode').click()
     await pc.locator('.gate-code input').waitFor()
     await pc.locator('.pair-start').click()
-    await decode(pc, 'pair', site)
+    await pc.locator('input.pair-input').waitFor()
+    assert.equal(await pc.locator('.pair-qr, .browser-login canvas').count(), 0)
+    await p.bringToFront()
+    await p.locator('.account .device-pair').click()
+    const modal = p.locator('dialog.device-pair-dialog[open]')
+    const code = (await modal.locator('.pair-code').innerText()).trim()
+    assert.ok(/^\d{6}$/.test(code))
+    await pc.bringToFront()
+    await pc.locator('input.pair-input').fill(code)
+    await pc.locator('.pair-submit').click()
+    const pin = (await pc.locator('.pair-pin').innerText()).trim()
+    await p.bringToFront()
+    assert.ok(/^\d{4}$/.test(pin) && (await modal.locator('.pair-pin').innerText()).trim() === pin)
+    assert.equal(await pc.locator('.nav-item').count(), 0)
+    await modal.locator('.pair-approve').click()
+    await modal.locator('.pair-dismiss').click()
+    await pc.bringToFront()
+    await pc.locator('.nav-item').filter({ hasText: '我的' }).click()
+    await pc.locator('.account').getByText('本地测试管理员', { exact: true }).first().waitFor()
+    assert.equal(new URL(pc.url()).origin, site)
     await pc.close()
   }
-  console.log('PASS each pairing QR points to the requesting website')
+  console.log('PASS six-digit approval from the primary site signs in on the requesting origin only')
   assert.deepEqual(errors, [])
 } finally {
   await browser?.close()

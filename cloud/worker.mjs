@@ -211,7 +211,14 @@ export class CommunityHub extends DurableObject {
       }
       if (data.type === 'identity') {
         const { op } = data
-        const polling = op === 'pairPoll' || op === 'venuePoll'
+        // A short code only requests approval. Limit guesses independently of
+        // authenticated status checks and the guest's high-entropy poll key.
+        if (op === 'pairStart' && data.mode === 'digits') {
+          this.limit(request, 'pair-code-network', 12)
+          this.limit(request, 'pair-code-site', 120, 'community')
+        }
+        if (op === 'pairCodeCreate' && actor) this.limit(request, 'pair-code-member', 8, actor.id)
+        const polling = op === 'pairPoll' || op === 'pairCodeStatus' || op === 'venuePoll'
         const adminRead = op === 'venueList' || op === 'venueShow' || op === 'profile'
         this.limit(
           request,

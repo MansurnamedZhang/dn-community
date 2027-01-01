@@ -37,7 +37,16 @@ export interface Admission {
 }
 
 export interface IdentityReply {
-  status: 'pending' | 'processing' | 'approved' | 'denied' | 'expired' | 'joined' | 'unbound' | 'bound'
+  status:
+    | 'waiting'
+    | 'pending'
+    | 'processing'
+    | 'approved'
+    | 'denied'
+    | 'expired'
+    | 'joined'
+    | 'unbound'
+    | 'bound'
   venues: Venue[]
   applications: Admission[]
   recent: Admission[]
@@ -52,6 +61,9 @@ export interface IdentityReply {
   device: string
   secret: string
   pin: string
+  code: string
+  grant: string
+  proof: string
   bound: boolean
   wechatEnabled: boolean
 }

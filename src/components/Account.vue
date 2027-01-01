@@ -21,6 +21,7 @@ import DnIcon from '@/components/Icon.vue'
 import DeviceCode from '@/components/DeviceCode.vue'
 // #ifdef H5
 import AccountSecurity from '@/components/AccountSecurity.vue'
+import DevicePair from '@/components/DevicePair.vue'
 import InstallGuide from '@/components/InstallGuide.vue'
 import WebIcon from '@/components/web/WebIcon.vue'
 import { useDesktop } from '@/lib/webLayout'
@@ -176,7 +177,12 @@ async function signOut() {
 
 <template>
   <view class="page account">
-    <view class="title heading">{{ heading }}</view>
+    <view class="title heading between">
+      {{ heading }}
+      <!-- #ifdef H5 -->
+      <DevicePair v-if="isShared && state.me.active" :key="state.me.id" />
+      <!-- #endif -->
+    </view>
     <view class="owner">
       <ProfileCard :user="state.me" editable />
       <!-- #ifdef H5 -->

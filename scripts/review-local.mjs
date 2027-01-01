@@ -123,7 +123,7 @@ async function main() {
   let line
   try {
     console.log('\nDN营里见 · 本机审核演练　' + site.origin)
-    console.log('在「已有账号」输入一次性登录码。仅供本机使用，10 分钟内有效。')
+    console.log('选择「已有账号 → 12 位登录码」后输入。仅供本机使用，10 分钟内有效。')
     console.log('体验成员　' + (await site.issue()))
     console.log('按回车可换码，输入 host 可切换发起人，invite 生成新人邀请码，q 结束并销毁演练库。')
     line = createInterface({ input: process.stdin, output: process.stdout })

@@ -71,8 +71,12 @@ async function capture(p, label) {
       '.pair',
       '.pair-approve',
       '.browser-login',
-      '.pair-qr',
       '.pair-start',
+      '.pair-input',
+      '.pair-submit',
+      '.device-pair-dialog',
+      '.pair-summary',
+      '.pair-code',
       '.pair-pin',
       '.gate.shared',
       '.access-home',
@@ -89,15 +93,15 @@ async function capture(p, label) {
 }
 
 // A URL in the DOM or in an API response cannot establish that the displayed QR is scannable.
-async function scan(p, kind) {
-  const qr = p.locator((kind === 'join' ? '.venue-qr' : '.pair-qr') + ' .access-qr')
+async function scanVenue(p) {
+  const qr = p.locator('.venue-qr .access-qr')
   await qr.locator('canvas').waitFor()
   const png = PhotonImage.new_from_byteslice(await qr.screenshot({ animations: 'disabled' }))
   try {
     const pixels = new Uint8ClampedArray(png.get_raw_pixels())
     const code = jsQR(pixels, png.get_width(), png.get_height(), { inversionAttempts: 'dontInvert' })
-    assert.ok(code, 'Could not decode rendered ' + kind + ' QR')
-    const prefix = origin + '/#/pages/access?' + kind + '='
+    assert.ok(code, 'Could not decode rendered venue QR')
+    const prefix = origin + '/#/pages/access?join='
     assert.ok(code.data.startsWith(prefix) && /^[a-f0-9]{32}$/.test(code.data.slice(prefix.length)))
     return code.data
   } finally {
@@ -112,18 +116,18 @@ async function create(admin, mode, label, limit) {
   await admin.locator('.venue-hours input').fill('3')
   await admin.locator('.venue-create').click()
   await admin.locator('.venue-display .headline').filter({ hasText: label }).waitFor()
-  const url = await scan(admin, 'join')
+  const url = await scanVenue(admin)
   assert.equal(await admin.locator('.venue-copy').count(), mode === 'review' ? 1 : 0)
   await capture(admin, 'admin-' + mode)
   await admin.locator('.venue-display .expand').click()
   await show(admin, '.poster.large')
   assert.equal(await admin.locator('.admission-desk .queue, .admission-desk .side').count(), 0)
   await capture(admin, 'display-' + mode)
-  assert.equal(await scan(admin, 'join'), url)
+  assert.equal(await scanVenue(admin), url)
   if (mode === 'dynamic') {
     await admin.setViewportSize({ width: 375, height: 812 })
     await capture(admin, 'display-mobile')
-    assert.equal(await scan(admin, 'join'), url)
+    assert.equal(await scanVenue(admin), url)
     await admin.setViewportSize({ width: 1360, height: 900 })
   }
   await admin.locator('.venue-display .expand').click()
@@ -518,6 +522,48 @@ async function simultaneousTabs(code, legacy = false, otherCode = code) {
   )
 }
 
+async function enterPairCode(pc, phone) {
+  await phone.locator('.account .device-pair').click()
+  const panel = phone.locator('dialog.device-pair-dialog[open]')
+  const code = (await panel.locator('.pair-code').innerText()).trim()
+  assert.ok(/^\d{6}$/.test(code))
+  const input = pc.locator('input.pair-input')
+  await input.waitFor()
+  assert.ok((await input.inputValue()) === '')
+  assert.equal(await pc.locator('.pair-qr,.pair-code,.browser-login canvas,.pair-pin').count(), 0)
+  await input.fill(code)
+  const [started] = await Promise.all([
+    pc.waitForResponse(
+      (r) => r.url() === origin + '/api/login' && r.request().postDataJSON().op === 'pairStart',
+    ),
+    pc.locator('.pair-submit').click(),
+  ])
+  const request = started.request().postDataJSON()
+  assert.ok(request.mode === 'digits' && request.code === code && request.device === '电脑浏览器')
+  const { ticket, pin } = await started.json()
+  assert.ok(ticket && /^\d{4}$/.test(pin) && (await pc.locator('.pair-pin').innerText()).trim() === pin)
+  assert.equal(
+    await pc.locator('.pair-qr,.browser-login canvas,.browser-login input,.nav-item,.web-desk').count(),
+    0,
+  )
+  await panel.locator('.pair-summary').waitFor()
+  assert.equal(await panel.locator('.pair-code,input').count(), 0)
+  const text = await panel.locator('.pair-summary').innerText()
+  assert.ok(text.includes(name) && text.includes('电脑浏览器'))
+  assert.ok((await panel.locator('.pair-pin').innerText()).trim() === pin)
+  return { panel, ticket }
+}
+
+async function decidePair(panel, approve) {
+  await panel.locator(approve ? '.pair-approve' : '.pair-deny').click()
+  await panel
+    .locator('.pair-result')
+    .filter({ hasText: approve ? '已确认' : '已拒绝' })
+    .waitFor()
+  await panel.locator('.pair-dismiss').click()
+  await panel.waitFor({ state: 'hidden' })
+}
+
 async function withdrawBetweenPolls(sibling, { phone, id }) {
   // Reuse a real acceptance left by registration. Signing out keeps the privacy
   // page's withdrawal action available even when both tabs are now guests.
@@ -534,40 +580,33 @@ async function withdrawBetweenPolls(sibling, { phone, id }) {
   pc.on('request', (r) => {
     if (isPoll(r)) polls++
   })
-  const approve = async (url) => {
-    const confirm = await open(url, true, phone.context())
-    await confirm.locator('.pair-approve').click()
-    await confirm.locator('.access-result').filter({ hasText: '已确认' }).waitFor()
-    await confirm.close()
-  }
-
-  // Only the desktop context's clock is controlled. All requests, including
-  // the first pending poll and both phone approvals, go to the real local Worker.
+  // Pause only the desktop context. Approve between polls so the next poll
+  // could redeem the real ticket if the guest ignored the sibling's withdrawal.
   await pc.clock.pauseAt(new Date((await pc.evaluate(() => Date.now())) + 1000))
   await pc.locator('.pair-start').click()
-  const old = await scan(pc, 'pair')
   const pending = pc.waitForResponse((r) => isPoll(r.request()))
+  const old = await enterPairCode(pc, phone)
   await pc.clock.runFor(3000)
   assert.equal((await (await pending).json()).status, 'pending')
+  await decidePair(old.panel, true)
   await sibling.locator('.uni-modal__btn_primary').click()
   await pc.clock.runFor(500)
   await show(sibling, '.gate-submit')
-  await approve(old)
   await pc.bringToFront()
   await pc.clock.runFor(6000)
   await show(pc, '.pair-refresh,.nav-item')
-  assert.equal(polls, 1, 'Withdrawal must stop polling the old QR before redeeming it')
-  assert.equal(await pc.locator('.pair-qr,.pair-pin,.nav-item').count(), 0)
+  assert.equal(polls, 1, 'Withdrawal must stop polling the approved ticket before redeeming it')
+  assert.equal(await pc.locator('.pair-qr,.pair-pin,.nav-item,.web-desk').count(), 0)
   await show(pc, '.pair-refresh')
   await pc.clock.resume()
   await pc.locator('.pair-refresh').click()
-  const fresh = await scan(pc, 'pair')
-  assert.ok(fresh !== old, 'Explicit refresh must issue a new QR')
-  await approve(fresh)
+  const fresh = await enterPairCode(pc, phone)
+  assert.ok(fresh.ticket !== old.ticket, 'A new code must create a new login attempt')
+  await decidePair(fresh.panel, true)
   await pc.bringToFront()
   assert.equal((await profile(pc, name)).id, id)
   await pc.context().close()
-  console.log('PASS cross-tab withdrawal stops an approved QR between polls and allows a fresh login')
+  console.log('PASS cross-tab withdrawal stops an approved six-digit login between polls and allows retry')
 }
 
 async function pair({ phone, id }) {
@@ -576,15 +615,44 @@ async function pair({ phone, id }) {
   await show(pc, '.pair-start')
   await capture(pc, 'gate-desktop')
   await pc.locator('.pair-start').click()
-  let previous
+  const first = await enterPairCode(pc, phone)
+  await capture(pc, 'pair-desktop')
+  await decidePair(first.panel, false)
+  await pc.bringToFront()
+  await pc.locator('.pair-state').filter({ hasText: '拒绝' }).waitFor()
+  assert.equal(await pc.locator('.pair-pin,.nav-item,.web-desk').count(), 0)
+  await pc.locator('.pair-refresh').click()
+  const next = await enterPairCode(pc, phone)
+  assert.ok(next.ticket !== first.ticket, 'Retry must replace the refused ticket')
+  await capture(phone, 'confirm-mobile')
+  await decidePair(next.panel, true)
+  await pc.bringToFront()
+  assert.equal((await profile(pc, name)).id, id)
+  assert.equal((await profile(phone, name)).id, id)
+  await pc.context().close()
+  console.log(
+    'PASS phone-issued six-digit login, matching PINs, refusal, retry and original member on both devices',
+  )
+}
+
+// Older clients can still present a QR link. Exercise their guest protocol
+// directly, keeping the real confirmation page and its member checks.
+async function legacyPair({ phone, id }) {
+  const login = async (op, fields) => {
+    const response = await fetch(origin + '/api/login', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'identity', op, ...fields }),
+      redirect: 'error',
+    })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
   for (const approve of [false, true]) {
-    const url = await scan(pc, 'pair')
-    assert.ok(url !== previous, 'Refresh must replace the refused ticket')
-    previous = url
-    const pin = (await pc.locator('.pair-pin').innerText()).trim()
-    assert.match(pin, /^\d{4}$/)
+    const { ticket, secret, pin } = await login('pairStart', { device: '电脑浏览器' })
+    assert.ok(/^[a-f0-9]{32}$/.test(ticket) && /^\d{4}$/.test(pin))
+    const url = origin + '/#/pages/access?pair=' + ticket
     if (!approve) {
-      await capture(pc, 'pair-desktop')
       const guest = await open(url)
       await show(guest, '.gate.embedded .gate-submit')
       assert.equal(await guest.locator('.pair-approve,.pair-pin,.gate-name').count(), 0)
@@ -592,28 +660,25 @@ async function pair({ phone, id }) {
     }
     const confirm = await open(url, true, phone.context())
     await show(confirm, '.pair-approve')
-    assert.equal((await confirm.locator('.pair-pin').innerText()).trim(), pin)
+    assert.ok((await confirm.locator('.pair-pin').innerText()).trim() === pin)
     const text = await confirm.locator('.pair .note').innerText()
     assert.ok(text.includes(name) && text.includes('电脑浏览器'))
-    assert.equal(await pc.locator('.nav-item').count(), 0)
-    if (approve) await capture(confirm, 'confirm-mobile')
+    assert.equal((await login('pairPoll', { ticket, secret })).status, 'pending')
+    if (approve) await capture(confirm, 'legacy-confirm-mobile')
     await confirm.locator(approve ? '.pair-approve' : '.pair-deny').click()
     await confirm
       .locator('.access-result')
       .filter({ hasText: approve ? '已确认' : '已拒绝' })
       .waitFor()
     await confirm.close()
-    await pc.bringToFront()
-    if (!approve) {
-      await pc.locator('.pair-state').filter({ hasText: '拒绝' }).waitFor()
-      assert.equal(await pc.locator('.nav-item').count(), 0)
-      await pc.locator('.pair-refresh').click()
-    }
+    const result = await login('pairPoll', { ticket, secret })
+    assert.equal(result.status, approve ? 'approved' : 'denied')
+    if (approve) assert.equal(result.state.me.id, id)
+    else assert.ok(!result.token)
   }
-  assert.equal((await profile(pc, name)).id, id)
   assert.equal((await profile(phone, name)).id, id)
   console.log(
-    'PASS PC login QR, guest gate, four-digit match, explicit rejection and original member on both devices',
+    'PASS legacy QR links, guest gate, four-digit match, rejection and approval by the original member',
   )
 }
 
@@ -654,6 +719,7 @@ try {
   const reviewer = await reviewJoin(admin, paper)
   await withdrawBetweenPolls(reviewer, member)
   await pair(member)
+  await legacyPair(member)
   assert.deepEqual(errors, [])
   console.log('PASS local identity UI, rendered QR decoding and 375px / desktop layout')
 } catch (error) {

@@ -73,11 +73,15 @@ const tags = computed(() => [
 // #endif
 const info = ref<IdentityReply>()
 const outcomes = {
-  approved: ['已确认登录请求', '请回到电脑查看结果。若电脑已退出或撤回同意，请刷新二维码后重新扫码。'],
-  refused: ['已拒绝登录', '本次请求已取消，电脑无法再用这个二维码登录。'],
+  approved: [
+    '已确认登录请求',
+    '请回到显示二维码的设备查看结果。若已退出或撤回同意，请刷新二维码后重新扫码。',
+  ],
+  refused: ['已拒绝登录', '本次请求已取消，另一台设备无法再用这个二维码登录。'],
   denied: ['申请未通过', '请联系现场工作人员核实入驻信息。'],
   expired: ['申请已过期', '请重新扫描现场入驻码。'],
-  invalid: ['二维码无法使用', '请扫描现场入驻码或电脑登录页上的最新二维码。'],
+  pairExpired: ['登录二维码已过期', '请在另一台设备上刷新二维码后重新扫码。'],
+  invalid: ['二维码无法使用', '请扫描现场入驻码或另一台设备登录页上的最新二维码。'],
 }
 const step = ref<
   'loading' | 'form' | 'pair' | 'processing' | 'pending' | 'joined' | 'failed' | keyof typeof outcomes
@@ -225,7 +229,7 @@ function checkExpiry() {
   if (step.value === 'form' && recovering.value) return false
   const left = Number(info.value?.expiresAt) - Date.now()
   if (!(left > 0)) {
-    step.value = 'invalid'
+    step.value = pairing.value ? 'pairExpired' : 'invalid'
     return false
   }
   if (visible) timer = setTimeout(checkExpiry, Math.min(left, 2_000_000_000))
@@ -367,7 +371,7 @@ function reviewForm() {
           <view class="hint">杭州创营 OPC 社区</view>
         </view>
       </view>
-      <text class="tag">{{ pairing ? '电脑登录' : '现场入驻' }}</text>
+      <text class="tag">{{ pairing ? '扫码登录' : '现场入驻' }}</text>
     </view>
     <view class="panel card" :class="{ enrolling: choosing }">
       <view v-if="onsite" class="venue-banner">
@@ -432,19 +436,19 @@ function reviewForm() {
           embedded
         />
         <template v-else-if="!member && (pairing || (step === 'form' && recovering))">
-          <view v-if="pairing" class="title">登录后核对电脑</view>
+          <view v-if="pairing" class="title">登录后核对另一台设备</view>
           <view class="copy">
             <!-- #ifdef H5 -->
             {{
               pairing
-                ? '请先登录原账号，再核对设备和 4 位数字。只有你确认后，电脑才能登录。'
+                ? '请先登录原账号，再核对设备和 4 位数字。只有你确认后，另一台设备才能登录。'
                 : '登录原账号，保留已有的资料、报名和消息。'
             }}
             <!-- #endif -->
             <!-- #ifdef MP-WEIXIN -->
             {{
               pairing
-                ? '登录后还要核对设备和数字。只有你确认后，电脑才能登录。'
+                ? '登录后还要核对设备和 4 位数字。只有你确认后，另一台设备才能登录。'
                 : '请登录原账号，无需重复入驻。'
             }}
             <!-- #endif -->
@@ -472,7 +476,8 @@ function reviewForm() {
           <view class="copy">{{ state.me.name }}，欢迎来到杭州创营 OPC 社区！</view>
           <!-- #ifdef MP-WEIXIN -->
           <view class="note">
-            返回首页即可生成登录码或扫码登录网页版。你也可以在「账号与隐私」里绑定微信，方便换机后登录。
+            返回首页生成登录码，在网页「已有账号 → 12
+            位登录码」中输入。你也可以在「账号与隐私」里绑定微信，方便换机后登录。
           </view>
           <!-- #endif -->
           <!-- #ifdef H5 -->
@@ -627,12 +632,12 @@ function reviewForm() {
           <view v-if="error" class="access-error">{{ error }}，稍后自动重试。</view>
         </view>
         <view v-else-if="step === 'pair'" class="pair" @keydown="press">
-          <view class="title">确认是你的电脑</view>
-          <view class="copy">请核对电脑上显示的设备和 4 位数字。</view>
+          <view class="title">允许另一台设备登录？</view>
+          <view class="copy">请核对另一台设备登录页上显示的设备类型和 4 位数字。</view>
           <view class="note">
             <view class="pair-pin">{{ info?.pin }}</view>
-            <view>设备　{{ info?.device }}</view>
-            <view>账号　{{ state.me.name }}</view>
+            <view>待登录设备　{{ info?.device }}</view>
+            <view>登录账号　{{ state.me.name }}</view>
           </view>
           <view class="caution">仅确认你本人发起的登录。若数字不符，或有人发来二维码让你扫码，请拒绝。</view>
           <view v-if="error" class="access-error" role="alert">{{ error }}</view>
@@ -643,7 +648,7 @@ function reviewForm() {
             :disabled="busy"
             @tap="decide(true)"
           >
-            确认登录这台电脑
+            允许另一台设备登录
           </button>
           <button
             role="button"

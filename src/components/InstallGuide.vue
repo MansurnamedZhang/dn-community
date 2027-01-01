@@ -89,8 +89,8 @@ async function copyLink() {
         </view>
       </template>
       <view v-if="!desktop" class="guide-login">
-        从桌面打开后若需登录，可用登录名和密码。也可在已登录的网页点「我的 → 在另一台设备登录」，在 10
-        分钟内输入生成的一次性登录码。
+        从桌面打开后若需登录，可用登录名和密码。也可在已登录的网页点「我的 → 登录其他设备」生成 6
+        位码，在新设备输入后回到原设备确认。
       </view>
       <button v-bind="keyboardButton" class="row copy-link" @tap="copyLink">
         <DnIcon name="copy" color="green" :size="30" aria-hidden="true" />

@@ -34,7 +34,7 @@ npm start
 
 ## 本机演练入驻和账号管理
 
-完成 `npm ci` 后运行 `npm run review:local`，在终端给出的本机地址选择「已有账号 → 一次性登录码」，输入临时登录码。输入 `invite` 可在另一个浏览器会话试用首次入驻，输入 `host` 可切换到发起人，输入 `q` 结束并销毁演练数据。只使用虚构资料，账号注销请用新建的演练成员验证，详见[上线准备与本机演练](docs/prelaunch.md)。
+完成 `npm ci` 后运行 `npm run review:local`，在终端给出的本机地址选择「已有账号 → 12 位登录码」，输入临时登录码。输入 `invite` 可在另一个浏览器会话试用首次入驻，输入 `host` 可切换到发起人，输入 `q` 结束并销毁演练数据。只使用虚构资料，账号注销请用新建的演练成员验证，详见[上线准备与本机演练](docs/prelaunch.md)。
 
 ## 用两个人验收消息系统
 
@@ -60,7 +60,7 @@ npm start
 | 成员头像 | `src/lib/avatars.ts`、`src/pages/edit.vue`、`scripts/avatars/` | 保留旧编号，修改插画后运行 `npm run assets`，检查资料保存和不同网页会话的同步 |
 | 成员马甲 | `src/components/BadgeEditor.vue`、`src/components/MemberName.vue`、`src/lib/memberBadges.ts`、`server/member-badges.mjs` | 只有管理员可给在册普通成员设置马甲。马甲只影响展示和搜索，权限取决于账号角色 |
 | 活动编辑与下架 | `src/pages/write.vue`、`src/components/AdminEvents.vue`、`server/event-management.mjs`、`server/event-access.mjs` | 发起人编辑，管理员下架或恢复。同步检查报名版本、费用锁、图片权限以及群聊和结算 |
-| 现场入驻与登录 | `src/components/Gate.vue`、`AdmissionDesk.vue`、`src/pages/access.vue`、`src/lib/identity.ts`、`server/identity.mjs`、`cloud/wechat-login.mjs` | 现场入驻码、申请审核、微信绑定和电脑登录，详见[身份指南](docs/identity.md) |
+| 现场入驻与登录 | `src/components/Gate.vue`、`AdmissionDesk.vue`、`DevicePair.vue`、`BrowserLogin.vue`、`src/pages/access.vue`、`src/lib/identity.ts`、`server/identity.mjs`、`cloud/wechat-login.mjs` | 现场入驻码、申请审核、微信绑定和 6 位码登录，详见[身份指南](docs/identity.md) |
 | 成员与消息 | `src/components/Inbox.vue`、`ConversationList.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
 | 会话与交换 | `src/room/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
 | 话题与动态 | `src/components/PostFeedTools.vue`、`src/pages/write.vue`、`server/topic-engagement.mjs` | [关注、反馈和采纳](docs/topics-media.md)、本机草稿、重复提交 |
@@ -84,6 +84,7 @@ npm start
 | 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`、`npm run test:cross`，验收入驻、登录、权限隔离和网页同步 |
 | 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs tests/chat-delivery.test.mjs tests/chat-upgrade.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
 | 独立网页登录 | 构建共享网页后运行 `npm run test:web-account`，检查登录、找回和设备管理 |
+| 6 位码登录 | 构建共享网页后运行 `npm run test:pair-code`，检查原设备生成临时码、新设备请求登录、双方核对数字、确认和拒绝 |
 | 管理员任免 | 构建共享网页后运行 `npm run test:staff`，检查负责人权限、任免和跨设备更新 |
 | 旧小程序兼容性 | 完成下方构建后运行 `npm run test:mp:shared`，检查身份页和所需资源 |
 | 账号与隐私 | `node --test tests/account-closure.test.mjs tests/policy-consent.test.mjs`。共享版构建后运行 `npm run test:prelaunch` |
@@ -109,6 +110,7 @@ $env:DN_WEB_ORIGIN = 'https://web.example.invalid'
 $env:DN_MP_HTTPS_ONLY = '1'
 npm run build:shared
 npm run test:web-account
+npm run test:pair-code
 npm run test:staff
 npm run build:mp:shared
 npm run test:mp:shared
@@ -117,7 +119,7 @@ npm run test:cross
 npm run test:mobile
 ```
 
-`test:mp:shared` 检查微信包内只有三个身份页面和所需资源。复核过渡流程时，用旧小程序生成登录码，在手机网页「已有账号 → 一次性登录码」输入，确认成员编号未变。设置登录名和密码后，在电脑网页分别验证密码登录和手机扫码后在网页确认登录。对旧网页会话，分别验证「确认本人并登录」和「退出并切换账号」。微信原生扫码、剪贴板和授权提示需另用真机测试。
+`test:mp:shared` 检查微信包内只有三个身份页面和所需资源。复核过渡流程时，用旧小程序生成登录码，在手机网页「已有账号 → 12 位登录码」输入，确认成员编号未变。设置登录名和密码后，在电脑网页分别验证密码登录和[6 位码登录](docs/identity.md#回来时如何登录)。对旧网页会话，分别验证「确认本人并登录」和「退出并切换账号」。微信原生扫码、剪贴板和授权提示需另用真机测试。
 
 完成后关闭这个终端。测试使用 Chrome、本机临时 Worker 和编译后的小程序模块。剪贴板和微信接口由测试模拟。微信身份测试会在临时 Worker 内生成模拟密钥，请勿填入真实 AppSecret。只运行 `npm test` 不会执行这些联调脚本。请勿将测试产物上传到正式环境。
 
