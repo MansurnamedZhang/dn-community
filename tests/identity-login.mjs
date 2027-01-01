@@ -136,6 +136,14 @@ async function web(target, fields, token, expect = 200) {
 }
 const command = (op, fields = {}) => ({ type: 'identity', op, ...fields })
 try {
+  const grace = client(siteUser)
+  const receipt = { ticket: 'a'.repeat(32), claim: 'b'.repeat(64), label: '本机测试' }
+  const key = grace.store.pendingKey
+  assert.ok(key)
+  grace.storage.set(key, [{ ...receipt, until: Date.now() - 60_000 }])
+  assert.equal(grace.api.pendingClaim(receipt.ticket), receipt.claim)
+  grace.storage.set(key, [{ ...receipt, until: Date.now() - 121_000 }])
+  assert.equal(grace.api.pendingClaim(receipt.ticket), '')
   const admin = await web(site, { invite: site.code, name: '本机前台' })
   const viaAdmin = (op, params) => web(site, command(op, params), admin.token)
   const ticket = await viaAdmin('venueCreate', { mode: 'dynamic', label: '本机测试', limit: 5, hours: 1 })
@@ -267,7 +275,13 @@ try {
   )
 
   const pair = await web(site, command('pairStart', { device: '电脑浏览器' }))
-  const valid = phone.api.accessUrl('pair', pair.ticket)
+  const valid = phone.api.webOrigin + '/#/pages/access?pair=' + pair.ticket
+  assert.match(valid, /^https:\/\/[^/]+\/#\/pages\/access\?pair=[0-9a-f]{32}$/)
+  assert.deepEqual(Object.keys(phone.store.state), ['me'])
+  await assert.rejects(phone.api.identityRequest('pairPoll', pair), /身份服务/)
+  await assert.rejects(phone.api.identityRequest('venueList'), /身份服务/)
+  assert.equal(await phone.store.act('chat'), null)
+  assert.equal(phone.store.openChat, undefined)
   assert.equal(await phone.scan(valid), '/pages/access?pair=' + pair.ticket)
   await assert.rejects(phone.scan(valid + '&from=any'))
   await assert.rejects(phone.scan(valid.replace(/^https:\/\/[^/]+/, 'https://foreign.example.invalid')))
@@ -282,8 +296,8 @@ try {
     'PASS compiled scanner rejects off-site links, pair confirmation creates one independent browser session',
   )
 
-  // A sibling tab can withdraw between the last read and storage commit.
-  // Use the real exchange and inject only the synchronous storage interleaving.
+  // Exercise the same storage races on the device's own WeChat exchange.
+  // Only the browser can redeem a pair now (see identity-ui.mjs).
   for (const [when, target, action = 'withdraw'] of [
     ['beforeWrite', sessionKey],
     ['afterWrite', sessionKey],
@@ -301,7 +315,7 @@ try {
     const sibling = client(siteUser, local)
     sibling.store.acceptPolicy()
     let issued
-    const desktop = client(siteUser, local, {
+    const phoneAttempt = client(siteUser, local, {
       beforeDelivery(token) {
         issued = token
       },
@@ -312,19 +326,17 @@ try {
         if (action === 'replace') local.set(restoreKey, true)
       },
     })
-    await desktop.store.refresh(true)
-    const attempt = await web(site, command('pairStart', { device: '电脑浏览器' }))
-    await phone.api.identityRequest('pairDecision', { ticket: attempt.ticket, approve: true })
-    await assert.rejects(desktop.api.identityRequest('pairPoll', attempt), /撤回同意/)
-    await desktop.drain()
-    assert.equal(desktop.store.phase.value, 'login')
-    assert.equal(desktop.store.state.me.id, '')
+    await phoneAttempt.store.refresh(true)
+    await assert.rejects(phoneAttempt.api.wechatLogin(), /撤回同意/)
+    await phoneAttempt.drain()
+    assert.equal(phoneAttempt.store.phase.value, 'login')
+    assert.equal(phoneAttempt.store.state.me.id, '')
     assert.equal(local.get(sessionKey), action === 'withdraw' ? undefined : matched.token)
     assert.equal(local.get('dn-explicit-logout'), action === 'replace' ? undefined : true)
     if (action === 'withdraw') assert.equal(local.get('dn-choose-identity'), true)
     assert.equal(local.has(restoreKey), action === 'replace')
-    assert.equal(local.has(sessionKey + ':policy-v' + desktop.store.policyVersion), action === 'replace')
-    assert.equal(desktop.operations.filter((op) => op === '/api/logout').length, 1)
+    assert.equal(local.has(sessionKey + ':policy-v' + phoneAttempt.store.policyVersion), action === 'replace')
+    assert.equal(phoneAttempt.operations.filter((op) => op === '/api/logout').length, 1)
     assert.ok(issued)
     await web(site, command('profile'), issued, 401)
   }
@@ -420,7 +432,8 @@ try {
   )
   await sent.promise
   const duringSubmit = client('local-processing', waiting.storage)
-  assert.deepEqual({ ...duringSubmit.api.pendingShare(paperDraft.claim) }, target)
+  assert.equal(duringSubmit.api.pendingShare, undefined)
+  assert.doesNotMatch(JSON.stringify([...waiting.storage]), /bookclub/)
   assert.equal((await started).status, 'processing')
   const reopened = client('local-processing', waiting.storage)
   await reopened.store.refresh(true)
@@ -433,7 +446,10 @@ try {
     'processing',
   )
   assert.equal(reopened.api.pendingClaim(paper.ticket), paperDraft.claim)
-  assert.deepEqual({ ...reopened.api.pendingShare(paperDraft.claim) }, target)
+  assert.deepEqual(
+    [...reopened.api.pendingPaths()].map((p) => p.path),
+    ['/pages/access?join=' + paper.ticket],
+  )
   resume.resolve()
   await waiting.drain()
   assert.equal(reopened.store.policyAccepted.value, false)

@@ -97,12 +97,12 @@ async function submit() {
         <view class="section-title">联系我们</view>
         <view class="paragraph">
           如需咨询、投诉或申请处理个人信息，请联系杭州创营 OPC
-          社区前台，或在「消息」中发起私聊，选择带有「管理员」标识的成员。
+          社区前台，或在网页「消息」中发起私聊，选择带有「管理员」标识的成员。
         </view>
       </view>
       <view v-if="doc === 'account'" class="actions">
         <view v-if="!member" class="muted">
-          请先登录要注销的账号，再从「我的」进入「注销账号」。如无法登录，请联系社区前台。
+          请先登录要注销的账号，再从小程序首页或网页「我的」进入「注销账号」。如无法登录，请联系社区前台。
         </view>
         <button
           v-else-if="!closing"

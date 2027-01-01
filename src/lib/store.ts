@@ -11,11 +11,11 @@ import type {
   Result,
   Snapshot,
 } from './model'
+// #ifdef H5
 import { dateBadge } from './presentation'
 import { createLiveSync } from './live'
 import { resumeShare } from './shareTarget'
 import { clearImageCache, syncImageCache } from './imageCache'
-// #ifdef H5
 import { browserLogin } from './loginLock'
 // #endif
 
@@ -23,19 +23,25 @@ export const isShared = ref(import.meta.env.VITE_DN_MODE === 'shared')
 export const syncStatus = ref<'connecting' | 'live' | 'offline'>('connecting')
 let base = ''
 let clientHeaders: Record<string, string> = {}
-let httpsOnly = false
+// #ifdef H5
+// Both deployed proxies pass this response-format header. The server
+// decides the scope from the session, never from the header.
+clientHeaders = { 'X-DN-Avatars': 'web-identity-v1' }
+// #endif
+let identityOnly = false
 // #ifdef MP-WEIXIN
 base =
   import.meta.env.VITE_DN_MODE === 'shared' ? import.meta.env.VITE_DN_API_ORIGIN : 'http://127.0.0.1:37861'
 if (isShared.value) {
   if (!base || !/^https:\/\/[a-z0-9.-]+(?:\/dn-community)?$/.test(base))
     throw new Error('请配置共享小程序 HTTPS 服务地址')
-  httpsOnly = import.meta.env.VITE_DN_HTTPS_ONLY === '1'
-  clientHeaders = { 'X-DN-Client': 'weixin', 'X-DN-Avatars': 'v2' }
 }
+identityOnly = true
+// The existing gateway forwards the avatar response format header. It is
+// used only to reject incompatible builds, never to confer permissions.
+clientHeaders = { 'X-DN-Client': 'weixin', 'X-DN-Avatars': 'identity-v1' }
 // #endif
-export const isHttpsOnly = httpsOnly
-// The WeChat image fallback accepts the same configured origin and path prefix as API calls.
+// Keep existing storage namespaces so an upgrade preserves signed-in members.
 export const apiBase = base
 // A build pointed at a different site must never reuse the previous site's bearer token.
 const SESSION = isShared.value ? 'dn-hz-shared-session-v1' + (base ? ':' + base : '') : 'dn-hz-session-v1'
@@ -71,14 +77,18 @@ const emptyMember: Member = {
   id: '',
   name: '社区成员',
   avatar: 1,
-  role: 'member',
   active: false,
+  // #ifdef H5
+  role: 'member',
   bio: '',
   tags: [],
   offer: '',
   seek: '',
+  // #endif
 }
 const empty = (): Snapshot => ({
+  me: { ...emptyMember },
+  // #ifdef H5
   topicTools: false,
   videoPosts: false,
   postEditing: false,
@@ -91,7 +101,6 @@ const empty = (): Snapshot => ({
   chats: [],
   imageMeta: {},
   cdnImages: {},
-  me: { ...emptyMember },
   members: [],
   entries: [],
   listings: [],
@@ -99,14 +108,17 @@ const empty = (): Snapshot => ({
   notices: [],
   announcement: '',
   reports: [],
+  // #endif
 })
 export const state = reactive<Snapshot>(empty())
-export const phase = ref<'init' | 'ready' | 'offline' | 'login'>('init')
+export const phase = ref<'init' | 'ready' | 'offline' | 'login' | 'confirm'>('init')
 export const now = ref(Date.now())
 let token = String(uni.getStorageSync(SESSION) || '')
 let epoch = 0
+// #ifdef H5
 // Non-secret generation used to fence in-memory chat jobs across account switches.
 export const chatSession = () => epoch
+// #endif
 let sequence = 0
 let applied = 0
 let refreshing: Promise<boolean> | undefined
@@ -118,6 +130,45 @@ export function loginGuard() {
   const before = withdrawal()
   return () => before === withdrawal() && String(uni.getStorageSync(SESSION) || '') === token
 }
+// #ifdef H5
+// Older sessions cannot prove which client created them. A member can
+// explicitly exchange a still-valid legacy identity on this browser.
+export const legacyMember = ref('')
+export async function confirmLegacyAccount() {
+  if (manualLogin || !token || !legacyMember.value || syncBrowserSession()) return
+  const current = loginGuard()
+  const previous = token
+  const generation = epoch
+  const eligible = () => current() && generation === epoch && token === previous && !!legacyMember.value
+  manualLogin = true
+  try {
+    await browserLogin(SESSION, async () => {
+      if (!eligible()) return
+      const { invite } = await sendRequest('action', { type: 'deviceCode' })
+      if (!eligible()) return
+      if (!invite) throw new Error('未取得登录授权，请重试')
+      // Keep the single-use code in memory. No clipboard, storage or redirect URL.
+      await sendRequest('login', { invite }, { current: eligible }, true)
+      if (token && token !== previous) {
+        uni.request({
+          url: '/api/logout',
+          method: 'POST',
+          data: {},
+          timeout: 5000,
+          header: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + previous },
+        })
+      }
+    })
+  } catch (error) {
+    if (generation === epoch) {
+      if ((error as { status?: number }).status === 403) await refresh(true)
+      if (generation === epoch && legacyMember.value) fail(error)
+    }
+  } finally {
+    manualLogin = false
+  }
+}
+
 export interface AgentKey {
   id: string
   name: string
@@ -158,7 +209,6 @@ export async function agentKeys(
   const headers = { ...clientHeaders, 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }
   let status = 0
   let data: (AgentResult & { error?: string }) | undefined
-  // #ifdef H5
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 15000)
   try {
@@ -178,22 +228,6 @@ export async function agentKeys(
   } finally {
     clearTimeout(timer)
   }
-  // #endif
-  // #ifdef MP-WEIXIN
-  const reply = await new Promise<UniApp.RequestSuccessCallbackResult>((resolve, reject) => {
-    uni.request({
-      url: base + '/api/action',
-      method: 'POST',
-      timeout: 15000,
-      header: headers,
-      data: { ...input, action, type: 'agentKeys' },
-      success: resolve,
-      fail: () => reject(new Error('无法连接社区，请刷新授权列表核对结果。')),
-    })
-  })
-  status = reply.statusCode
-  data = reply.data as AgentResult
-  // #endif
   if (generation !== epoch || !state.me.active || !state.agentAccess || !current())
     throw new Error('当前身份已变更')
   if (status === 401) {
@@ -221,16 +255,19 @@ const live = createLiveSync(
     },
   },
   base || undefined,
-  isHttpsOnly,
 )
 
+// #endif
 let visible = true
 export function setForeground(value: boolean) {
   visible = value
+  // #ifdef H5
   if (!isShared.value) return
   if (visible && token && state.me.active) live.start()
   else live.stop()
+  // #endif
 }
+// #ifdef H5
 export const img = (src: string) => (src?.startsWith('/api/') ? base + src : src)
 // If a refreshed manifest still grants a failing signed URL, a second denial
 // should not trigger an unbounded image -> state -> image request loop.
@@ -318,6 +355,7 @@ export function invalidatePhoto(original: string) {
   void refresh(true)
 }
 export const member = (id: string) => state.members.find((user) => user.id === id) || emptyMember
+// #endif
 export function toast(message: string) {
   uni.showToast({ title: message, icon: 'none', duration: 2200 })
 }
@@ -334,6 +372,7 @@ export const confirm = (title: string, content = '') =>
 export function go(url: string) {
   uni.navigateTo({ url, fail: () => toast('暂时无法打开页面，请稍后重试') })
 }
+// #ifdef H5
 export function detail(id: string, commentId?: string) {
   if (state.listings.some((listing) => listing.id === id))
     return go('/pages/listing?id=' + encodeURIComponent(id))
@@ -427,18 +466,22 @@ function pruneDrafts(next: Snapshot) {
   for (const key of drafts.keys()) if (!valid.has(key)) drafts.delete(key)
   for (const key of pendingDirect.keys()) if (!valid.has(key)) pendingDirect.delete(key)
 }
+// #endif
 export function back() {
   if (getCurrentPages().length > 1) uni.navigateBack()
   else uni.reLaunch({ url: '/pages/index' })
 }
 
 function clearSession() {
+  // #ifdef H5
+  legacyMember.value = ''
   drafts.clear()
   pendingDirect.clear()
   recentlyDenied.clear()
   listingDrafts.clear()
   entryDrafts.clear()
   clearImageCache()
+  // #endif
   // A different tab may already have exchanged a login code for a new session.
   if (String(uni.getStorageSync(SESSION) || '') === token) {
     uni.removeStorageSync(SESSION)
@@ -509,7 +552,9 @@ function returnToGate(force = false) {
     const current = page?.route
     if (
       current === 'pages/index' ||
+      // #ifdef H5
       current === 'pages/share' ||
+      // #endif
       current === 'pages/access' ||
       (!force && current === 'pages/legal') ||
       state.me.active
@@ -517,8 +562,12 @@ function returnToGate(force = false) {
       gatePending = false
       return
     }
+    let url = '/pages/index'
+    // #ifdef H5
+    url = resumeShare(current, page?.options) || url
+    // #endif
     uni.reLaunch({
-      url: resumeShare(current, page?.options) || '/pages/index',
+      url,
       complete: () => {
         gatePending = false
       },
@@ -539,9 +588,28 @@ export async function identityRpc(
   current?: () => boolean,
 ): Promise<unknown> {
   if (!isShared.value) throw new Error('请在共享社区使用')
+  // #ifdef MP-WEIXIN
+  if (
+    ![
+      'capabilities',
+      'wxLogin',
+      'wxBind',
+      'wxUnbind',
+      'venueInspect',
+      'venueJoin',
+      'venuePoll',
+      'profile',
+      'pairInspect',
+      'pairDecision',
+    ].includes(op)
+  )
+    throw new Error('此操作不属于身份服务')
+  // #endif
   const guest = [
+    // #ifdef H5
     'pairStart',
     'pairPoll',
+    // #endif
     'wxLogin',
     'venueInspect',
     'venueJoin',
@@ -593,10 +661,20 @@ function request(path: string, data?: Record<string, unknown>, identity?: { curr
   return send()
 }
 
-function sendRequest(path: string, data?: Record<string, unknown>, identity?: { current?: () => boolean }) {
+function sendRequest(
+  path: string,
+  data?: Record<string, unknown>,
+  identity?: { current?: () => boolean },
+  legacyExchange = false,
+) {
   const generation = epoch
   const seq = ++sequence
   const before = path === 'login' ? withdrawal() : 0
+  let timeout = 12000
+  // #ifdef H5
+  if (path === 'action' && (data?.type === 'createVideoPost' || (data?.type === 'editPost' && data.video)))
+    timeout = 45000
+  // #endif
   return new Promise<Result>((resolve, reject) => {
     function rejectStaleLogin(issued?: string, written = false) {
       // Only undo our own provisional write. A sibling tab may have already
@@ -627,14 +705,11 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
     uni.request({
       url: base + '/api/' + path,
       method: data ? 'POST' : 'GET',
-      timeout:
-        path === 'action' && (data?.type === 'createVideoPost' || (data?.type === 'editPost' && data.video))
-          ? 45000
-          : 12000,
+      timeout,
       header: {
         ...clientHeaders,
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(token && !legacyExchange ? { Authorization: 'Bearer ' + token } : {}),
       },
       data,
       success(res) {
@@ -648,6 +723,10 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           return
         }
         if (generation !== epoch || (identity?.current && !identity.current())) {
+          // A late QR approval still creates a session. Revoke only the
+          // unused, newly issued credential. Venue deliveries may be retried.
+          if (path === 'login' && (data?.op === 'pairPoll' || data?.op === 'wxLogin' || legacyExchange))
+            return rejectStaleLogin((res.data as Result)?.token)
           reject(new Error('当前身份已切换'))
           return
         }
@@ -684,11 +763,41 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           reject(Object.assign(new Error(result?.error || '社区服务响应异常'), { status: res.statusCode }))
           return
         }
+        // Fail closed when an old service still returns full community data,
+        // or if an identity-only session is accidentally opened in a browser.
+        const restricted = (result.state as { identityOnly?: boolean }).identityOnly === true
+        let needsConfirmation = false
+        // #ifdef H5
+        // A pre-upgrade venue approval can be claimed again if the original
+        // response was lost. Save that credential, never render it as a web snapshot.
+        needsConfirmation =
+          restricted &&
+          (result.state as { legacy?: boolean }).legacy === true &&
+          (path === 'state' || (path === 'login' && (data?.op === 'venueJoin' || data?.op === 'venuePoll')))
+        // #endif
+        if (restricted !== identityOnly && !needsConfirmation) {
+          // #ifdef H5
+          if (
+            restricted &&
+            legacyMember.value &&
+            result.state.me.active &&
+            path === 'action' &&
+            data?.type === 'deviceCode'
+          )
+            return resolve(result)
+          // #endif
+          if (restricted && path !== 'login') {
+            clearSession()
+            returnToGate()
+          }
+          reject(new Error(restricted ? '请使用登录码或扫码授权登录网页' : '请先更新身份服务，再重新登录'))
+          return
+        }
         if (path === 'login') {
           if (!result.token) return reject(new Error('登录失败'))
           // Cover webviews without Web Locks and delayed storage events.
-          if (isShared.value && !mayExchangeSession(!!identity))
-            return reject(new Error('本机已登录，请勿重复登录'))
+          if (isShared.value && !legacyExchange && !mayExchangeSession(!!identity))
+            return rejectStaleLogin(result.token)
           if (before !== withdrawal()) return rejectStaleLogin(result.token)
           try {
             uni.setStorageSync(SESSION, result.token)
@@ -719,6 +828,20 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
         }
         if (path === 'login' || seq >= applied) {
           applied = seq
+          // #ifdef MP-WEIXIN
+          const { id, name, active, avatar } = result.state.me
+          Object.assign(state.me, { id, name, active, avatar })
+          // #endif
+          // #ifdef H5
+          if (needsConfirmation) {
+            Object.assign(state, empty())
+            legacyMember.value = result.state.me.active ? result.state.me.name || '原账号' : ''
+            phase.value = result.state.me.active ? 'confirm' : 'ready'
+            setForeground(visible)
+            returnToGate()
+            return resolve(result)
+          }
+          legacyMember.value = ''
           const next = {
             ...result.state,
             topicTools: result.state.topicTools === true,
@@ -759,6 +882,7 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           }
           syncPhotos(next)
           Object.assign(state, next)
+          // #endif
           if (path !== 'login' && isShared.value && !uni.getStorageSync('dn-had-member'))
             uni.setStorageSync('dn-had-member', true)
           phase.value = 'ready'
@@ -820,6 +944,7 @@ function syncBrowserSession() {
     window.location.reload()
     return true
   }
+  legacyMember.value = ''
   epoch++
   token = next
   refreshing = undefined
@@ -843,6 +968,9 @@ export function act(
   params: Record<string, unknown> = {},
   onRejected?: (status: number) => void,
 ): Promise<Result | null> {
+  // #ifdef MP-WEIXIN
+  if (type !== 'deviceCode' && type !== 'closeAccount') return Promise.resolve(null)
+  // #endif
   // Serialize mutations. A later poll must not overtake a slow image upload.
   const generation = epoch
   queuedWrites++
@@ -902,6 +1030,7 @@ export function refresh(quiet = false): Promise<boolean> {
   refreshing = read
   return refreshing
 }
+// #ifdef H5
 // Chat payloads never pass through snapshot merging or persistent storage.
 // Use the existing action endpoint so WeChat's registered gateway also works.
 type ChatReply = {
@@ -1021,3 +1150,4 @@ export function eventTime(ms: number) {
     clock(ms)
   )
 }
+// #endif

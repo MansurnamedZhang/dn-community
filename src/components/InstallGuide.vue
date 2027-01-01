@@ -1,35 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import DnIcon from '@/components/Icon.vue'
-// #ifdef H5
-import { useDesktop } from '@/lib/webLayout'
 import WebIcon from '@/components/web/WebIcon.vue'
+import { initWebInstall } from '@/lib/webInstall'
+import { keyboardButton, useDesktop } from '@/lib/webLayout'
 
-const desktop = useDesktop()
-// #endif
+defineProps<{ hint?: boolean }>()
 
+const { state: web, dismiss, install } = initWebInstall()
+const wide = useDesktop()
+const desktop = computed(() => wide.value && !web.apple && !web.android)
+const added = computed(() => web.standalone || web.installed)
 const expanded = ref(false)
-const standalone = ref(false)
-const site = ref('')
-const wechat = ref(false)
-const apple = ref(false)
-const android = ref(false)
 const feedback = ref('')
-
-onMounted(() => {
-  // #ifdef H5
-  standalone.value = Boolean(
-    window.matchMedia?.('(display-mode: standalone)').matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone,
-  )
-  const agent = navigator.userAgent
-  wechat.value = /MicroMessenger/i.test(agent)
-  apple.value = /iPad|iPhone|iPod/i.test(agent) || (/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1)
-  android.value = /Android/i.test(agent)
-  // Share only the public entry point, never the current route or query.
-  site.value = window.location.origin + '/'
-  // #endif
-})
 
 function toggle() {
   expanded.value = !expanded.value
@@ -38,7 +21,7 @@ function toggle() {
 
 async function copyLink() {
   try {
-    await uni.setClipboardData({ data: site.value, showToast: false })
+    await uni.setClipboardData({ data: web.site, showToast: false })
     feedback.value = '已复制社区链接'
   } catch {
     feedback.value = '请长按下方链接手动复制'
@@ -47,64 +30,74 @@ async function copyLink() {
 </script>
 
 <template>
-  <view v-if="site" class="install-guide">
-    <button
-      v-if="!standalone"
-      class="row guide-toggle"
-      role="button"
-      tabindex="0"
-      :aria-expanded="expanded"
-      @tap="toggle"
-      @keydown.enter.prevent="toggle"
-      @keydown.space.prevent="toggle"
-    >
-      <!-- #ifdef H5 -->
-      <template v-if="desktop">
-        <WebIcon name="laptop" :size="20" />
-        添加到桌面
-      </template>
-      <template v-else>
-        <!-- #endif -->
-        <DnIcon name="house" color="green" :size="32" aria-hidden="true" />
-        添加到手机桌面
-        <!-- #ifdef H5 -->
-      </template>
-      <!-- #endif -->
-      <DnIcon name="chevron-down" color="muted" :size="28" :class="{ up: expanded }" aria-hidden="true" />
-    </button>
-    <view v-if="standalone || expanded" :class="{ 'panel steps': !standalone }">
-      <template v-if="!standalone">
-        <view v-if="wechat" class="wechat">
-          微信里请先点右上角「…」，选择「在浏览器打开」。也可以复制社区链接，粘贴到浏览器打开。
-        </view>
-        <!-- #ifdef H5 -->
-        <view v-if="desktop && !android && !apple" class="step">
-          <text class="platform">电脑浏览器</text>
-          在 Chrome 或 Edge 中打开社区。若地址栏显示安装图标，点击后按提示安装，也可以将社区链接加入书签。
-        </view>
-        <!-- #endif -->
-        <view v-if="!android" class="step">
-          <text class="platform">iPhone / iPad</text>
-          在 Safari 中点「分享」，选择「添加到主屏幕」，再点「添加」。
-        </view>
-        <view v-if="!apple" class="step">
-          <text class="platform">安卓手机</text>
-          在 Chrome 中点右上角「⋮」，选择「添加到主屏幕」或「安装应用」，按提示确认。
-        </view>
-      </template>
+  <view
+    v-if="!hint || (!wide && !added && !web.dismissed)"
+    class="install-guide"
+    :class="{ 'install-hint': hint }"
+  >
+    <view v-if="!added" class="row guide-head">
+      <button v-bind="keyboardButton" class="row guide-toggle" :aria-expanded="expanded" @tap="toggle">
+        <WebIcon v-if="desktop" name="laptop" :size="20" />
+        <DnIcon v-else name="house" color="green" :size="32" aria-hidden="true" />
+        {{ desktop ? '添加到桌面' : '添加到手机桌面' }}
+        <DnIcon name="chevron-down" color="muted" :size="28" :class="{ up: expanded }" aria-hidden="true" />
+      </button>
       <button
-        class="row copy-link"
-        role="button"
-        tabindex="0"
-        @tap="copyLink"
-        @keydown.enter.prevent="copyLink"
-        @keydown.space.prevent="copyLink"
+        v-if="hint"
+        v-bind="keyboardButton"
+        class="row guide-close"
+        aria-label="关闭添加到桌面提示"
+        @tap="dismiss"
       >
+        <WebIcon name="x" :size="18" />
+      </button>
+    </view>
+    <view v-if="added || expanded" :class="{ 'panel steps': !added, 'guide-added': added }">
+      <view v-if="added" role="status" class="row added-label">
+        <WebIcon name="check" :size="17" />
+        {{ web.standalone ? '已从桌面打开' : '已安装，可从桌面打开' }}
+      </view>
+      <template v-else>
+        <button
+          v-if="web.available || web.busy"
+          v-bind="keyboardButton"
+          class="row install-native"
+          :disabled="web.busy"
+          @tap="install"
+        >
+          <WebIcon name="download" :size="18" />
+          {{ web.busy ? '等待确认…' : '安装 DN营里见' }}
+        </button>
+        <view role="status" aria-live="polite">{{ web.message }}</view>
+        <view v-if="web.wechat" class="wechat">
+          点微信右上角「…」→「在浏览器打开」，或复制下方链接到浏览器。
+        </view>
+        <view v-if="desktop" class="step">
+          <text class="platform">电脑浏览器</text>
+          在 Chrome 或 Edge 中点地址栏的安装图标，按提示安装。没有安装图标时可加入书签。
+        </view>
+        <view v-else-if="web.apple" class="step">
+          <text class="platform">iPhone / iPad</text>
+          在 Safari 中点「分享」→「添加到主屏幕」→「添加」。
+        </view>
+        <view v-else-if="web.android" class="step">
+          <text class="platform">安卓手机</text>
+          在 Chrome 中点右上角「⋮」→「添加到主屏幕」或「安装应用」，按提示确认。
+        </view>
+        <view v-else class="step">
+          在浏览器菜单里选「添加到主屏幕」或「安装应用」。用 iPhone 时请在 Safari 中点「分享」。
+        </view>
+      </template>
+      <view v-if="!desktop" class="guide-login">
+        从桌面打开后若需登录，可在同一部手机已登录的小程序首页点「生成登录码」，10
+        分钟内切回网页输入一次性登录码。
+      </view>
+      <button v-bind="keyboardButton" class="row copy-link" @tap="copyLink">
         <DnIcon name="copy" color="green" :size="30" aria-hidden="true" />
         复制社区链接
       </button>
       <view role="status" aria-live="polite">{{ feedback }}</view>
-      <text v-if="!standalone || feedback" class="site" selectable>{{ site }}</text>
+      <text v-if="!added || feedback" class="site" selectable>{{ web.site }}</text>
     </view>
   </view>
 </template>
@@ -112,17 +105,35 @@ async function copyLink() {
 <style scoped>
 .install-guide {
   margin-top: 24rpx;
-  font-size: max(13px, 26rpx);
+  font-size: clamp(14px, 26rpx, 16px);
   color: #456052;
 }
-.guide-toggle,
-.copy-link {
+.install-hint {
+  width: 100%;
+  margin-top: 0;
+  background: #e8f3eb;
+  border-radius: 14px;
+}
+.guide-toggle {
+  flex: 1;
+  color: #126b50;
+  font-weight: 600;
+}
+.install-hint .guide-toggle {
+  justify-content: flex-start;
+  padding-left: 14px;
+}
+.guide-close {
+  width: 44px;
+  color: #456052;
+}
+.install-guide button,
+.added-label {
   justify-content: center;
   gap: 12rpx;
   min-height: 44px;
 }
-.guide-toggle:focus-visible,
-.copy-link:focus-visible {
+.install-guide button:focus-visible {
   outline: 2px solid #167450;
   outline-offset: 2px;
 }
@@ -134,13 +145,42 @@ async function copyLink() {
   max-width: 480px;
   line-height: 1.7;
 }
+.install-hint .steps {
+  margin-top: 0;
+  border: 1px solid #e8f3eb;
+  padding: 14px;
+}
+.install-native {
+  width: 100%;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: #167450;
+  color: white;
+  font-weight: 600;
+}
+.guide-login {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e5eae7;
+}
+.guide-added {
+  max-width: 480px;
+  margin: 0 auto;
+}
+.added-label {
+  font-weight: 600;
+  color: #126b50;
+}
+.guide-added .guide-login {
+  margin: 0;
+}
 .wechat {
   background: #ecf5ef;
   padding: 18rpx 22rpx;
   border-radius: 16rpx;
 }
-.step + .step,
-.wechat + .step {
+.wechat + .step,
+[role='status']:not(:empty) + .step {
   margin-top: 18rpx;
 }
 .platform {
@@ -204,9 +244,6 @@ async function copyLink() {
   .platform {
     margin-bottom: 4px;
     font-size: 14px;
-  }
-  .step + .step {
-    margin-top: 14px;
   }
   .steps .copy-link {
     border-radius: 10px;

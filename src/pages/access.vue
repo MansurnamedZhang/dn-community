@@ -10,26 +10,34 @@ import {
   isWeixinClient,
   parseAccessQuery,
   pendingClaim,
-  pendingShare,
   type IdentityReply,
 } from '@/lib/identity'
 import { isShared, phase, state } from '@/lib/store'
-import { parseTarget, sharePath, type ShareTarget } from '@/lib/shareTarget'
+// #ifdef MP-WEIXIN
+import { confirm } from '@/lib/store'
+// #endif
+import type { ShareTarget } from '@/lib/shareTarget'
 // #ifdef H5
+import { pendingShare } from '@/lib/identity'
+import { parseTarget, sharePath } from '@/lib/shareTarget'
 import { keyboardButton } from '@/lib/webLayout'
 // #endif
 
 const entry = ref<ReturnType<typeof parseAccessQuery>>()
+// #ifdef H5
 const shareTarget = ref<ShareTarget>()
 const shareReturn = computed(() => (shareTarget.value ? sharePath(shareTarget.value) : ''))
 const shareFailed = ref(false)
 let returning = false
+// #endif
 const ready = ref(false)
 const pairing = computed(() => entry.value?.kind === 'pair')
 const onsite = computed(() => entry.value?.kind === 'join' && isShared.value)
 const member = computed(() => (phase.value === 'ready' && state.me.active ? state.me.id : ''))
 const recovering = ref(false)
+// #ifdef H5
 const detailsOpen = ref(false)
+// #endif
 const busy = ref(false)
 const loginBusy = ref(false)
 const error = ref('')
@@ -39,11 +47,21 @@ const kinds = [
   { name: '短期体验', art: 39 },
   { name: '特邀嘉宾', art: 32 },
 ]
-const emptyForm = () => ({ name: '', kind: '', bio: '', tags: '', agreed: false, bindWechat: false })
+const emptyForm = () => ({
+  name: '',
+  kind: '',
+  agreed: false,
+  bindWechat: false,
+  // #ifdef H5
+  bio: '',
+  tags: '',
+  // #endif
+})
 const form = reactive(emptyForm())
 watch(form, () => {
   error.value = ''
 })
+// #ifdef H5
 const tags = computed(() => [
   ...new Set(
     form.tags
@@ -52,6 +70,7 @@ const tags = computed(() => [
       .filter(Boolean),
   ),
 ])
+// #endif
 const info = ref<IdentityReply>()
 const outcomes = {
   approved: ['已确认登录请求', '请回到电脑查看结果。若电脑已退出或撤回同意，请刷新二维码后重新扫码。'],
@@ -68,6 +87,12 @@ const needsReview = computed(() => info.value?.mode === 'review')
 const outcome = computed(() =>
   step.value in outcomes ? outcomes[step.value as keyof typeof outcomes] : undefined,
 )
+const showMemberHome = computed(() => {
+  // #ifdef H5
+  if (shareReturn.value && !shareFailed.value) return false
+  // #endif
+  return member.value && !pairing.value
+})
 let claim = ''
 let checkingSince = 0
 const slow = ref(false)
@@ -77,8 +102,10 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 onLoad((query) => {
   entry.value = parseAccessQuery(query)
+  // #ifdef H5
   const target = parseTarget(query?.shareKind, query?.shareId)
   if (entry.value?.kind === 'join') shareTarget.value = target
+  // #endif
 })
 onReady(() => {
   ready.value = true
@@ -117,14 +144,18 @@ watch(
       Object.assign(form, emptyForm())
       recovering.value = false
       loginBusy.value = false
+      // #ifdef H5
       detailsOpen.value = false
+      // #endif
       checkingSince = 0
       slow.value = false
     }
+    // #ifdef H5
     if ((previous === 'login' && next === 'init') || previous === 'ready') {
       shareTarget.value = undefined
       shareFailed.value = false
     }
+    // #endif
   },
   { flush: 'sync' },
 )
@@ -133,7 +164,12 @@ watch([ready, phase, member], () => {
   if (!ready.value) return
   clearTimeout(timer)
   // venueJoin and venuePoll install the session before their promise resolves.
-  if (entry.value?.kind === 'join' && member.value) return returnToShare()
+  if (entry.value?.kind === 'join' && member.value) {
+    // #ifdef H5
+    returnToShare()
+    // #endif
+    return
+  }
   generation++
   busy.value = false
   error.value = ''
@@ -142,6 +178,7 @@ watch([ready, phase, member], () => {
   resume()
 })
 
+// #ifdef H5
 function returnToShare() {
   if (!visible || !ready.value || !shareReturn.value || returning) return
   returning = true
@@ -156,9 +193,12 @@ function returnToShare() {
     },
   })
 }
+// #endif
 function resume() {
   if (!ready.value || !visible) return
+  // #ifdef H5
   if (member.value && shareReturn.value) return returnToShare()
+  // #endif
   if (busy.value) return
   if (!entry.value || !isShared.value) {
     step.value = 'invalid'
@@ -168,7 +208,9 @@ function resume() {
   if (step.value === 'loading') {
     claim = pairing.value ? '' : pendingClaim(entry.value.ticket)
     if (claim) {
+      // #ifdef H5
       shareTarget.value = pendingShare(claim, shareTarget.value) ?? shareTarget.value
+      // #endif
       step.value = 'pending'
     } else return void request(pairing.value ? 'pairInspect' : 'venueInspect', { ticket: entry.value.ticket })
   }
@@ -208,11 +250,15 @@ async function request(op: string, fields: Record<string, unknown>) {
   error.value = ''
   clearTimeout(timer)
   try {
+    let destination: ShareTarget | undefined
+    // #ifdef H5
+    if (op === 'venueJoin') destination = shareTarget.value
+    // #endif
     const data = await identityRequest(
       op,
       fields,
       current,
-      op === 'venueJoin' ? shareTarget.value : undefined,
+      destination,
       op === 'venueJoin' && form.bindWechat,
       op === 'venueJoin' && form.agreed,
     )
@@ -261,9 +307,11 @@ function submit() {
   if (busy.value || recovering.value || step.value !== 'form' || phase.value !== 'login' || !checkExpiry())
     return
   const name = form.name.trim()
-  const bio = form.bio.trim()
   if (!name || [...name].length > 24) return (error.value = '请填写 1 至 24 个字的昵称')
   if (!form.kind) return (error.value = '请选择你的入驻类型')
+  const fields = { claim, name, kind: form.kind }
+  // #ifdef H5
+  const bio = form.bio.trim()
   if ([...bio].length > 160) {
     detailsOpen.value = true
     return (error.value = '自我介绍最多 160 个字')
@@ -272,11 +320,27 @@ function submit() {
     detailsOpen.value = true
     return (error.value = '最多添加 6 个兴趣标签，每个不超过 12 个字')
   }
+  Object.assign(fields, { bio, tags: tags.value })
+  // #endif
   if (!form.agreed) return (error.value = '请先阅读并勾选同意《用户协议》和《隐私政策》，再提交入驻资料。')
-  void request('venueJoin', { claim, name, kind: form.kind, bio, tags: tags.value })
+  void request('venueJoin', fields)
 }
-function decide(approve: boolean) {
+async function decide(approve: boolean) {
   if (busy.value || step.value !== 'pair' || !member.value || !checkExpiry()) return
+  // #ifdef MP-WEIXIN
+  if (approve) {
+    const version = generation
+    const owner = member.value
+    busy.value = true
+    const accepted = await confirm(
+      '设备和数字都一致？',
+      '请确认是你本人在「' + info.value?.device + '」发起登录，且网页显示的数字为 ' + info.value?.pin + '。',
+    )
+    if (version !== generation) return
+    busy.value = false
+    if (!accepted || !visible || owner !== member.value || step.value !== 'pair' || !checkExpiry()) return
+  }
+  // #endif
   void request('pairDecision', { ticket: entry.value?.ticket, approve })
 }
 function retry() {
@@ -363,18 +427,31 @@ function reviewForm() {
           <view class="title">二维码无法使用</view>
           <view class="copy">请使用杭州创营 OPC 社区最新的入驻码或登录码。</view>
         </template>
-        <Gate v-else-if="phase === 'offline' || (phase === 'ready' && !member)" embedded />
+        <Gate
+          v-else-if="phase === 'offline' || phase === 'confirm' || (phase === 'ready' && !member)"
+          embedded
+        />
         <template v-else-if="!member && (pairing || (step === 'form' && recovering))">
           <view v-if="pairing" class="title">登录后核对电脑</view>
           <view class="copy">
+            <!-- #ifdef H5 -->
             {{
               pairing
                 ? '登录后还需你亲自确认，电脑才会获得访问权限。'
                 : '登录原账号，保留已有的资料、报名和消息。'
             }}
+            <!-- #endif -->
+            <!-- #ifdef MP-WEIXIN -->
+            {{
+              pairing
+                ? '登录后还要核对设备和数字。只有你确认后，电脑才能登录。'
+                : '请登录原账号，无需重复入驻。'
+            }}
+            <!-- #endif -->
           </view>
           <Gate embedded @login-busy="loginBusy = $event" />
         </template>
+        <!-- #ifdef H5 -->
         <view v-else-if="member && shareReturn" class="share-return" role="status">
           <view class="title">{{ shareFailed ? '暂时无法打开分享' : '正在打开分享…' }}</view>
           <button
@@ -388,17 +465,22 @@ function reviewForm() {
             重新打开分享
           </button>
         </view>
+        <!-- #endif -->
         <view v-else-if="member && !pairing" class="venue-joined" role="status">
           <DnIcon name="circle-check" color="green" :size="68" />
           <view class="title">{{ step === 'joined' ? '入驻成功' : '你已是创营成员' }}</view>
           <view class="copy">{{ state.me.name }}，欢迎来到杭州创营 OPC 社区！</view>
-          <view v-if="isWeixinClient" class="note">
-            在「我的」里确认微信绑定状态，绑定后换设备也能找回账号。
+          <!-- #ifdef MP-WEIXIN -->
+          <view class="note">
+            返回首页即可生成登录码或扫码登录网页版。你也可以在「账号与隐私」里绑定微信，方便换机后登录。
           </view>
-          <view v-else class="note">
+          <!-- #endif -->
+          <!-- #ifdef H5 -->
+          <view class="note">
             现在可以直接使用网页版。以后要用小程序，在网页「我的 →
-            在另一台设备登录」生成登录码，在小程序点「已有账号」登录，再到「我的」绑定微信。
+            在另一台设备登录」生成登录码，在小程序点「已有账号」登录，再到首页「账号与隐私」绑定微信。
           </view>
+          <!-- #endif -->
         </view>
         <view v-else-if="step === 'loading'" class="empty" role="status">正在核验二维码…</view>
         <view v-else-if="step === 'form'" class="venue-form" @keydown="press">
@@ -439,6 +521,7 @@ function reviewForm() {
               </view>
             </button>
           </view>
+          <!-- #ifdef H5 -->
           <button
             v-if="needsReview"
             role="button"
@@ -483,6 +566,7 @@ function reviewForm() {
               @confirm="submit"
             />
           </view>
+          <!-- #endif -->
           <button
             v-if="isWeixinClient && info?.wechatEnabled"
             class="policy-wechat"
@@ -497,7 +581,7 @@ function reviewForm() {
             </view>
             <view>
               绑定当前微信（选填）
-              <view class="wechat-note">用于自动登录和找回账号，可在「我的」解绑</view>
+              <view class="wechat-note">用于自动登录和找回账号，可在首页「账号与隐私」解绑</view>
             </view>
           </button>
           <PolicyConsent
@@ -529,10 +613,16 @@ function reviewForm() {
         <view v-else-if="step === 'pending'" class="venue-pending" role="status">
           <view class="pending-clock"><DnIcon name="clock-3" color="green" :size="62" /></view>
           <view class="title">申请已提交，等待审核</view>
+          <!-- #ifdef H5 -->
           <view class="copy">
             {{ shareReturn ? '审核通过后会自动打开原分享。' : '审核通过后本页会自动登录。' }}
           </view>
           <view class="note">离开后请用同一设备打开社区，点「查看入驻申请」继续。无需重复提交。</view>
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
+          <view class="copy">审核通过后本页会自动登录。</view>
+          <view class="note">离开后请用同一设备打开小程序，在首页点「查看入驻申请」继续。无需重复提交。</view>
+          <!-- #endif -->
           <view v-if="error" class="access-error">{{ error }}，稍后自动重试。</view>
         </view>
         <view v-else-if="step === 'pair'" class="pair" @keydown="press">
@@ -573,6 +663,7 @@ function reviewForm() {
           <view class="title">{{ outcome[0] }}</view>
           <view class="copy">{{ outcome[1] }}</view>
         </view>
+        <!-- #ifdef H5 -->
         <button
           v-if="!member && shareReturn && (outcome || step === 'failed')"
           role="button"
@@ -583,10 +674,11 @@ function reviewForm() {
         >
           {{ shareFailed ? '重新打开分享' : '返回分享' }}
         </button>
+        <!-- #endif -->
         <button
           v-if="
             outcome ||
-            (member && !pairing && (!shareReturn || shareFailed)) ||
+            showMemberHome ||
             step === 'failed' ||
             (!member && (step === 'pending' || step === 'processing'))
           "
@@ -597,7 +689,12 @@ function reviewForm() {
           @keydown="press"
           @tap="home"
         >
+          <!-- #ifdef H5 -->
           返回社区首页
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
+          返回小程序首页
+          <!-- #endif -->
         </button>
       </view>
     </view>

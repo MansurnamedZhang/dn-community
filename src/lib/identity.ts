@@ -11,8 +11,9 @@ import {
   acceptPolicy,
   policyVersion,
 } from './store'
-import { parseTarget, type ShareTarget } from './shareTarget'
+import type { ShareTarget } from './shareTarget'
 // #ifdef H5
+import { parseTarget } from './shareTarget'
 import { sharedWebOrigins } from './webOrigins'
 // #endif
 
@@ -61,7 +62,11 @@ let mp = false
 origin = window.location.origin
 // #endif
 // #ifdef MP-WEIXIN
-origin = import.meta.env.VITE_DN_WEB_ORIGIN || ''
+// The shared build validates the deployment host. Never copy a callback,
+// credentials, an API endpoint, or parameters from an incoming QR code.
+const website = import.meta.env.VITE_DN_WEB_ORIGIN || ''
+export const webOrigin = /^https:\/\/(?:[a-z0-9-]+\.)+[a-z0-9-]+$/.test(website) ? website : ''
+origin = webOrigin
 mp = true
 // #endif
 export const isWeixinClient = mp
@@ -99,12 +104,17 @@ export function parseAccessScan(value: string) {
 // A share landing is a temporary gate. Replace it so it cannot independently
 // redirect the application page when admission changes the shared session.
 export function openAccess(path: string, target?: ShareTarget) {
+  // #ifdef MP-WEIXIN
+  if (/^\/pages\/access\?(?:join|pair)=[a-f0-9]{32}$/.test(path)) go(path)
+  // #endif
+  // #ifdef H5
   const share = target && parseTarget(target.kind, target.id)
   if (!share || !path.startsWith('/pages/access?join=')) return go(path)
   uni.redirectTo({
     url: path + '&shareKind=' + share.kind + '&shareId=' + share.id,
     fail: () => toast('暂时无法打开入驻申请，请重试'),
   })
+  // #endif
 }
 
 export async function scanAccess(target?: ShareTarget) {
@@ -115,8 +125,8 @@ export async function scanAccess(target?: ShareTarget) {
       scanType: ['qrCode'],
       success(res) {
         const path = parseAccessScan(res.result)
-        if (!path) return reject(new Error('请扫描本社区的现场码或网页登录码'))
-        openAccess(path, target)
+        if (!path) return reject(new Error('请扫描营里见的现场入驻码或网页登录二维码'))
+        openAccess(path)
         resolve()
       },
       fail(err) {
@@ -170,7 +180,10 @@ function pending() {
     ? items.filter(
         (item) =>
           item &&
-          item.until > Date.now() &&
+          // The server may have issued a session right before an application
+          // expired. Keep only the receipt for its 120-second delivery retry.
+          Number.isFinite(item.until) &&
+          item.until + 120000 > Date.now() &&
           ticketPattern.test(item.ticket) &&
           /^[0-9a-f]{64}$/.test(item.claim) &&
           typeof item.label === 'string',
@@ -180,6 +193,7 @@ function pending() {
 export function pendingClaim(ticket: string) {
   return pending().find((item) => item.ticket === ticket)?.claim || ''
 }
+// #ifdef H5
 // Bind only validated identifiers to the live receipt. Its normal expiry,
 // rejection and account cleanup also discard the destination.
 export function pendingShare(claim: string, target?: ShareTarget) {
@@ -198,6 +212,7 @@ export function pendingShare(claim: string, target?: ShareTarget) {
   }
   return current
 }
+// #endif
 export function pendingPaths() {
   return pending().map((item) => ({ path: '/pages/access?join=' + item.ticket, label: item.label }))
 }
@@ -250,12 +265,15 @@ export async function identityRequest(
       uni.getStorageSync(pendingKey + ':device') !== extra.deviceKey
     )
       throw new Error('本机身份已更新，请重新打开社区')
-    // Save the destination with the claim before sending. A member can leave
-    // while the response is in flight. These identifiers stay on this device.
+    // #ifdef H5
+    // Only the web app resumes shared content after admission.
     const share = shareTarget && parseTarget(shareTarget.kind, shareTarget.id)
+    // #endif
     remember({
       ...draft,
+      // #ifdef H5
       share,
+      // #endif
       restoreWechat: Boolean(extra.wxCode),
       accepted: agreed ? policyVersion : undefined,
     })

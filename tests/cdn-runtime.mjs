@@ -73,6 +73,7 @@ const idOf = (path) => path.split('?')[0].split('/').at(-1)
 const title = '湖边风景'
 const weixinHeaders = (site) => ({
   'X-DN-Client': 'weixin',
+  'X-DN-Avatars': 'identity-v1',
   Referer: 'https://servicewechat.com/' + site.appid + '/1/page-frame.html',
 })
 async function request(site, path, token, body, headers = {}, status = 200) {
@@ -93,6 +94,13 @@ async function request(site, path, token, body, headers = {}, status = 200) {
   if (response.headers.get('content-type').startsWith('image/'))
     return Buffer.from(await response.arrayBuffer())
   return response.json()
+}
+
+async function denyImage(call, path, token, headers) {
+  for (const suffix of ['', '&delivery=1']) {
+    const denied = await call(path + suffix, token, null, headers, 403)
+    assert.deepEqual(Object.keys(denied), ['error'])
+  }
 }
 
 async function checkMode(name, config, mirror, webDelivery) {
@@ -135,20 +143,20 @@ async function checkMode(name, config, mirror, webDelivery) {
       assert.equal(uploads.length, 0)
     }
     const id = idOf(path)
-    await call(path + '&delivery=1', null, null, { Referer: weixinHeaders(site).Referer }, 409)
-    for (const headers of [{}, weixinHeaders(site)]) {
-      const allowed = webDelivery && !headers['X-DN-Client']
-      const snapshot = (await call('/api/state', token, null, headers)).state
-      assert.deepEqual(await call(path, null, null, headers), data)
-      const ticket = await call(path + '&delivery=1', null, null, headers, allowed ? 200 : 409)
-      if (allowed) {
-        checkUrl(snapshot.cdnImages[id], id)
-        checkUrl(ticket.url, id)
-        assert.match(ticket.key, /^[a-f0-9]{64}$/)
-      } else {
-        assert.equal(snapshot.cdnImages, undefined)
-        assert.deepEqual(Object.keys(ticket), ['error'])
-      }
+    const weixin = weixinHeaders(site)
+    await denyImage(call, path, null, { Referer: weixin.Referer })
+    await denyImage(call, path, null, weixin)
+    await call('/api/state', token, null, weixin, 403)
+    const snapshot = (await call('/api/state', token)).state
+    assert.deepEqual(await call(path), data)
+    const ticket = await call(path + '&delivery=1', null, null, {}, webDelivery ? 200 : 409)
+    if (webDelivery) {
+      checkUrl(snapshot.cdnImages[id], id)
+      checkUrl(ticket.url, id)
+      assert.match(ticket.key, /^[a-f0-9]{64}$/)
+    } else {
+      assert.equal(snapshot.cdnImages, undefined)
+      assert.deepEqual(Object.keys(ticket), ['error'])
     }
     console.log('PASS', name, 'delivery policy and authenticated original')
   } finally {
@@ -326,16 +334,24 @@ try {
   assert.equal(puts.length, 3)
   assert.ok(puts[2].at - puts[1].at >= 350, 'third PUT bypassed the next alarm')
   const weixin = weixinHeaders(site)
+  const deviceCode = await call('/api/action', token, { type: 'deviceCode' })
+  const phone = await call('/api/login', null, { invite: deviceCode.invite }, weixin)
+  assert.equal(phone.state.me.id, state.me.id)
+  assert.equal(phone.state.identityOnly, true)
+  assert.deepEqual(Object.keys(phone.state).sort(), ['identityOnly', 'me'])
   let ready
   await until(async () => {
-    ready = (await call('/api/state', token, null, weixin)).state
+    ready = (await call('/api/state', token)).state
     return Object.keys(ready.cdnImages || {}).length === ids.length
   }, 'mirror entries were not marked ready')
   assert.deepEqual(Object.keys(ready.cdnImages).sort(), [...ids].sort())
   for (const path of paths) {
     const id = idOf(path)
     checkUrl(ready.cdnImages[id], id)
-    const ticket = await call(path + '&delivery=1', null, null, weixin)
+    // Even a valid web signature cannot grant a WeChat client or identity session image access.
+    await denyImage(call, path, null, weixin)
+    await denyImage(call, path, phone.token, { Origin: site.origin })
+    const ticket = await call(path + '&delivery=1')
     checkUrl(ticket.url, id)
     assert.match(ticket.key, /^[0-9a-f]{64}$/)
     assert.ok(!JSON.stringify(ready).includes(ticket.key))
@@ -349,15 +365,22 @@ try {
   await call(original.split('?')[0] + '?delivery=1', token, null, {}, 403)
   await call(original.replace(ids[0], ids[1]) + '&delivery=1', null, null, {}, 403)
   await call(original + '&delivery=0', null, null, {}, 400)
-  const { invite } = await call('/api/action', token, { type: 'deviceCode' })
+  const { invite } = await call('/api/action', phone.token, { type: 'deviceCode' }, weixin)
   const paired = await call('/api/login', null, { invite })
+  assert.equal(paired.state.me.id, phone.state.me.id)
   const second = paired.state.entries.find((item) => item.id === entryId).images[0]
+  assert.ok(second !== original)
+  await call('/api/logout', phone.token, {}, weixin)
+  await call('/api/state', phone.token, null, weixin, 401)
+  assert.deepEqual(await call(second), photo)
   await call(second + '&delivery=1')
   await call('/api/logout', paired.token, {})
   await call(second + '&delivery=1', null, null, {}, 403)
   await call(second, null, null, {}, 403)
   await call(original + '&delivery=1')
-  console.log('PASS built Worker, independent alarm batches, encrypted objects, Weixin delivery and logout')
+  console.log(
+    'PASS built Worker, independent alarm batches, encrypted web delivery, WeChat isolation and logout',
+  )
 
   if (process.argv.includes('--browser')) {
     const device = await call('/api/action', token, { type: 'deviceCode' })

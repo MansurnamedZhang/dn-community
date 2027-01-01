@@ -6,6 +6,7 @@
     <view v-if="!embedded" class="row brand">
       <image class="brand-img" src="/static/art/mark.png" />
       营里见
+      <!-- #ifdef H5 -->
       <button
         v-if="shareLabel"
         class="share-exit"
@@ -18,9 +19,14 @@
         返回社区
       </button>
       <text v-else class="brand-subtitle">杭州创营 OPC 社区</text>
+      <!-- #endif -->
+      <!-- #ifdef MP-WEIXIN -->
+      <text class="brand-subtitle">成员身份服务</text>
+      <!-- #endif -->
     </view>
     <view class="panel entrance">
       <image v-if="!embedded" src="/static/art/lake.png" mode="aspectFill" class="gate-image" />
+      <!-- #ifdef H5 -->
       <view v-if="shareLabel && phase === 'login'" class="share-intro">
         <view class="share-head">
           朋友分享了{{
@@ -35,6 +41,7 @@
         </view>
         <view class="share-gate-hint">仅社区成员可见。登录或加入社区后，将自动打开原内容。</view>
       </view>
+      <!-- #endif -->
       <view v-if="phase === 'init'" class="empty gate-sync" role="status">
         {{ isShared ? '正在同步本机登录状态…' : '正在打开社区…' }}
       </view>
@@ -66,6 +73,18 @@
         <PolicyConsent />
       </view>
       <!-- #ifdef H5 -->
+      <view v-else-if="legacyMember" class="access legacy-access">
+        <view class="title">继续使用「{{ legacyMember }}」？</view>
+        <view class="info">登录方式已更新。确认后会在此浏览器登录原账号，你的报名、帖子和消息都会保留。</view>
+        <view class="other-device-tip">请只在本人的设备上确认。之前生成但未使用的设备登录码将失效。</view>
+        <button class="primary legacy-confirm" v-bind="keyboardButton" :disabled="busy" @tap="resumeAccount">
+          {{ busy ? '正在确认…' : '确认本人并登录' }}
+        </button>
+        <button class="secondary legacy-exit" v-bind="keyboardButton" :disabled="busy" @tap="logout()">
+          退出并切换账号
+        </button>
+        <PolicyConsent />
+      </view>
       <view v-else-if="isShared && pairing && !embedded" class="access">
         <BrowserLogin @close="pairing = false" />
         <PolicyConsent />
@@ -152,7 +171,7 @@
             :disabled="busy"
             @tap="setMode(true)"
           >
-            已有账号？用登录码找回
+            已入驻？用登录码进入
             <WebIcon name="chevron-right" :size="16" />
           </button>
           <!-- #endif -->
@@ -177,11 +196,22 @@
           </view>
           <!-- #endif -->
           <view class="method-divider">
-            {{ returning ? (codeFirst ? '用登录码找回原账号' : '或使用登录码') : '或使用邀请码' }}
+            {{ returning ? (codeFirst ? '用一次性登录码登录' : '或使用登录码') : '或使用邀请码' }}
           </view>
-          <view v-if="returning" class="info">
-            在已登录设备上，点「我的」→「在另一台设备登录」。登录码 10
-            分钟内有效。若已全部退出，请联系管理员。
+          <view v-if="returning" class="info login-help">
+            <!-- #ifdef H5 -->
+            <view v-if="!desktop" class="mobile-login-tip">
+              <view class="row tip-title">
+                <WebIcon name="monitor-smartphone" :size="18" />
+                同一部手机也能登录
+              </view>
+              在「DN营里见」小程序首页点「生成登录码」，复制后回到这里粘贴。仅限本人使用，10 分钟内有效。
+            </view>
+            <view v-else>可在小程序首页生成登录码，或直接扫码授权电脑。</view>
+            <!-- #endif -->
+            <view class="other-device-tip">
+              其他已登录网页可在「我的 → 在另一台设备登录」取码。若已全部退出，请联系管理员。
+            </view>
           </view>
         </template>
         <template v-else>
@@ -201,6 +231,7 @@
           class="field gate-code"
           :disabled="busy"
           :maxlength="isShared ? 48 : 24"
+          :class="{ 'login-code': returning && isShared }"
           @input="clearError"
           @confirm="isShared && returning && enter()"
         />
@@ -271,10 +302,21 @@ const brandTop = Math.max(24, uni.getMenuButtonBoundingClientRect()?.top || 48)
 // #ifdef H5
 import InstallGuide from '@/components/InstallGuide.vue'
 import BrowserLogin from '@/components/BrowserLogin.vue'
+import { legacyMember, confirmLegacyAccount } from '@/lib/store'
 import WebIcon from '@/components/web/WebIcon.vue'
+import { initWebInstall } from '@/lib/webInstall'
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
 const desktop = useDesktop()
 const pairing = ref(false)
+async function resumeAccount() {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await confirmLegacyAccount()
+  } finally {
+    busy.value = false
+  }
+}
 watch(desktop, (wide) => {
   if (!wide) pairing.value = false
 })
@@ -306,7 +348,19 @@ const roles = [
   { key: 'other', name: '阿川' },
   { key: 'admin', name: '管理员' },
 ]
-const returning = ref(Boolean(props.embedded || (isShared.value && hasPriorLogin()))),
+// A home-screen launch may have separate storage from Safari or WeChat.
+// Prefer sign-in there so an existing member need not register a second time.
+let preferLogin = Boolean(props.embedded || (isShared.value && hasPriorLogin()))
+// #ifdef H5
+if (
+  typeof window !== 'undefined' &&
+  isShared.value &&
+  !applications.value.length &&
+  initWebInstall().state.standalone
+)
+  preferLogin = true
+// #endif
+const returning = ref(preferLogin),
   agreed = ref(false),
   code = ref(''),
   name = ref(''),
@@ -362,7 +416,7 @@ async function useWechat() {
   busy.value = true
   clearError()
   try {
-    if (!(await wechatLogin())) error.value = '此微信还未绑定。请用登录码找回原账号，再到「我的」绑定微信。'
+    if (!(await wechatLogin())) error.value = '此微信还未绑定。请用一次性登录码登录，再到小程序首页绑定微信。'
   } catch (reason) {
     error.value = (reason instanceof Error ? reason.message : '微信登录暂不可用') + '，也可以使用登录码。'
   } finally {
@@ -372,7 +426,8 @@ async function useWechat() {
 // #endif
 async function enter(demo?: string) {
   if (busy.value || phase.value !== 'login') return
-  const invite = code.value.trim()
+  // A manual paste may contain groups separated by blanks or hyphens.
+  const invite = code.value.trim().replace(/[\s-]/g, '')
   const nickname = name.value.trim()
   if (isShared.value) {
     if (demo) return
@@ -776,6 +831,32 @@ async function enter(demo?: string) {
   margin-top: 12px;
   border: 1px solid #c9d8cf;
   border-radius: 10px;
+}
+.legacy-access {
+  overflow-wrap: anywhere;
+}
+.shared .login-code {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+.mobile-login-tip {
+  margin-bottom: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  color: #365747;
+  background: #f0f7f2;
+  font-size: 14px;
+}
+.mobile-login-tip .tip-title {
+  margin-bottom: 4px;
+  gap: 7px;
+  color: #12593f;
+  font-weight: 650;
+  font-size: 15px;
+}
+.other-device-tip {
+  color: #50685c;
+  font-size: 13px;
 }
 .shared .field:focus-within {
   background: #fff;

@@ -1,6 +1,21 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { insertMember, insertComment, insertEntry, insertNotice, snapshot } from './repository.mjs'
-import { currentSession, digest, issueCode, redeemLogin, redeemRegistration, sessionHash } from './access.mjs'
+import {
+  insertMember,
+  insertComment,
+  insertEntry,
+  insertNotice,
+  resumeSnapshot,
+  snapshot,
+} from './repository.mjs'
+import {
+  currentSession,
+  digest,
+  identityRestriction,
+  issueCode,
+  redeemLogin,
+  redeemRegistration,
+  sessionHash,
+} from './access.mjs'
 import { check, text, profile, publication } from './input.mjs'
 import { insertVideo, videoUpload } from './video.mjs'
 import { checkPostVersion, editPost } from './post-edit.mjs'
@@ -65,7 +80,7 @@ function issueInvite(sql, memberId, shared) {
   return { invite }
 }
 
-export function login(sql, input, { shared = false } = {}) {
+export function login(sql, input, { shared = false, identityOnly = false } = {}) {
   const now = Date.now()
   let id
   if (input.demo !== undefined) {
@@ -76,6 +91,10 @@ export function login(sql, input, { shared = false } = {}) {
     id = redeemLogin(sql, input.invite, now)
   } else if (input.name === undefined) {
     const code = text(input.invite, '重新登录码', 12).toUpperCase()
+    // Loopback also accepts a one-time device code without revoking the
+    // approving phone. Its older local recovery codes still revoke sessions.
+    if (sql.get("SELECT 1 FROM access_codes WHERE hash=? AND purpose='device'", digest(code)))
+      return startSession(sql, redeemLogin(sql, code, now), now, { identityOnly, deviceKey: input.deviceKey })
     const used = sql.get(
       `DELETE FROM invites WHERE hash=? AND memberId IN
       (SELECT id FROM members WHERE active=1 AND role='member') RETURNING memberId`,
@@ -84,6 +103,7 @@ export function login(sql, input, { shared = false } = {}) {
     check(used, '重新登录码无效或已使用')
     id = used.memberId
     sql.run('DELETE FROM sessions WHERE userId=?', id)
+    sql.run('DELETE FROM access_codes WHERE memberId=?', id)
   } else {
     const name = text(input.name, '昵称', 24)
     let role = 'member'
@@ -110,10 +130,15 @@ export function login(sql, input, { shared = false } = {}) {
     })
     notify(sql, id, '欢迎加入 DN营里见 · 杭州创营 OPC 社区，先完善你的个人名片吧。')
   }
-  return startSession(sql, id, now, { deviceKey: shared ? input.deviceKey : undefined })
+  return startSession(sql, id, now, { identityOnly, deviceKey: input.deviceKey })
 }
 
-export function startSession(sql, id, now, { token = randomBytes(32).toString('hex'), deviceKey } = {}) {
+export function startSession(
+  sql,
+  id,
+  now,
+  { token = randomBytes(32).toString('hex'), deviceKey, identityOnly = false } = {},
+) {
   const me = sql.get('SELECT * FROM members WHERE id=?', id)
   check(me && !isClosed(sql, id), '成员不存在', 404)
   if (typeof deviceKey === 'string' && /^[0-9a-f]{64}$/.test(deviceKey)) {
@@ -134,6 +159,7 @@ export function startSession(sql, id, now, { token = randomBytes(32).toString('h
   const hash = digest(token)
   sql.run('DELETE FROM sessions WHERE expires<=?', now)
   sql.run('INSERT INTO sessions VALUES(?,?,?,randomblob(32))', hash, id, now + sessionLifetime)
+  sql.run('INSERT INTO session_scopes(hash,identityOnly) VALUES(?,?)', hash, identityOnly ? 1 : 0)
   return { token, state: snapshot(sql, me, hash) }
 }
 
@@ -147,10 +173,21 @@ export function logout(sql, authorization) {
   return { ok: true }
 }
 
-export function authenticated(sql, authorization, input, { shared = false, classicAvatars = false } = {}) {
-  const { hash, me } = currentSession(sql, authorization)
-  if (!input) return { state: snapshot(sql, me, hash) }
+export function authenticated(
+  sql,
+  authorization,
+  input,
+  { shared = false, classicAvatars = false, weixin = false, webIdentityVersion } = {},
+) {
+  const { hash, me, identityOnly } = currentSession(sql, authorization, { allowIdentity: true })
+  if (!input) return { state: resumeSnapshot(sql, me, hash, { weixin, webIdentityVersion }) }
   check(me.active, '成员资格已停用，请联系管理员', 403)
+  if (identityOnly) {
+    check(['deviceCode', 'closeAccount'].includes(input.type), identityRestriction, 403)
+    // Negotiate before mutating the account or invalidating a code already in use.
+    const state = resumeSnapshot(sql, me, hash, { weixin, webIdentityVersion })
+    if (input.type === 'deviceCode') return { ...act(sql, me, input, true), state }
+  }
   if (input.type === 'closeAccount') {
     closeAccount(sql, me, input, Date.now(), notify)
     return { closed: true }
@@ -287,8 +324,8 @@ function setMembership(sql, me, input, now, shared) {
   clearTopicRelations(sql, id)
   clearBadge(sql, id)
   revokePairs(sql, id)
-  if (shared) sql.run('DELETE FROM access_codes WHERE memberId=?', id)
-  else sql.run('DELETE FROM invites WHERE memberId=?', id)
+  sql.run('DELETE FROM access_codes WHERE memberId=?', id)
+  if (!shared) sql.run('DELETE FROM invites WHERE memberId=?', id)
   sql.run('DELETE FROM agent_keys WHERE userId=?', id)
   hideMemberListings(sql, id, now)
   removeApplications(sql, id, now)

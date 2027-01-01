@@ -2,14 +2,10 @@
 import { onHide, onShow } from '@dcloudio/uni-app'
 import { refresh, now, phase, isShared, setForeground, state } from './lib/store'
 // #ifdef MP-WEIXIN
-import { onLaunch } from '@dcloudio/uni-app'
-import { cleanupWeixinImages } from './lib/weixinImage'
+import { onPageNotFound } from '@dcloudio/uni-app'
 import { restoreWechat } from './lib/identity'
-import { cleanupPostVideos } from './lib/postPlayback'
-onLaunch(() => {
-  cleanupWeixinImages()
-  cleanupPostVideos()
-})
+// Retired community shares may still reference a route that no longer ships.
+onPageNotFound(() => uni.reLaunch({ url: '/pages/index' }))
 // #endif
 
 let interval: ReturnType<typeof setInterval> | undefined

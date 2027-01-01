@@ -2,6 +2,8 @@ import { createServer as httpServer } from 'node:http'
 import { readFile, realpath } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { login, logout, authenticated } from './community.mjs'
+import { checkIdentityVersion, checkSessionRoute, identityRestriction } from './access.mjs'
+import { identityAction } from './identity.mjs'
 import { readImage } from './image-access.mjs'
 import { readVideo } from './video.mjs'
 import { chatRequest } from './chat.mjs'
@@ -117,7 +119,13 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
         check(['GET', 'HEAD'].includes(req.method), '不支持的请求方式', 405)
         return await serveWeb(res, path)
       }
+      const weixin =
+        req.headers['x-dn-client'] === 'weixin' ||
+        req.headers.referer?.startsWith('https://servicewechat.com/') === true
+      const webIdentityVersion =
+        !weixin && req.headers['x-dn-avatars'] === 'web-identity-v1' ? 'v1' : undefined
       if (path.startsWith('/api/images/')) {
+        checkSessionRoute(sql, path, authorization, weixin)
         check(['GET', 'HEAD'].includes(req.method), '不支持的请求方式', 405)
         const query = new URLSearchParams(req.url.slice(path.length))
         if (query.get('video') === '1') {
@@ -139,6 +147,9 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
       if (['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) {
         check(await fromLocalSimulator(req, projectFile), '不允许跨站访问', 403)
       }
+      checkSessionRoute(sql, path, authorization, weixin)
+      if (weixin) checkIdentityVersion(path, req.headers['x-dn-avatars'])
+      check(path !== '/api/changes', identityRestriction, 403)
       check(['/api/login', '/api/logout', '/api/state', '/api/action'].includes(path), '接口不存在', 404)
       const write = path !== '/api/state'
       check(req.method === (write ? 'POST' : 'GET'), '不支持的请求方式', 405)
@@ -151,12 +162,29 @@ export function createServer({ dbPath = defaultDb, seed = seedData, projectFile 
         )
       }
       const input = write ? await body(req) : undefined
+      if (input?.type === 'identity') {
+        // The local simulator has no WeChat exchange secret. Never silently
+        // finish an admission with an explicitly requested binding omitted.
+        if (input.op === 'venueJoin' && (input.bindWechat === true || input.wxCode !== undefined))
+          check(false, '微信登录暂未开通，请取消绑定选项后重试', 503)
+        const result = sql.transaction(true, () =>
+          identityAction(sql, authorization, input, {
+            memberRoute: path === '/api/action',
+            identityOnly: weixin,
+            webIdentityVersion,
+          }),
+        )
+        return json(res, 200, withImageMetadata(sql, result, authorization))
+      }
+      if (weixin && path === '/api/login') check(input.type === undefined, identityRestriction, 403)
       if (path === '/api/action' && input?.type === 'chat') {
         const { chat } = sql.transaction(true, () => chatRequest(sql, authorization, input))
         return json(res, 200, { chat })
       }
       const result = sql.transaction(write, () =>
-        path === '/api/login' ? login(sql, input) : authenticated(sql, authorization, input),
+        path === '/api/login'
+          ? login(sql, input, { identityOnly: weixin })
+          : authenticated(sql, authorization, input, { weixin, webIdentityVersion }),
       )
       json(res, 200, result.closed ? result : withImageMetadata(sql, result, authorization))
     } catch (error) {

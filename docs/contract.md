@@ -2,6 +2,8 @@
 
 服务固定为 127.0.0.1:37861，小程序开发工具直连，网页使用同源。业务时间均为毫秒时间戳，成员、活动等资源 ID 为字符串，聊天消息 ID 为会话内递增的整数。除图片二进制响应外，业务接口使用 JSON。结构以 src/lib/model.ts 为准。共享版独有的跨端同步和 Agent 授权见[共享版维护说明](shared.md)与[Agent 接入指南](agent.md)。
 
+小程序仅编译 `pages/index`、`pages/access` 和 `pages/legal`。微信请求发送 `X-DN-Client: weixin` 和 `X-DN-Avatars: identity-v1`，网页发送 `X-DN-Avatars: web-identity-v1`。小程序会话的状态仅含 `{identityOnly:true, me:{id,name,active,avatar}}`。社区内容、管理、聊天和媒体接口只供有相应权限的网页会话使用。旧网页会话需[本人确认](identity.md#身份与会话升级)。
+
 - POST /api/login，参数为 {demo:'member'|'admin'|'other'} 或 {invite:string,name:string}。本地演示使用虚构账号。邀请码由管理员创建，注册后保留本机会话。登录已有身份时仅发送 {invite:string}，需提供专属的一次性登录码，管理员恢复码作废原会话，成员自助设备码保留原登录。POST /api/logout 只退出当前会话。
 - 管理员可通过 invite {memberId} 为在册的受邀成员签发登录码。图片读取需要使用接口返回的完整签名链接，停用、登录码换取新身份或注销都会使旧地址失效。删除原评论后其回复保留 replyTo='deleted'，已移除原文对应的消息保留 removed=true。
 - GET /api/state 及 POST /api/action 均用 Authorization: Bearer <token>。登录成功返回 {token,state}，状态查询和除聊天、注销账号外的操作成功返回 {state,entryId?,commentId?,invite?,contact?}。错误为非 2xx 且 {error:中文信息}，会话过期 401。停用成员只能读自己的 me 及空列表。隐藏管理字段和其他人的通知。
@@ -36,7 +38,7 @@
 
 使用成员会话调用 `/api/action`。新建用 `createEvent`，修改用 `editEventProgram` 并携带原活动版本。沿用原有字段，增加 `program {template,endsAt,blocks,rules}`。时间均为毫秒。旧活动没有 `program`，旧版编辑已有专题时保留设置和时长，已被图文模块引用的图片按文件标识匹配。所有动作仍核对发起人、成员状态及活动可见范围。
 
-- 结构和限制见 `src/lib/model.ts` 与 `server/event-content.mjs`。图片索引从 0 开始，链接仅接受 HTTPS。交通指引的 `point` 可省略，使用 GCJ-02 经度、纬度。用户点击后，网页打开[高德单点标注](https://lbs.amap.com/api/uri-api/guide/mobile-web/point/)，小程序调用[查看位置](https://uniapp.dcloud.net.cn/api/location/open-location.html)。仅传集合点，不申请成员的当前定位。
+- 结构和限制见 `src/lib/model.ts` 与 `server/event-content.mjs`。图片索引从 0 开始，链接仅接受 HTTPS。交通指引的 `point` 可省略，使用 GCJ-02 经度、纬度。用户点击后，网页打开[高德单点标注](https://lbs.amap.com/api/uri-api/guide/mobile-web/point/)。仅传集合点，不申请成员的当前定位。
 - `rules.mode` 为 `direct`、`review`、`invite`。可选 `opensAt` 早于报名截止。`roles` 中各身份名额总和等于容量。`roster` 为 `members` 或 `participants`，后者只对发起人和已报名者展示完整名单，其余成员读取 `attendeeCount`。受邀者 ID 列表只下发给发起人。有报名、申请或候补时锁定费用、报名方式、角色名和表单。已锁定的费用不会因成员退出而解锁。
 - `applyEvent {entryId,version,role?,answers,waitlist,agreeFeeFen?}`。每题一个字符串数组，空答案为 `[]`。无问卷时 `answers` 为 `[]`。仅在满额时提交 `waitlist:true`。有高级条件时旧版 `join` 和 Agent 直接报名都会被拒绝。发起人也要报名才占位，免本人邀请和审核。
 - `reviewEvent {entryId,version,requestId,approve}` 仅发起人操作。本人可用 `withdrawEvent` 撤回待审核或候补申请，或用 `confirmSeat` 确认收到的候补名额，两者都要求活动、版本和申请编号，付费确认另需 `agreeFeeFen`。同时校验总名额和分角色余量，已经留位的名额不能被其他报名抢占。退出、取消和收退款仍走原操作。
@@ -56,7 +58,7 @@
 
 - 省略 `images` 和 `video` 时保留原附件。`images` 按显示顺序列出保留的本帖图片与新图，空数组表示移除全部图片。`video` 传 `null` 移除视频，传入新视频则替换。保留的附件与新上传文件一起计算容量。
 - 修改不会改变作者、用途、置顶、进度和互动。保存有效改动后更新 `postVersion` 和 `editedAt`。版本冲突返回 409，客户端需保留本地文字并重新核对，不能静默覆盖。
-- 删除帖子与通过举报移除帖子时，传入 `postVersion`。旧客户端省略该字段按 0 处理，无法直接删除已修改的帖子。请改用新版网页或小程序核对。
+- 删除帖子与通过举报移除帖子时，传入 `postVersion`。旧客户端省略该字段按 0 处理，无法直接删除已修改的帖子。请改用新版网页核对。
 
 ## 话题
 
@@ -73,7 +75,7 @@
 - `topicProgress {entryId, version, status, note?}` 更新状态，可附 200 字以内说明。原状态不变时必须填写说明。新增反馈通知其他在册管理员，其他人更新进度时通知发帖人。通知都可以返回原帖。
 - `topicPin {entryId, version, pinned}` 仅管理员可以操作，`pinned` 必须为布尔值。最多同时置顶 3 条，按置顶时间倒序排列，分类与状态筛选照常生效。
 - 进度、置顶、认领、小结和采纳共用单帖版本，成功后递增。版本不一致返回 409，需重新核对当前记录。扩展数据在 `topics` 和 `topic_updates` 两表，旧库首次启动时自动建表，删除原话题会级联删除记录。
-- 有 `entry.topic` 的话题，删除原帖或通过举报移除原帖时，`remove` 和 `resolve` 需传打开确认框前的 `version`。若期间有新进展或置顶变化，服务会拒绝删除并返回 409。普通讨论取消置顶后仍保留版本号。旧客户端若不传版本号，请改用新版小程序或网页，重新核对后操作。
+- 有 `entry.topic` 的话题，删除原帖或通过举报移除原帖时，`remove` 和 `resolve` 需传打开确认框前的 `version`。若期间有新进展或置顶变化，服务会拒绝删除并返回 409。普通讨论取消置顶后仍保留版本号。旧客户端若不传版本号，请改用新版网页，重新核对后操作。
 
 ### 0.8.0 话题互动和短视频
 
@@ -101,7 +103,7 @@
 - `list` 传 `echo: true` 时只为本人发送的文字和表情附上 `clientId`。可同时传 `pendingIds`（最多 50 个客户端标识），用返回的 `matchedIds` 核对回执丢失的消息。匹配范围限本人、当前会话及本次入群后可访问的记录，可以跨页匹配。已被移除的消息只用于核对标识，原文不会恢复。
 - 0.7.11 起，客户端首次加载会话时也发送 `pendingIds`，无待确认消息时传空数组。返回 `matchedIds: []` 表示已核对但没有匹配项。若旧服务缺少该字段，且发送后出现了本人的同文消息，或相关记录已超出当前历史页，客户端会提示用户核对。原编号会保留，系统不会自动确认或重发。网络超时或回执无效时，先补查历史，再开放重试。
 - 0.7.12 起，旧服务返回的同文记录按发送队列顺序暂时匹配。收到 `send` 回执后，客户端会从其他同文消息的候选记录中排除已确认的服务器 `id`。切回会话、翻页或重试时，这条记录仍归原发送请求。手动重试沿用该请求的 `clientId`。仅凭相同正文无法确定发送结果时，仍需用户核对。
-- 内置表情沿用上述文字发送接口。正文完整匹配 `src/lib/stickers.ts` 中的短码时（例如 `[表情·见见·晚安]`），两端从 `src/room/static/stickers/` 加载对应图片。旧版、未知短码和图片加载失败时显示文字。共享网页将内置表情静态资源缓存 7 天。新增或替换配图时请使用新文件名，保留原有短码和图片的对应关系，避免改变历史消息。
+- 内置表情沿用上述文字发送接口。正文完整匹配 `src/lib/stickers.ts` 中的短码时（例如 `[表情·见见·晚安]`），网页从 `src/room/static/stickers/` 加载对应图片。旧版、未知短码和图片加载失败时显示文字。共享网页将内置表情静态资源缓存 7 天。新增或替换配图时请使用新文件名，保留原有短码和图片的对应关系，避免改变历史消息。
 - `read` 传已看到的消息序号 `through`，只推进本人在该会话的已读位置，返回 `{read:true}`。如果会话摘要有未读、当前页全是本人的消息且还有更早的记录，客户端在用户滚动到底部后仍会确认当前已加载的最后一条服务器消息。待发消息的本地编号不参与已读计算。
 - 仅私聊可用 `request` 提交自己的 `wechat`。从 `list` 的 `exchange` 读取 `requestId` 和 `status`（`outgoing`、`incoming` 或 `accepted`）。后续操作都要带当前 `requestId`。接收方可用 `accept` 提交自己的 `wechat` 或用 `decline` 拒绝，发起方可用 `withdraw` 撤回请求。
 - 双方同意后，各自用 `reveal` 单独获取对方的 `{wechat}`。任一方可用 `withdraw` 停止共享，旧请求随即失效。交换时提交的微信号不写入会话摘要或系统消息。
@@ -126,7 +128,7 @@
 
 - 帖子与橱窗的 `images` 保留原图地址。私有图片使用 `/api/images/<id>?access=…` 完整签名链接，公共插画可直接使用 `/static/art/` 下的资源。取图时不附加成员登录令牌。
 - 可选的 `state.imageMeta` 以原图 ID 为键，仅包含当前成员可见的图片信息。每项有 `width`、`height`，还可包含缩略图签名链接 `thumb`、预览图签名链接 `preview`、占位图 `placeholder` 或内置插画标识 `art`。旧图片逐步补建索引，缺少衍生图时仍可使用原图。
-- 网页与微信联网版按完整签名链接合并请求。网页使用内存对象 URL，微信使用私有临时文件。视图释放后资源可以复用，超出缓存目标时优先淘汰最久未使用的空闲资源。更新快照时清除失去访问权的资源，退出登录时清空缓存。微信冷启动会清理本功能遗留的临时文件。
+- 网页按完整签名链接合并请求，使用内存对象 URL。视图释放后资源可以复用，超出缓存目标时优先淘汰最久未使用的空闲资源。更新快照时清除失去访问权的资源，退出登录时清空缓存。
 - 共享版启用[图片加速](shared.md#腾讯云图片加速)后，快照可附带 `state.cdnImages`，将已同步的原图或衍生图 ID 映射到 CDN 密文签名链接。快照不含解密密钥。
 - 缓存未命中且有加速链接时，客户端同时向 CDN 下载密文、向社区申请解密授权。授权请求在社区图片签名链接末尾追加 `&delivery=1`，不向 CDN 发送 `access` 参数。社区校验权限后返回 `{key,mime,url}`，客户端在本机校验并解密。
 - 缺少加速链接、社区返回 409、CDN 下载或解密失败时，可使用原社区签名链接。社区明确拒绝访问时清除对应缓存，不再尝试其他尺寸绕过授权。

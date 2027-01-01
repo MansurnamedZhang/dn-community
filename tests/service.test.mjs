@@ -64,6 +64,8 @@ test('仅识别当前本机微信模拟器的同站请求，不放开普通网�
   const appid = 'wx' + '0a'.repeat(8)
   const headers = {
     'Sec-Fetch-Site': 'same-site',
+    'X-DN-Client': 'weixin',
+    'X-DN-Avatars': 'identity-v1',
     'User-Agent': 'Mozilla/5.0 wechatdevtools/2.02.2612010 MicroMessenger/8.0.5',
     Referer: 'https://servicewechat.com/' + appid + '/devtools/page-frame.html',
   }

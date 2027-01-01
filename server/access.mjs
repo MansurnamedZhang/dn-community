@@ -118,17 +118,49 @@ export function sessionHash(authorization) {
   return digest(token)
 }
 
-export function currentSession(sql, authorization) {
+export const identityRestriction = '小程序仅支持入驻与身份管理，请在网页使用社区功能'
+
+// Old builds expect a full snapshot and can lose a one-use code on receipt
+// of a shorter response. Negotiate before any login side effects.
+export function checkIdentityVersion(path, version) {
+  check(path === '/api/logout' || version === 'identity-v1', '请更新小程序至最新版本后重试', 426)
+}
+
+// A browser session is never relabelled or revoked by a WeChat request.
+export function checkSessionRoute(sql, path, authorization, weixin) {
+  const memberPath = ['/api/state', '/api/action', '/api/logout'].includes(path)
+  if (weixin) {
+    check(memberPath || path === '/api/login', identityRestriction, 403)
+    if (memberPath && authorization) {
+      const hash = sessionHash(authorization)
+      const scope = sql.get('SELECT identityOnly FROM session_scopes WHERE hash=?', hash)
+      check(scope, '登录已过期，请重新登录', 401)
+      check(scope.identityOnly === 1, '请在小程序中重新登录', 403)
+    }
+  }
+  if (!memberPath && /^Bearer [a-f0-9]{64}$/i.test(authorization))
+    check(!identitySession(sql, sessionHash(authorization)), identityRestriction, 403)
+}
+
+export function identitySession(sql, hash) {
+  return !!sql.get('SELECT 1 FROM session_scopes WHERE hash=? AND identityOnly=1', hash)
+}
+
+// Community, chat, Agent and live callers require a full session by default.
+export function currentSession(sql, authorization, { allowIdentity = false } = {}) {
   const hash = sessionHash(authorization)
   const session = sql.get(
-    `SELECT members.*, sessions.expires FROM members JOIN sessions ON members.id=sessions.userId
+    `SELECT members.*, sessions.expires, session_scopes.identityOnly
+    FROM members JOIN sessions ON members.id=sessions.userId
+    LEFT JOIN session_scopes ON sessions.hash=session_scopes.hash
     WHERE sessions.hash=? AND sessions.expires>?`,
     hash,
     Date.now(),
   )
   check(session, '登录已过期，请重新登录', 401)
-  const { expires, ...me } = session
-  return { hash, me, expires }
+  const { expires, identityOnly, ...me } = session
+  check(allowIdentity || !identityOnly, identityRestriction, 403)
+  return { hash, me, expires, identityOnly: Boolean(identityOnly) }
 }
 
 export function authorizeSession(sql, authorization) {

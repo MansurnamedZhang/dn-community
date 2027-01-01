@@ -201,11 +201,11 @@ export function loadWeixinStore(root, uni = { getStorageSync: () => '' }, offset
   Object.assign(load(vendor), { ref, reactive, index: uni })
   context.uni = context.wx = uni
   const store = load(resolve(root, 'lib/store.js'))
-  assert.equal(typeof httpsOnly, 'boolean')
+  // The identity-only client has no live transport or community image cache.
   return {
     store,
     httpsOnly,
-    cache: load(resolve(root, 'lib/imageCache.js')),
+    cache: httpsOnly === undefined ? undefined : load(resolve(root, 'lib/imageCache.js')),
     loadIdentity: () => load(resolve(root, 'lib/identity.js')),
   }
 }

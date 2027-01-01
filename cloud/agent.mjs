@@ -62,9 +62,8 @@ function links(result, origin) {
   return result.items ? { ...result, items: result.items.map(withLink) } : withLink(result)
 }
 
-// The mini program uses the existing gateway's action path. Both routes share
-// the same owner checks and quotas, with a separate budget for revocations.
-export function memberAgentKeys(request, hub, auth, input) {
+// Browser owners have a separate budget for revocations.
+function memberAgentKeys(request, hub, auth, input) {
   const { sql } = hub
   const { me } = currentSession(sql, auth)
   check(new TextEncoder().encode(JSON.stringify(input)).length <= 2048, '请求过大', 413)

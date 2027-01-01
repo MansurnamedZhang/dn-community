@@ -1,10 +1,10 @@
-// A shared H5 administrator, an independent reader and the compiled WeChat author.
+// A shared H5 administrator, an independent reader and a web author.
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Response } from 'miniflare'
 import { chromium } from 'playwright-core'
 import { runtimeSite } from './runtime.mjs'
-import { weixinFixture } from './weixin-fixture.mjs'
+import { webMember } from './web-member-fixture.mjs'
 
 const timeout = 8000
 const adminName = '湖畔小站'
@@ -70,10 +70,8 @@ async function until(check, message) {
 async function exercise(mobile) {
   const site = await runtimeSite({ outboundService: () => new Response(null, { status: 403 }) })
   const layout = mobile ? 'narrow' : 'desktop'
-  let mp
+  let store
   try {
-    mp = weixinFixture(site)
-    const { store } = mp
     const admin = await register(site, mobile, site.code, adminName)
     const { page } = admin
     assert.equal(admin.state.me.role, 'admin')
@@ -88,8 +86,7 @@ async function exercise(mobile) {
       assert.equal(response.status(), 200)
       return (await response.json()).invite
     }
-    assert.ok(await store.login({ invite: await invite(), name: memberName }))
-    await until(() => store.syncStatus.value === 'live', 'WeChat did not connect')
+    store = await webMember(site, { invite: await invite(), name: memberName })
     const memberId = store.state.me.id
     assert.ok(
       await store.act('create', { kind: 'topic', category: '日常闲聊', title, body: '欢迎推荐书目。' }),
@@ -116,7 +113,7 @@ async function exercise(mobile) {
 
     // Keep the reader on the original post. No navigation or manual refresh after a change.
     async function synced(expected) {
-      await until(() => store.state.me.badge?.label === expected, 'WeChat missed badge ' + expected)
+      await until(() => store.state.me.badge?.label === expected, 'Author missed badge ' + expected)
       const { me } = store.state
       assert.equal(me.id, memberId)
       assert.equal(me.role, 'member')
@@ -155,10 +152,10 @@ async function exercise(mobile) {
     await editor.waitFor({ state: 'detached' })
     await synced(undefined)
     await capture(post, layout + '-removed')
-    assert.deepEqual(mp.errors, [])
-    console.log('PASS', layout, 'automatic admin badge, assign and revoke, live WeChat and public post')
+    assert.deepEqual(store.errors, [])
+    console.log('PASS', layout, 'automatic admin badge, assign and revoke, live author and public post')
   } finally {
-    mp?.close()
+    await store?.close()
     await Promise.all(browser.contexts().map((context) => context.close()))
     await site.close()
   }

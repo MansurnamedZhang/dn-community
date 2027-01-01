@@ -3,10 +3,14 @@ import { onUnmounted, ref, watch } from 'vue'
 import { act, now, toast } from '@/lib/store'
 import DnIcon from '@/components/Icon.vue'
 // #ifdef MP-WEIXIN
-import { scanAccess } from '@/lib/identity'
-import WechatBinding from '@/components/WechatBinding.vue'
+import { scanAccess, webOrigin } from '@/lib/identity'
 
 const scanning = ref(false)
+function copyWebsite() {
+  if (!webOrigin) return
+  uni.setClipboardData({ data: webOrigin, fail: () => toast('复制失败，请长按网址手动复制') })
+}
+
 async function scan() {
   if (scanning.value || busy.value) return
   scanning.value = true
@@ -48,6 +52,9 @@ watch(now, () => {
 })
 
 async function generate() {
+  // #ifdef MP-WEIXIN
+  if (scanning.value) return
+  // #endif
   if (busy.value) return
   busy.value = true
   clearCode()
@@ -76,17 +83,21 @@ function copy() {
 <template>
   <view class="panel device">
     <!-- #ifdef MP-WEIXIN -->
-    <WechatBinding />
-    <view class="scan-section">
-      <button class="between device-scan" :disabled="scanning || busy" @tap="scan">
-        扫码登录电脑
-        <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
+    <view v-if="webOrigin" class="between website">
+      <text class="website-address" user-select>{{ webOrigin }}</text>
+      <button class="row website-copy" @tap="copyWebsite">
+        <DnIcon name="copy" color="green" :size="30" aria-hidden="true" />
+        复制网址
       </button>
-      <view class="device-info">
-        扫描电脑网页上的登录二维码，核对数字后再确认。请勿扫描他人发来的登录码。
-      </view>
     </view>
+    <view class="section-title">手机网页登录</view>
+    <view class="device-info">在浏览器打开营里见，选择「已有账号」，粘贴一次性登录码。</view>
+    <button class="primary device-generate" :disabled="busy || scanning" @tap="generate">
+      {{ busy ? '正在生成登录码…' : code ? '重新生成登录码' : '生成登录码' }}
+      <DnIcon name="arrow-right" color="white" :size="36" aria-hidden="true" />
+    </button>
     <!-- #endif -->
+    <!-- #ifdef H5 -->
     <button
       class="between device-generate"
       role="button"
@@ -96,21 +107,18 @@ function copy() {
       @keydown.enter.prevent="generate"
       @keydown.space.prevent="generate"
     >
-      <!-- #ifdef H5 -->
       <WebIcon v-if="desktop" name="monitor-smartphone" :size="20" />
-      <!-- #endif -->
       {{ busy ? '正在生成登录码…' : code ? '重新生成登录码' : '在另一台设备登录' }}
       <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
     </button>
     <view class="device-info">
       在新设备上选择「已有账号」，输入这里生成的一次性登录码。本机将保持登录。
-      <!-- #ifdef H5 -->
       <view v-if="!desktop">
         已在微信内登录本页？打开微信「扫一扫」，对准电脑登录二维码，核对数字后确认。
       </view>
-      <view v-else>登录小程序后，可在「我的」绑定微信。</view>
-      <!-- #endif -->
+      <view v-else>登录小程序后，可在首页「账号与隐私」绑定微信。</view>
     </view>
+    <!-- #endif -->
     <template v-if="code">
       <view class="between issued">
         <text class="device-code" user-select>{{ code }}</text>
@@ -128,6 +136,15 @@ function copy() {
       </view>
       <view class="privacy">仅限本人使用，请勿转发。10 分钟内有效，仅可使用一次，重新生成后旧码失效。</view>
     </template>
+    <!-- #ifdef MP-WEIXIN -->
+    <view class="scan-section">
+      <button class="between device-scan" :disabled="scanning || busy" @tap="scan">
+        扫码登录电脑
+        <DnIcon name="arrow-right" color="green" :size="36" aria-hidden="true" />
+      </button>
+      <view class="device-info">只扫描本人电脑上的网页登录二维码。核对设备和 4 位数字后再授权。</view>
+    </view>
+    <!-- #endif -->
   </view>
 </template>
 
@@ -176,30 +193,53 @@ function copy() {
   color: #365e4b;
 }
 /* #ifdef MP-WEIXIN */
-.scan-section {
-  padding: 12rpx 0 24rpx;
-  margin-bottom: 12rpx;
+.website {
+  margin-bottom: 28rpx;
+  padding-bottom: 12rpx;
   border-bottom: 1px solid #e6ede8;
+}
+.website-address {
+  font-size: max(13px, 27rpx);
+  word-break: break-all;
+}
+.website-copy {
+  flex: none;
+  gap: 8rpx;
+  margin-left: 16rpx;
+  min-height: max(44px, 88rpx);
+  color: #126b50;
+  font-size: max(13px, 27rpx);
+  font-weight: 600;
+}
+.device-info {
+  margin-top: 8rpx;
+}
+.scan-section {
+  padding-top: 12rpx;
+  margin-top: 32rpx;
+  border-top: 1px solid #e6ede8;
 }
 .device-scan {
   color: #167450;
   font-weight: 600;
   width: 100%;
-  font-size: 32rpx;
-  min-height: 88rpx;
+  font-size: max(16px, 32rpx);
+  min-height: max(44px, 88rpx);
 }
 .device-generate,
 .device-copy {
-  min-height: 88rpx;
+  min-height: max(44px, 88rpx);
 }
 .device-generate {
   width: 100%;
-  font-size: 32rpx;
+  margin-top: 26rpx;
+  color: white;
+  font-size: max(15px, 30rpx);
 }
 .device-info,
 .privacy,
 .device-copy {
-  font-size: 27rpx;
+  font-size: max(13px, 27rpx);
 }
 .issued {
   margin: 24rpx 0 16rpx;

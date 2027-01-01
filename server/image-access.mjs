@@ -35,7 +35,8 @@ export function replacementImages(sql, authorId, now, images, previous) {
       const match = /^(\/api\/images\/[a-f0-9]{48})\?access=(\d{1,16})\.[a-f0-9]{64}$/.exec(value)
       check(match && removed.delete(match[1]), '只能保留此条目中已有的图片，且不能重复')
       const session = sql.get(
-        'SELECT rowid, imageKey FROM sessions WHERE rowid=? AND userId=? AND expires>?',
+        `SELECT rowid, imageKey FROM sessions WHERE rowid=? AND userId=? AND expires>?
+         AND NOT EXISTS (SELECT 1 FROM session_scopes WHERE hash=sessions.hash AND identityOnly=1)`,
         match[2],
         authorId,
         now,
@@ -57,7 +58,8 @@ export function mediaSession(sql, url, path, video = false) {
     match &&
     sql.get(
       `SELECT s.imageKey, s.userId, m.role FROM sessions s JOIN members m ON s.userId=m.id
-    WHERE s.rowid=? AND s.expires>? AND m.active=1`,
+    WHERE s.rowid=? AND s.expires>? AND m.active=1
+    AND NOT EXISTS (SELECT 1 FROM session_scopes WHERE hash=s.hash AND identityOnly=1)`,
       match[1],
       Date.now(),
     )

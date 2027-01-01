@@ -1,53 +1,65 @@
 {
   "pages": [
-    { "path": "pages/index", "style": { "navigationStyle": "custom", "navigationBarTitleText": "DN营里见", "enablePullDownRefresh": true } },
+    {
+      "path": "pages/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "DN营里见",
+        "enablePullDownRefresh": true
+      }
+    },
+    // #ifdef H5
     {
       "path": "pages/detail",
       "style": {
         "navigationBarTitleText": "社区详情",
-        // #ifdef MP-WEIXIN
-        "componentPlaceholder": { "sticker-picker": "view", "sticker-art": "view" },
-        // #endif
         "enablePullDownRefresh": true
       }
     },
     { "path": "pages/share", "style": { "navigationBarTitleText": "来自DN营里见的分享" } },
-    { "path": "pages/access", "style": { "navigationBarTitleText": "DN营里见", "navigationBarBackgroundColor": "#ffffff" } },
+    // #endif
+    {
+      "path": "pages/access",
+      "style": { "navigationBarTitleText": "DN营里见", "navigationBarBackgroundColor": "#ffffff" }
+    },
+    // #ifdef H5
     { "path": "pages/write", "style": { "navigationBarTitleText": "发布" } },
-    { "path": "pages/listing", "style": { "navigationBarTitleText": "橱窗详情", "enablePullDownRefresh": true } },
+    {
+      "path": "pages/listing",
+      "style": { "navigationBarTitleText": "橱窗详情", "enablePullDownRefresh": true }
+    },
     { "path": "pages/person", "style": { "navigationBarTitleText": "成员主页" } },
     { "path": "pages/chat", "style": { "navigationBarTitleText": "聊天", "disableScroll": true } },
     { "path": "pages/edit", "style": { "navigationBarTitleText": "编辑资料" } },
-    { "path": "pages/legal", "style": {
-      // #ifdef H5
-      "navigationStyle": "custom",
-      // #endif
-      "navigationBarTitleText": "协议与隐私"
-    } },
-    { "path": "pages/admin", "style": { "navigationBarTitleText": "社区管理" } }
+    { "path": "pages/admin", "style": { "navigationBarTitleText": "社区管理" } },
+    // #endif
+    {
+      "path": "pages/legal",
+      "style": {
+        // #ifdef H5
+        "navigationStyle": "custom",
+        // #endif
+        "navigationBarTitleText": "协议与隐私"
+      }
+    }
   ],
+  // #ifdef H5
   "subPackages": [
     {
       "root": "agents",
       "pages": [
-        { "path": "access", "style": { "navigationBarTitleText": "Agent 授权", "navigationBarBackgroundColor": "#ffffff" } }
+        {
+          "path": "access",
+          "style": { "navigationBarTitleText": "Agent 授权", "navigationBarBackgroundColor": "#ffffff" }
+        }
       ]
     },
-    // #ifdef MP-WEIXIN
-    {
-      "root": "poster",
-      "pages": [
-        { "path": "editor", "style": { "navigationBarTitleText": "分享海报", "navigationBarBackgroundColor": "#ffffff" } }
-      ]
-    },
-    // #endif
     {
       "root": "room",
-      "pages": [
-        { "path": "chat", "style": { "navigationBarTitleText": "聊天", "disableScroll": true } }
-      ]
+      "pages": [{ "path": "chat", "style": { "navigationBarTitleText": "聊天", "disableScroll": true } }]
     }
   ],
+  // #endif
   "globalStyle": {
     "navigationBarTextStyle": "black",
     "navigationBarBackgroundColor": "#f6f7f4",

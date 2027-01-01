@@ -37,7 +37,7 @@ async function change() {
     const accepted = await confirm(
       bind ? '绑定当前微信？' : '解除微信绑定？',
       bind
-        ? '绑定后，可用当前微信登录「' + state.me.name + '」的社区账号。请确认这是你本人的微信。'
+        ? '绑定后，可用当前微信登录「' + state.me.name + '」。请确认这是你本人的微信。'
         : '解绑后，此微信将不能直接登录「' + state.me.name + '」。请保留一台已登录设备，以便生成登录码。',
     )
     if (!accepted || !current()) return
@@ -81,7 +81,7 @@ async function change() {
         (busy
           ? '正在处理…'
           : !enabled
-            ? '微信登录暂不可用，你仍可用下方登录码换机。'
+            ? '微信登录暂不可用。换机前可在上方生成一次性登录码。'
             : bound
               ? '下次打开小程序，可用已绑定的微信登录原账号。'
               : '绑定后，在新手机上用同一个微信就能找回原账号。')
@@ -96,21 +96,21 @@ async function change() {
   border-bottom: 1px solid #e6ede8;
 }
 .binding-title {
-  min-height: 84rpx;
-  font-size: 32rpx;
+  min-height: max(44px, 88rpx);
+  font-size: max(15px, 30rpx);
   font-weight: 650;
   gap: 14rpx;
 }
 .binding-info {
   color: #586961;
-  font-size: 27rpx;
+  font-size: max(13px, 27rpx);
   line-height: 1.6;
 }
 .binding-action {
   color: #126b50;
-  font-size: 28rpx;
+  font-size: max(14px, 28rpx);
   font-weight: 600;
-  line-height: 84rpx;
+  line-height: max(44px, 88rpx);
 }
 .wechat-unbind {
   color: #54675d;

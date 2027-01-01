@@ -85,6 +85,7 @@ export async function reviewSite({ review = false } = {}) {
     const issue = async (account = reviewer) => (await action(account, 'deviceCode')).invite
     return {
       origin: site.origin,
+      appid: site.appid, // runtimeSite issues a random fixture ID for local WeChat requests.
       close: site.close,
       issue,
       invite,

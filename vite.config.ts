@@ -14,17 +14,17 @@ export default defineConfig({
     uni(),
     process.env.UNI_PLATFORM === 'mp-weixin' &&
       process.env.NODE_ENV === 'production' && {
-        name: 'dn-pack-weixin-art',
+        name: 'dn-identity-assets',
         apply: 'build',
         // Wait for uni:copy to finish writing static files, even for a direct
-        // uni build. The dev watcher uses the source URLs in posterArt.ts.
+        // uni build. Never change the H5 assets or the originals.
         writeBundle: {
           order: 'post',
           sequential: true,
           async handler({ dir }) {
             if (!dir) throw new Error('未指定微信构建输出目录')
-            const { packCovers } = await import('./scripts/pack-mp-covers.mjs')
-            await packCovers(dir)
+            const { packIdentityAssets } = await import('./scripts/pack-mp-covers.mjs')
+            await packIdentityAssets(dir)
           },
         },
       },

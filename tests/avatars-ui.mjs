@@ -1,16 +1,16 @@
-// Shared H5 + the emitted WeChat store, paired on one disposable loopback Worker.
+// Shared H5 + a second web session, paired on one disposable loopback Worker.
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Response } from 'miniflare'
 import { chromium } from 'playwright-core'
 import { runtimeSite } from './runtime.mjs'
-import { weixinFixture } from './weixin-fixture.mjs'
+import { webInvites, webMember } from './web-member-fixture.mjs'
 
 const site = await runtimeSite({ outboundService: () => new Response(null, { status: 403 }) })
 const groups = ['classic', 'people', 'animals', 'city']
 const errors = []
 const timeout = 8000
-let browser, mp
+let browser, store
 
 async function open(mobile) {
   const page = await browser.newPage({
@@ -28,7 +28,7 @@ async function open(mobile) {
     (url) => url.href !== site.origin.replace('http:', 'ws:') + '/api/live',
     (ws) => ws.close(),
   )
-  const { invite } = await mp.store.act('deviceCode')
+  const { invite } = await store.act('deviceCode')
   await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
   await page.locator('.login-mode').click()
   await page.locator('.gate-code input').fill(invite)
@@ -90,8 +90,7 @@ async function gallery(page, index) {
   assert.deepEqual(overflow, [], groups[index] + ' hidden or overflowing controls')
 }
 
-async function exercise(mobile, fromMP) {
-  const { store } = mp
+async function exercise(mobile, fromPeer) {
   const page = await open(mobile)
   const label = mobile ? 'narrow' : 'desktop'
   const name = mobile ? '湖畔小伙伴' : '桂花小伙伴'
@@ -213,7 +212,7 @@ async function exercise(mobile, fromMP) {
   await picture('.account .profile .picture', 40)
   const deadline = Date.now() + timeout
   while (store.state.me.avatar !== 40 || store.state.me.name !== name) {
-    assert.ok(Date.now() < deadline, 'WeChat missed the H5 profile update')
+    assert.ok(Date.now() < deadline, 'Second browser session missed the H5 profile update')
     await sleep(25)
   }
   await edit.click()
@@ -225,9 +224,11 @@ async function exercise(mobile, fromMP) {
   const [, result] = await Promise.all([
     page.waitForResponse(
       async (res) =>
-        res.url() === site.origin + '/api/state' && res.ok() && (await res.json()).state.me.avatar === fromMP,
+        res.url() === site.origin + '/api/state' &&
+        res.ok() &&
+        (await res.json()).state.me.avatar === fromPeer,
     ),
-    store.act('profile', { name, avatar: fromMP, tags: [] }),
+    store.act('profile', { name, avatar: fromPeer, tags: [] }),
   ])
   assert.ok(result)
   await selected(40)
@@ -235,77 +236,56 @@ async function exercise(mobile, fromMP) {
   if (mobile) await page.goBack()
   else await keyboardAction('save', 'Space')
   await edit.waitFor()
-  await picture('.account .profile .picture', fromMP)
+  await picture('.account .profile .picture', fromPeer)
   await edit.click()
-  await selected(fromMP)
+  await selected(fromPeer)
   assert.equal(await nickname.inputValue(), mobile ? name : '尚未保存的昵称')
   await page.close()
-  console.log('PASS', label, '40 avatars, preview, shuffle, save, draft and WeChat sync', 40, '→', fromMP)
+  console.log('PASS', label, '40 avatars, preview, shuffle, save, draft and web sync', 40, '→', fromPeer)
 }
 
-// Previous trial builds cannot display an asset numbered above 10.
-async function legacy() {
-  const { invite } = await mp.store.act('deviceCode')
-  let token
-  async function request(endpoint, data, client = 'legacy', expected = 200) {
-    const res = await fetch(site.origin + '/api/' + endpoint, {
-      method: data ? 'POST' : 'GET',
-      redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(client !== 'web' && {
-          'X-DN-Client': 'weixin',
-          Referer: 'https://servicewechat.com/' + site.appid + '/1/page-frame.html',
-        }),
-        ...(client === 'v2' && { 'X-DN-Avatars': 'v2' }),
-        ...(token && { Authorization: 'Bearer ' + token }),
-      },
-      body: data && JSON.stringify(data),
-    })
-    assert.equal(res.status, expected)
-    return res.json()
+// A fresh browser session must see the saved avatar, including IDs above 10.
+async function secondBrowser() {
+  const { invite } = await store.act('deviceCode')
+  const peer = await webMember(site, { invite })
+  try {
+    const { me, members } = peer.state
+    assert.equal(me.id, store.state.me.id)
+    assert.equal(me.avatar, 11)
+    assert.equal(members.find((m) => m.id === me.id).avatar, 11)
+    const profile = { name: '网页伙伴', avatar: 1, tags: [] }
+    const changed = await peer.act('profile', { ...profile, keepAvatar: true })
+    assert.equal(changed.state.me.avatar, 11)
+    assert.equal(changed.state.me.name, profile.name)
+    for (const avatar of [7, 8]) {
+      await peer.act('profile', { ...profile, avatar })
+      const deadline = Date.now() + timeout
+      while (store.state.me.avatar !== avatar) {
+        assert.ok(Date.now() < deadline, 'Browser missed the new avatar')
+        await sleep(25)
+      }
+      assert.equal(store.state.me.name, profile.name)
+    }
+    assert.deepEqual(peer.errors, [])
+    console.log('PASS second browser preserves the saved avatar on name edits and propagates new choices')
+  } finally {
+    await peer.close()
   }
-  const old = await request('login', { invite })
-  token = old.token
-  assert.equal(old.state.me.avatar, 1)
-  assert.equal(old.state.members.find((m) => m.id === old.state.me.id).avatar, 1)
-  // A gateway forwarding the capability must preserve the real avatar for the same session.
-  assert.equal((await request('state', undefined, 'v2')).state.me.avatar, 11)
-  const changed = await request('action', { type: 'profile', name: '旧版伙伴', avatar: 1, tags: [] })
-  assert.equal(changed.state.me.avatar, 1)
-  const current = await request('state', undefined, 'web')
-  assert.equal(current.state.me.avatar, 11)
-  assert.equal(current.state.me.name, '旧版伙伴')
-  const profile = { type: 'profile', name: '旧版伙伴', avatar: 7, tags: [] }
-  await request('action', profile, 'legacy', 409)
-  assert.equal((await request('state', undefined, 'web')).state.me.avatar, 11)
-  assert.ok(await mp.store.act('profile', { name: profile.name, avatar: 7, tags: [] }))
-  assert.equal((await request('state', undefined, 'web')).state.me.avatar, 7)
-  // A new client saving an old draft without picking an avatar keeps the latest choice.
-  const draft = { ...profile, name: '仅改昵称', avatar: old.state.me.avatar, keepAvatar: true }
-  const saved = await request('action', draft, 'v2')
-  assert.equal(saved.state.me.avatar, 7)
-  assert.equal(saved.state.me.name, draft.name)
-  await request('action', { ...profile, avatar: 8 })
-  assert.equal((await request('state', undefined, 'web')).state.me.avatar, 8)
-  console.log(
-    'PASS WeChat fallback, forwarded avatar capability and preserving a newer choice on nickname edits',
-  )
 }
 try {
-  mp = weixinFixture(site)
-  assert.ok(await mp.store.login({ invite: site.code, name: '头像测试伙伴' }))
+  const [invite] = await webInvites(site, 1)
+  store = await webMember(site, { invite, name: '头像测试伙伴' })
   browser = await chromium.launch({
     ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
     args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   })
   await exercise(true, 22)
   await exercise(false, 11)
-  await legacy()
+  await secondBrowser()
   assert.deepEqual(errors, [])
-  assert.deepEqual(mp.errors, [])
+  assert.deepEqual(store.errors, [])
 } finally {
-  mp?.close()
+  await store?.close()
   await browser?.close()
   await site.close()
 }

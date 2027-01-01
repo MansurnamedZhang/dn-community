@@ -3,6 +3,10 @@ import App from './App.vue'
 
 // #ifdef H5
 import PageLoadError from './components/web/PageLoadError.vue'
+import { initWebInstall } from './lib/webInstall'
+
+// Capture the one-shot prompt before the async gate or home page mounts.
+if (import.meta.env.VITE_DN_MODE === 'shared' && typeof window !== 'undefined') initWebInstall()
 
 async function registerWorker() {
   // Leave activation to the browser so an update never reloads an open editor.

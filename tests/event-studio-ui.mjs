@@ -1,11 +1,11 @@
-// Use separate members, local Chromium and the compiled mini-program client against
+// Use separate members, local Chromium and a web waitlist member against
 // an isolated Worker. Never talk to a deployed community or persist credentials.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { runtimeSite } from './runtime.mjs'
-import { weixinFixture } from './weixin-fixture.mjs'
+import { webMember } from './web-member-fixture.mjs'
 
 const site = await runtimeSite()
 assert.match(site.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -15,7 +15,7 @@ const actionUrl = site.origin + '/api/action'
 const title = '独立开发者试玩夜'
 const question = '你最想验证产品的哪个环节？'
 let browser,
-  mp,
+  store,
   stage = 'launch'
 let errors = 0
 
@@ -97,8 +97,7 @@ try {
   const host = await register(site.code, '创营主理人')
   const invite = async () => (await memberAction(host, { type: 'invite' })).invite
   const guest = await register(await invite(), '小满', true)
-  mp = weixinFixture(site)
-  assert.ok(await mp.store.login({ invite: await invite(), name: '夏天' }))
+  store = await webMember(site, { invite: await invite(), name: '夏天' })
   const h = host.p,
     g = guest.p
   stage = 'template picker'
@@ -173,9 +172,9 @@ try {
   assert.equal(entry.program.rules.questions.length, 2)
   assert.equal(entry.program.rules.minimum, 2)
   await h.locator('.event-story').waitFor()
-  await until(() => mp.store.state.entries.some((e) => e.id === entryId))
-  const mpEvent = () => mp.store.state.entries.find((e) => e.id === entryId)
-  assert.equal(mpEvent().program.rules.questions[0].label, question)
+  await until(() => store.state.entries.some((e) => e.id === entryId))
+  const waitlistEvent = () => store.state.entries.find((e) => e.id === entryId)
+  assert.equal(waitlistEvent().program.rules.questions[0].label, question)
   console.log('PASS template, reordered agenda, role limits, restored draft, preview and cross-client event')
 
   stage = 'mobile detail and application'
@@ -226,14 +225,14 @@ try {
   await h.locator('.response').filter({ hasText: '创作者' }).waitFor()
   await submit(h, '.review-approve', 'reviewEvent')
   await g.locator('.group-chat').waitFor()
-  await until(() => mpEvent().attendeeCount === 1)
-  assert.equal(mpEvent().attendees.length, 0)
-  assert.ok(!mpEvent().admission.requests && !JSON.stringify(mpEvent()).includes('创作者'))
+  await until(() => waitlistEvent().attendeeCount === 1)
+  assert.equal(waitlistEvent().attendees.length, 0)
+  assert.ok(!waitlistEvent().admission.requests && !JSON.stringify(waitlistEvent()).includes('创作者'))
   await h.locator('.toggle-requests').click()
   await screenshot(h, 'desktop-detail')
-  stage = 'MP waitlist, release and confirmation'
+  stage = 'web waitlist, release and confirmation'
   assert.ok(
-    await mp.store.act('applyEvent', {
+    await store.act('applyEvent', {
       entryId,
       version: 0,
       answers: [['核心体验'], ['用工具管理读书笔记']],
@@ -241,22 +240,22 @@ try {
       waitlist: true,
     }),
   )
-  assert.equal(mpEvent().admission.mine.status, 'pending')
+  assert.equal(waitlistEvent().admission.mine.status, 'pending')
   await h.locator('.toggle-requests').click()
   await h.locator('.review-approve').filter({ hasText: '通过并候补' }).waitFor()
   await submit(h, '.review-approve', 'reviewEvent')
-  await until(() => mpEvent().admission.mine?.status === 'waiting')
+  await until(() => waitlistEvent().admission.mine?.status === 'waiting')
   await g.locator('.schedule .join').click()
   await submit(g, '.uni-modal__btn_primary', 'leave')
-  await until(() => mpEvent().admission.mine?.status === 'offered')
+  await until(() => waitlistEvent().admission.mine?.status === 'offered')
   assert.ok(
-    await mp.store.act('confirmSeat', { entryId, version: 0, requestId: mpEvent().admission.mine.id }),
+    await store.act('confirmSeat', { entryId, version: 0, requestId: waitlistEvent().admission.mine.id }),
   )
-  assert.equal(mpEvent().admission.mine.status, 'joined')
-  assert.equal(mpEvent().attendees.length, 1)
+  assert.equal(waitlistEvent().admission.mine.status, 'joined')
+  assert.equal(waitlistEvent().attendees.length, 1)
   await h.locator('.request-member').filter({ hasText: '夏天' }).waitFor()
   console.log(
-    'PASS real mobile H5 application, desktop review, private answers, MP waitlist and seat confirmation',
+    'PASS real mobile H5 application, desktop review, private answers, web waitlist and seat confirmation',
   )
   stage = 'repeat and mobile editor'
   await h.locator('.repeat-event').click()
@@ -322,21 +321,21 @@ try {
   })
   const req = { entryId: short, version: 0, answers: [] }
   await memberAction(guest, { type: 'applyEvent', ...req, waitlist: false })
-  assert.ok(await mp.store.act('applyEvent', { ...req, waitlist: true }))
-  const currentRequest = () => mp.store.state.entries.find((e) => e.id === short)?.admission.mine
+  assert.ok(await store.act('applyEvent', { ...req, waitlist: true }))
+  const currentRequest = () => store.state.entries.find((e) => e.id === short)?.admission.mine
   await memberAction(guest, { type: 'leave', entryId: short })
   await until(() => currentRequest()?.status === 'offered')
   assert.equal(currentRequest().expiresAt, deadline)
   await until(() => currentRequest()?.status === 'expired')
   console.log('PASS live alarm expires the reserved seat at deadline without manual refresh')
   assert.equal(errors, 0)
-  assert.deepEqual(mp.errors, [])
+  assert.deepEqual(store.errors, [])
   console.log('PASS repeat event, 320/390/1440 px, no page errors')
 } catch (e) {
   console.error('FAIL', stage, e.name, String(e.stack).match(/event-studio-ui\.mjs:\d+:\d+/)?.[0] || '')
   process.exitCode = 1
 } finally {
-  mp?.close()
+  await store?.close()
   await browser?.close()
   await site.close()
 }

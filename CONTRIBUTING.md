@@ -1,8 +1,8 @@
 # 参与 DN营里见 · 杭州创营 OPC 社区开发
 
-这里的成员在杭州创营生活、办公或阶段性停留。项目希望解决三个日常问题——今天能参加什么活动、在哪里与感兴趣的人交流、怎样展示自己的产品和服务。网页和微信小程序共用前端代码，联网版共享同一份社区数据。
+这里的成员在杭州创营生活、办公或阶段性停留。项目希望解决三个日常问题——今天能参加什么活动、在哪里与感兴趣的人交流、怎样展示自己的产品和服务。手机和桌面网页承载社区内容、管理和 Agent 授权。微信小程序只负责入驻申请、查询进度、微信登录与绑定、网页登录确认、隐私与注销。两者共用成员账号，服务端分别限制会话权限。
 
-第一次参与，建议先用两个虚构成员走一遍「发起活动 → 报名入群 → 发送消息 → 退出」。本地运行不需要社区邀请码、微信正式 AppID 或云账号。
+第一次参与，建议先在网页用两个虚构成员走一遍「发起活动 → 报名入群 → 发送消息 → 退出」。本地运行不需要社区邀请码、微信正式 AppID 或云账号。
 
 ## 从哪里开始
 
@@ -30,7 +30,7 @@ npm start
 
 打开 [本地社区](http://127.0.0.1:37861/)，首次启动会生成虚构数据。保持服务终端运行，按 Ctrl+C 停止。修改前端时在第二个终端进入项目目录，执行 `npm run dev`，访问终端打印的开发地址。修改服务端后重启 `npm start`。
 
-微信开发者工具导入 `dist/build/mp-weixin`，选择测试号和「不使用云服务」。模拟器通过本机服务读写数据。修改共享组件后运行 `npm run build:mp` 并在工具中重新编译。手机上的回环地址指向手机本身，真机联调需要单独配置 HTTPS 服务。
+微信开发者工具导入 `dist/build/mp-weixin`，选择测试号和「不使用云服务」。本机演示可查看身份首页和协议页。现场入驻与网页登录需使用[共享版联调配置](#不用真实账号跑双端联调)。修改共享组件后运行 `npm run build:mp` 并在工具中重新编译。手机上的回环地址指向手机本身，真机联调需要单独配置 HTTPS 服务。
 
 ## 本机演练入驻和账号管理
 
@@ -52,9 +52,12 @@ npm start
 
 | 入口 | 主要文件 | 修改时要注意 |
 | --- | --- | --- |
-| 页面与导航 | `src/pages.json`、`src/pages/index.vue`、`src/components/web/` | 手机网页、桌面网页及微信编译条件 |
+| 手机和桌面网页 | `src/pages/index.vue`、`src/lib/webLayout.ts`、`src/components/web/WebDesk.vue` | 960 像素起使用桌面布局。检查手机底部导航、桌面侧栏和登录入口 |
+| 添加到桌面 | `src/components/InstallGuide.vue`、`src/lib/webInstall.ts`、`scripts/pwa.mjs` | 核对微信内打开、系统浏览器安装、已添加和关闭提示后的状态 |
+| 微信身份页 | `src/pages.json`、`src/components/IdentityHome.vue`、`src/components/DeviceCode.vue`、`src/pages/legal.vue` | 仅编译 `pages/index`、`pages/access`、`pages/legal`。静态资源清单与产物检查见 `scripts/pack-mp-covers.mjs`、`scripts/check-mp.mjs` |
+| 旧会话升级 | `src/components/Gate.vue`、`src/lib/store.ts`、`server/identity-schema.mjs`、`server/access.mjs`、`server/repository.mjs` | 网页先核对昵称，再由本人确认。小程序会话只返回本人身份，详见[会话边界](docs/identity.md#身份与会话升级) |
 | 话题与进度 | `src/components/TopicFilters.vue`、`src/components/TopicProgress.vue`、`src/lib/topics.ts`、`server/topics.mjs` | 用途与分类分开筛选，服务端检查更新权限和话题版本 |
-| 成员头像 | `src/lib/avatars.ts`、`src/pages/edit.vue`、`scripts/avatars/` | 保留旧编号，修改插画后运行 `npm run assets`，检查旧包回传和跨端同步 |
+| 成员头像 | `src/lib/avatars.ts`、`src/pages/edit.vue`、`scripts/avatars/` | 保留旧编号，修改插画后运行 `npm run assets`，检查资料保存和不同网页会话的同步 |
 | 成员马甲 | `src/components/BadgeEditor.vue`、`src/components/MemberName.vue`、`src/lib/memberBadges.ts`、`server/member-badges.mjs` | 只有管理员可给在册普通成员设置马甲。马甲只影响展示和搜索，权限取决于账号角色 |
 | 活动编辑与下架 | `src/pages/write.vue`、`src/components/AdminEvents.vue`、`server/event-management.mjs`、`server/event-access.mjs` | 发起人编辑，管理员下架或恢复。同步检查报名版本、费用锁、图片权限以及群聊和结算 |
 | 现场入驻与登录 | `src/components/Gate.vue`、`AdmissionDesk.vue`、`src/pages/access.vue`、`src/lib/identity.ts`、`server/identity.mjs`、`cloud/wechat-login.mjs` | 现场入驻码、申请审核、微信绑定和电脑登录，详见[身份指南](docs/identity.md) |
@@ -73,26 +76,25 @@ npm start
 
 ## 选择测试
 
+当前回归以 [package.json](package.json) 的脚本为准。旧版微信社区端到端脚本仅适用于历史版本。0.9.4 在网页验收社区业务，在小程序验收入驻、登录和账号管理。
+
 | 改动范围 | 在项目根目录运行 |
 | --- | --- |
 | 基础检查 | `npm run check`、`npm test` |
-| 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`，用临时数据测试两端和二维码 |
+| 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`、`npm run test:cross`，验收入驻、登录、权限隔离和网页同步 |
 | 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs tests/chat-delivery.test.mjs tests/chat-upgrade.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
-| [独立测试社区](docs/trial-access.md) | 构建共享网页和微信小程序后，运行下方两项独立测试。测试会在本机生成临时凭据，无需配置线上审核账号。 |
+| [小程序独立测试社区](docs/trial-access.md) | 完成下方构建后运行 `npm run test:mp:shared`，使用临时凭据验证隔离身份和 Worker |
 | 账号与隐私 | `node --test tests/account-closure.test.mjs tests/policy-consent.test.mjs`。共享版构建后运行 `npm run test:prelaunch` |
-| 帖子编辑 | 完成 `npm run build:web`、`npm run build:shared` 和 `npm run build:mp:shared` 后运行 `npm run test:post-edit`，检查原作者权限、旧版本冲突、配图与视频、互动和草稿保留 |
-| 社区话题 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。先运行 `npm run build:web` 和下方双端构建，再运行 `npm run test:topics` |
-| 内容分享 | `node --test tests/share.test.mjs` 检查分享路径和外部卡片。完成下方双端构建后运行 `npm run test:share` |
-| 分享海报 | 完成下方双端构建后运行 `npm run test:poster` 和 `npm run test:events`，检查九个活动模板预览、六张导出背景、非作者编辑、仅邀请模式、进度更新、二维码回跳及图片导出 |
-| 成员头像 | 完成下方双端构建后运行 `npm run test:avatars`，检查分组选择、保存、旧包回退和同步 |
-| 成员马甲 | `node --test tests/badges.test.mjs` 检查权限、停用和版本冲突。完成双端构建后运行 `npm run test:badges`，检查设置、搜索、同步和撤销 |
-| 活动编辑与下架 | `node --test tests/event-management.test.mjs` 检查旧库、报名和改期冲突、图片与提醒。完成双端构建后运行 `npm run test:events`，检查变更通知、下架、整改和恢复 |
+| 帖子编辑 | 完成 `npm run build:web`、`npm run build:shared` 后运行 `npm run test:post-edit`，检查原作者权限、版本冲突和草稿保留 |
+| 社区话题和媒体 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。构建本地与共享网页后运行 `npm run test:topics`、`npm run test:media` 和 `npm run test:photos` |
+| 内容分享与海报 | `node --test tests/share.test.mjs` 检查分享路径。共享网页构建后运行 `npm run test:share`、`npm run test:poster`，检查权限、回跳和图片导出 |
+| 成员头像和马甲 | `node --test tests/badges.test.mjs` 检查权限、停用和版本冲突。共享网页构建后运行 `npm run test:avatars`、`npm run test:badges` |
+| 活动和小橱窗 | `node --test tests/event-management.test.mjs` 检查旧库、报名和改期冲突。共享网页构建后运行 `npm run test:events`、`npm run test:event-studio` 和 `npm run test:commerce` |
 | 本地网页 | `npm run build:web` 后按需运行 `npm run test:ui`、`npm run test:calendar`、`npm run test:desktop` |
 | 本地微信包 | `npm run build:mp` 后运行 `npm run test:mp` |
-| 共享服务 | `npm run build:shared` 后运行 `npm run test:shared` |
+| 共享网页 | `npm run build:shared` 后运行 `npm run test:shared` 和 `npm run test:mobile` |
 | 网页跨版本访问 | 运行 `npm run build:shared` 后执行 `npm run test:recovery`。覆盖页面资源失效、断网、重复刷新保护和未保存的草稿。旧文件保留方式见[共享版维护说明](docs/shared.md#网页跨版本访问) |
-| Agent 授权 | 共享构建后运行 `npm run test:agent`，使用本机临时成员验证双端授权、暂停、换发、编辑和试用账号隔离。详见[接入指南](docs/agent.md) |
-| 双端业务 | 完成下方构建后按需运行 `npm run test:chat`、`test:cross`、`test:commerce`、`test:photos`，每个脚本均用 `npm run` 启动 |
+| Agent 授权 | 完成下方两项共享版构建后运行 `npm run test:agent`，使用本机临时成员验证网页授权、暂停、换发、编辑和试用账号隔离。详见[接入指南](docs/agent.md) |
 
 ### 不用真实账号跑双端联调
 
@@ -106,25 +108,14 @@ $env:DN_MP_HTTPS_ONLY = '1'
 npm run build:shared
 npm run build:mp:shared
 npm run test:mp:shared
-npm run test:event-studio
-npm run test:events
-npm run test:prelaunch
 npm run test:identity
-node tests/trial-access.mjs
-node tests/trial-client.mjs
-npm run test:share
-npm run test:chat
-npm run test:stickers
-npm run test:topics
-npm run test:media
 npm run test:cross
+npm run test:mobile
 ```
 
-`npm run test:mp:shared` 会检查编译后的小程序，并模拟私聊输入、分享选人、海报返回和活动日期选择。`npm test` 包含滚轮的跨年、闰日和范围测试。修改这些交互后，请在安卓微信上再确认系统返回键和键盘弹出、收起时的实际效果。
+`test:mp:shared` 检查微信包内只有三个身份页面和所需资源，并测试隔离体验身份。在有合法域名的独立测试环境中复核时，用普通成员账号在手机网页「已有账号」粘贴小程序生成的一次性登录码，在电脑网页选择「扫码登录」，本人使用小程序扫码并核对设备与 4 位数字。对旧网页会话，分别验证「确认本人并登录」和「退出并切换账号」。微信原生扫码、剪贴板和授权提示需另用真机测试。
 
-验证活动表单时，在未发布的表单里填一个临时地点，打开开始日期并滚动，再按系统返回。确认仍停在原位置，日期和地点都未改变。对开始时分、结束、报名截止及定时开放重复检查。最后点「确定」检查时间联动，无需发布活动。
-
-完成后关闭这个终端。测试将 Chrome 页面和编译后的小程序数据模块连接到本机临时 Worker。剪贴板和微信接口由测试模拟。微信身份测试会在临时 Worker 内生成模拟密钥，请勿填入真实 AppSecret。只运行 `npm test` 不会执行这些联调脚本。请勿将测试产物上传到正式环境。
+完成后关闭这个终端。测试使用 Chrome、本机临时 Worker 和编译后的小程序模块。剪贴板和微信接口由测试模拟。微信身份测试会在临时 Worker 内生成模拟密钥，请勿填入真实 AppSecret。只运行 `npm test` 不会执行这些联调脚本。请勿将测试产物上传到正式环境。
 
 ### 常见问题
 

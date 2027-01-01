@@ -14,6 +14,8 @@ import { blockedEvents, viewerParams } from './event-access.mjs'
 import { programSchema } from './event-content.mjs'
 import { attachPrograms } from './event-program.mjs'
 import { identitySchema } from './identity-schema.mjs'
+import { identitySession } from './access.mjs'
+import { check } from './input.mjs'
 
 export const schema = `
   CREATE TABLE IF NOT EXISTS settings (
@@ -225,7 +227,22 @@ function omitNulls(row) {
   return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
 }
 
+// Only a browser that understands migration can resume an unclassified
+// session. Its original token still authorizes identity operations only.
+export function resumeSnapshot(sql, current, hash, { weixin, webIdentityVersion }) {
+  const state = snapshot(sql, current, hash)
+  if (state.identityOnly && !weixin && sql.get('SELECT 1 FROM migrated_sessions WHERE hash=?', hash)) {
+    check(webIdentityVersion === 'v1', '请刷新网页后继续确认原账号身份', 426)
+    state.legacy = true
+  }
+  return state
+}
+
 export function snapshot(sql, current, sessionHash) {
+  if (identitySession(sql, sessionHash)) {
+    const { id, name, active, avatar } = current
+    return { me: { id, name, active: Boolean(active), avatar }, identityOnly: true }
+  }
   const me = member(current)
   if (!me.active) {
     return {

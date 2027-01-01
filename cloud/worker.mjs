@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { authenticated, login, logout } from '../server/community.mjs'
-import { currentSession, sessionHash } from '../server/access.mjs'
+import { checkSessionRoute, currentSession, identityRestriction, sessionHash } from '../server/access.mjs'
 import { ApiError, check } from '../server/input.mjs'
 import { readImage } from '../server/image-access.mjs'
 import { readVideo } from '../server/video.mjs'
@@ -11,7 +11,7 @@ import { dueReminders } from '../server/reminders.mjs'
 import { sweepAdmissions } from '../server/event-program.mjs'
 import { database } from './sql.mjs'
 import { checkSource } from './source.mjs'
-import { handleAgent, memberAgentKeys } from './agent.mjs'
+import { handleAgent } from './agent.mjs'
 import { chatRequest, chatAudience } from '../server/chat.mjs'
 import { identityAction } from '../server/identity.mjs'
 import { enabled as wechatEnabled, wechatIdentity } from './wechat-login.mjs'
@@ -25,11 +25,6 @@ const headers = {
   'X-Robots-Tag': 'noindex, nofollow',
 }
 const json = (value, status = 200) => Response.json(value, { status, headers })
-// The first WeChat packages only have avatar-1.png through avatar-10.png.
-// A capability flag changes presentation only, never access or identity.
-function classicAvatars(request) {
-  return request.headers.get('X-DN-Client') === 'weixin' && !request.headers.has('X-DN-Avatars')
-}
 function errorResponse(error) {
   if (error instanceof ApiError) return json({ error: error.message }, error.status)
   console.error(
@@ -117,10 +112,6 @@ export class CommunityHub extends DurableObject {
     this.alarmTail = Promise.resolve()
     this.limits = new Map()
     this.pending = new Map()
-    // A new hub incarnation always forces clients to re-read their authenticated snapshot.
-    this.revision = crypto.randomUUID()
-    this.memberRevisions = new Map()
-    this.waiters = new Set()
   }
   // Keep per-client throttling ephemeral and bound its memory, never store addresses in the database.
   limit(request, mode, max, identity) {
@@ -142,27 +133,18 @@ export class CommunityHub extends DurableObject {
       const url = new URL(request.url)
       const path = url.pathname
       const auth = request.headers.get('Authorization')
+      const mp = request.headers.get('X-DN-Client') === 'weixin'
+      const webIdentityVersion =
+        !mp && request.headers.get('X-DN-Avatars') === 'web-identity-v1' ? 'v1' : undefined
       const sql = this.sql
       if (this.isTrial) {
         requireTrial(this.trial)
         check(path !== '/api/live' && !path.startsWith('/api/agent/'), '测试身份不支持此入口', 403)
       }
+      checkSessionRoute(sql, path, auth, mp)
+      check(path !== '/api/changes', identityRestriction, 403)
       if (path.startsWith('/api/agent/'))
         return await handleAgent(request, url, this, inputBody, json, headers)
-      if (path === '/api/changes') {
-        check(request.method === 'GET', '请求方式有误', 405)
-        check(request.headers.get('X-DN-Client') === 'weixin', '仅供小程序使用', 403)
-        const { me, hash } = currentSession(sql, auth)
-        check(me.active, '成员资格已停用', 403)
-        this.limit(request, 'wait:' + hash, 120)
-        const since = request.headers.get('X-DN-Since')
-        const revision = this.revisionFor(me)
-        if (since !== revision) return json({ revision, changed: true })
-        const changed = await this.waitForChange(me, hash, request.signal)
-        check(currentSession(sql, auth).me.active, '成员资格已停用', 403)
-        const current = this.revisionFor(me)
-        return json({ revision: current, changed: changed || since !== current })
-      }
       if (path === '/api/live') {
         check(
           request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket',
@@ -202,13 +184,16 @@ export class CommunityHub extends DurableObject {
       check(['/api/login', '/api/action', '/api/state', '/api/logout'].includes(path), '页面不存在', 404)
       check(request.method === (path === '/api/state' ? 'GET' : 'POST'), '请求方式有误', 405)
       if (path === '/api/state')
-        return this.snapshot(authenticated(sql, auth, undefined, { shared: true }), request)
+        return this.snapshot(
+          authenticated(sql, auth, undefined, { shared: true, weixin: mp, webIdentityVersion }),
+          request,
+        )
       if (path === '/api/logout') {
         const value = sql.transaction(() => logout(sql, auth))
         this.invalidate({ logoutHash: sessionHash(auth) })
         return json(value)
       }
-      const actor = path === '/api/action' ? currentSession(sql, auth).me : null
+      const actor = path === '/api/action' ? currentSession(sql, auth, { allowIdentity: true }).me : null
       if (actor) {
         check(actor.active, '成员资格已停用', 403)
         // Bound parsing work, including malformed requests. Normal actions and
@@ -231,15 +216,7 @@ export class CommunityHub extends DurableObject {
           403,
         )
       }
-      if (data.type === 'agentKeys') {
-        check(
-          actor && !this.isTrial && !url.search && request.headers.get('X-DN-Client') === 'weixin',
-          '不支持此授权入口',
-          403,
-        )
-        const { type, ...input } = data
-        return json(memberAgentKeys(request, this, auth, input))
-      }
+      check(data.type !== 'agentKeys', '不支持此授权入口', 403)
       if (data.type === 'identity') {
         const { op } = data
         const polling = op === 'pairPoll' || op === 'venuePoll'
@@ -250,12 +227,11 @@ export class CommunityHub extends DurableObject {
           polling ? 2100 : adminRead ? 240 : 180,
           actor?.id,
         )
-        const mp = request.headers.get('X-DN-Client') === 'weixin'
         const enabled = !this.isTrial && wechatEnabled(this.env)
         let identityHash = null
         if (
           ['wxLogin', 'wxBind', 'wxUnbind'].includes(op) ||
-          (op === 'venueJoin' && mp && (data.bindWechat === true || data.wxCode !== undefined))
+          (op === 'venueJoin' && (data.bindWechat === true || data.wxCode !== undefined))
         ) {
           check(mp, '请在微信小程序中操作', 403)
           if (op === 'venueJoin') {
@@ -266,13 +242,22 @@ export class CommunityHub extends DurableObject {
           identityHash = await wechatIdentity(this.env, data.wxCode)
         }
         const result = sql.transaction(() =>
-          identityAction(sql, auth, data, { memberRoute: !!actor, wechatEnabled: enabled, identityHash }),
+          identityAction(sql, auth, data, {
+            memberRoute: !!actor,
+            wechatEnabled: enabled,
+            identityHash,
+            identityOnly: mp,
+            webIdentityVersion,
+          }),
         )
         if (!result.state) return json(result)
         if (op === 'venueJoin' || op === 'venuePoll') this.invalidate()
         return this.snapshot(result, request)
       }
-      if (!actor) this.limit(request, 'login', 100)
+      if (!actor) {
+        if (mp) check(data.type === undefined, identityRestriction, 403)
+        this.limit(request, 'login', 100)
+      }
       if (actor && data.type === 'chat') {
         // The whole community can share one Wi-Fi network or WeChat gateway.
         if (data.op === 'list') this.limit(request, 'chat-list', 360, actor.id)
@@ -285,8 +270,8 @@ export class CommunityHub extends DurableObject {
       if (actor) this.limit(request, 'write', 600)
       const result = sql.transaction(() =>
         path === '/api/login'
-          ? login(sql, data, { shared: true })
-          : authenticated(sql, auth, data, { shared: true, classicAvatars: classicAvatars(request) }),
+          ? login(sql, data, { shared: true, identityOnly: mp })
+          : authenticated(sql, auth, data, { shared: true, weixin: mp, webIdentityVersion }),
       )
       if (path === '/api/login' || !['deviceCode', 'invite', 'listingContact'].includes(data.type)) {
         let recipients = result[chatAudience]
@@ -336,12 +321,8 @@ export class CommunityHub extends DurableObject {
     }
   }
   snapshot(result, request, changed = false) {
+    if (result.state.identityOnly) return json(result)
     result.state.agentAccess = !this.isTrial
-    if (classicAvatars(request)) {
-      for (const member of [result.state.me, ...result.state.members]) {
-        if (member.avatar > 10) member.avatar = 1
-      }
-    }
     const response = withImageMetadata(this.sql, result, request.headers.get('Authorization'))
     if (changed || Date.now() >= this.nextSweep) this.queueMirrors()
     return json(
@@ -396,7 +377,8 @@ export class CommunityHub extends DurableObject {
   valid(info) {
     if (!info?.hash || info.expires <= Date.now()) return false
     return !!this.sql.get(
-      'SELECT 1 FROM sessions s JOIN members m ON s.userId=m.id WHERE s.hash=? AND s.expires>? AND m.active=1',
+      `SELECT 1 FROM sessions s JOIN members m ON s.userId=m.id WHERE s.hash=? AND s.expires>? AND m.active=1
+       AND NOT EXISTS (SELECT 1 FROM session_scopes WHERE hash=s.hash AND identityOnly=1)`,
       info.hash,
       Date.now(),
     )
@@ -412,28 +394,6 @@ export class CommunityHub extends DurableObject {
   }
   webSocketError(socket) {
     this.clearPending(socket)
-  }
-  revisionFor(me) {
-    return this.memberRevisions.get(me.id) ?? this.revision
-  }
-  // Some WeChat networks allow HTTPS but not sockets. Hold one short request and
-  // return only an invalidation, never a member's data or a session in a URL.
-  waitForChange(me, hash, signal) {
-    check(this.waiters.size < 800, '实时连接繁忙，请稍后再试', 429)
-    return new Promise((resolve) => {
-      const finish = (changed = false) => {
-        clearTimeout(timer)
-        this.waiters.delete(waiter)
-        signal.removeEventListener('abort', abort)
-        resolve(changed)
-      }
-      const abort = () => finish()
-      const waiter = { id: me.id, role: me.role, hash, finish }
-      const timer = setTimeout(abort, 18000)
-      this.waiters.add(waiter)
-      signal.addEventListener('abort', abort, { once: true })
-      if (signal.aborted) abort()
-    })
   }
   reject(socket) {
     this.clearPending(socket)
@@ -462,21 +422,8 @@ export class CommunityHub extends DurableObject {
     }
   }
   invalidate({ logoutHash, recipients } = {}) {
-    // Private changes occurring between waits must reach only their intended audience.
     const audience = recipients ? new Set(recipients) : undefined
     const notify = (info) => !audience || audience.has(info.id)
-    if (audience) {
-      const revision = crypto.randomUUID()
-      for (const id of audience) this.memberRevisions.set(id, revision)
-    } else if (!logoutHash) {
-      this.revision = crypto.randomUUID()
-      this.memberRevisions.clear()
-    }
-    for (const waiter of this.waiters) {
-      if (logoutHash) {
-        if (waiter.hash === logoutHash) waiter.finish(true)
-      } else if (notify(waiter)) waiter.finish(true)
-    }
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const info = ws.deserializeAttachment()

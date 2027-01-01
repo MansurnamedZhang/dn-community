@@ -1,10 +1,17 @@
 <template>
-  <view class="layout">
+  <view v-if="active" class="layout">
     <view class="main-stream">
       <view v-if="featured.length" class="feature">
         <swiper class="slides" :current="slide" :circular="featured.length > 1" @change="onSlide">
           <swiper-item v-for="(activity, i) in featured" :key="activity.id">
-            <view class="poster" @tap="detail(activity.id)">
+            <view
+              class="poster"
+              role="button"
+              :tabindex="i === slide ? 0 : -1"
+              :aria-hidden="i !== slide"
+              @tap="detail(activity.id)"
+              @keydown.enter.space.prevent="detail(activity.id)"
+            >
               <view class="scene">
                 <SmartCover
                   :src="cover(activity)"
@@ -41,22 +48,58 @@
           <ShareTrigger :item="featured[slide]" tone="white" />
         </view>
         <view v-if="featured.length > 1" class="row dots">
-          <view v-for="(activity, index) in featured" :key="activity.id" class="touch" @tap="slide = index">
+          <view
+            v-for="(activity, index) in featured"
+            :key="activity.id"
+            class="touch"
+            role="button"
+            tabindex="0"
+            :aria-label="'第' + (index + 1) + '场活动，' + activity.title"
+            :aria-pressed="index === slide"
+            @keydown.enter.space.prevent="slide = index"
+            @tap="slide = index"
+          >
             <view class="indicator" :class="{ long: index === slide }" />
           </view>
         </view>
       </view>
       <view v-else class="panel between no-event">
+        <!-- #ifdef H5 -->
+        <image
+          class="event-mascot"
+          mode="aspectFit"
+          aria-hidden="true"
+          :src="'/room/static/stickers/a01.png'"
+        />
+        <!-- #endif -->
         <text class="section-title">下一场活动等你发起</text>
-        <button class="primary" @tap="go('/pages/write?kind=event')">发起活动</button>
+        <button
+          class="primary"
+          role="button"
+          tabindex="0"
+          @keydown.enter.space.prevent="go('/pages/write?kind=event')"
+          @tap="go('/pages/write?kind=event')"
+        >
+          发起活动
+        </button>
       </view>
-      <view v-if="state.announcement" class="notice row tap" @tap="announcement">
+      <view
+        v-if="state.announcement"
+        class="notice row tap"
+        role="button"
+        tabindex="0"
+        @keydown.enter.space.prevent="announcement"
+        @tap="announcement"
+      >
         <DnIcon name="megaphone" :size="32" color="green" />
         <text class="notice-text cut">{{ state.announcement }}</text>
         <DnIcon name="chevron-right" :size="26" color="green" />
       </view>
+      <!-- #ifdef H5 -->
+      <slot />
+      <!-- #endif -->
       <view class="between feed-heading">
-        <view class="row modes">
+        <view class="row modes" role="group" aria-label="社区内容">
           <view
             v-for="(m, i) in modes"
             :key="m"
@@ -180,10 +223,20 @@ import { categories } from '@/lib/model'
 import { eventTime, detail, go, state } from '@/lib/store'
 import { priceLabel } from '@/lib/money'
 import { attendeeCount, cover, eventRange, status, upcoming } from '@/lib/events'
+// #ifdef H5
+// #endif
+// 在栏目之间保留筛选和分页。离开时卸载列表，让图片和视频释放资源。
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const emit = defineEmits<{ events: [day?: number] }>()
 const modes = ['社区话题', '新鲜动态', '我参与的']
 const mode = ref(0)
 const slide = ref(0)
+watch(
+  () => props.active,
+  (active) => {
+    if (!active) slide.value = 0
+  },
+)
 const category = ref('全部')
 const {
   posts,
@@ -629,4 +682,150 @@ const ranked = computed(() => {
     font-size: 14px;
   }
 }
+/* #ifdef H5 */
+.no-event {
+  gap: 10px;
+  padding: 12px;
+}
+.event-mascot {
+  flex: none;
+  width: clamp(56px, 19vw, 92px);
+  height: clamp(56px, 19vw, 92px);
+}
+.no-event .primary {
+  flex: none;
+  padding-inline: 12px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.no-event .section-title {
+  flex: 1;
+  text-wrap: balance;
+  font-size: 16px;
+}
+.poster:focus-visible,
+.dots .touch:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -4px;
+}
+.feature-share :deep(.share-trigger) {
+  min-height: 44px;
+}
+.dots {
+  right: 6px;
+  bottom: 0;
+}
+.dots .touch {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 44px;
+  padding: 0;
+}
+.indicator {
+  width: 7px;
+  height: 7px;
+  background: #ffffffa3;
+  box-shadow: 0 0 0 1px #10312759;
+}
+.indicator.long {
+  width: 22px;
+  background: #fff;
+}
+@media screen and (max-width: 859px) {
+  .layout {
+    padding: 12px var(--mobile-gutter, 14px) 0;
+  }
+  .feature,
+  .slides {
+    height: clamp(208px, 53vw, 238px);
+    border-radius: 18px;
+  }
+  .feature .intro {
+    width: calc(100% - 82px);
+    padding: 10px 0 10px clamp(14px, 4.4vw, 24px);
+  }
+  .eyebrow,
+  .time,
+  .cta {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .event-title {
+    font-size: clamp(19px, 5.2vw, 24px);
+    margin: 6px 0;
+  }
+  .cta {
+    margin-top: 10px;
+    padding: 6px 12px;
+  }
+  .notice {
+    min-height: 44px;
+    margin-top: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    gap: 8px;
+  }
+  .feed-heading {
+    padding: 8px 0 4px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .modes {
+    gap: clamp(8px, 3vw, 18px);
+  }
+  .mode,
+  .quick {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+    white-space: nowrap;
+    font-size: clamp(13px, 3.7vw, 16px);
+  }
+  .mode.active {
+    color: #105b43;
+    font-size: clamp(15px, 4.1vw, 18px);
+  }
+  .quick {
+    margin-left: auto;
+    font-size: 13px;
+    color: #106346;
+  }
+  .topics {
+    margin-bottom: 7px;
+  }
+  .chips {
+    gap: 7px;
+  }
+  .chip {
+    padding: 0 13px;
+    border-block: 5px solid transparent;
+    background-clip: padding-box;
+    line-height: 34px;
+    font-size: 13px;
+    color: #40544a;
+  }
+  .chip.current {
+    background-clip: padding-box;
+  }
+  .chip:focus-visible {
+    outline-offset: -3px;
+  }
+  .stream :deep(.choice),
+  .stream :deep(.alternative) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .stream :deep(.choice),
+  .stream :deep(.topic-status),
+  .stream :deep(.topic-type),
+  .stream :deep(.alternative),
+  .stream :deep(.action),
+  .stream :deep(.share-trigger) {
+    min-height: 44px;
+  }
+}
+/* #endif */
 </style>

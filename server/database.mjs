@@ -26,8 +26,9 @@ export function openDatabase(dbPath, seed) {
     },
   }
   try {
-    db.exec(schema)
     sql.transaction(true, () => {
+      // Scope legacy sessions before the database can serve its first read.
+      db.exec(schema)
       const hasColumn = (table, name) =>
         sql.all(`PRAGMA table_info(${table})`).some((column) => column.name === name)
       // Existing signup codes stay valid. A non-null memberId identifies a recovery code.

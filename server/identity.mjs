@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto'
-import { currentSession, digest } from './access.mjs'
-import { snapshot } from './repository.mjs'
+import { currentSession, digest, identityRestriction, identitySession } from './access.mjs'
+import { resumeSnapshot } from './repository.mjs'
 import { startSession } from './community.mjs'
 import { check } from './input.mjs'
 import { handlePair } from './identity-pair.mjs'
@@ -16,17 +16,38 @@ const guestOps = new Set([
   'pairPoll',
 ])
 
+const miniProgramOps = new Set([
+  'capabilities',
+  'wxLogin',
+  'venueInspect',
+  'venueJoin',
+  'venuePoll',
+  'profile',
+  'wxBind',
+  'wxUnbind',
+  'pairInspect',
+  'pairDecision',
+])
+
 // The client never supplies an OpenID. Resolve it before the transaction, then
 // check the current session again inside the transaction before writing.
 export function identityAction(
   sql,
   authorization,
   input,
-  { memberRoute, wechatEnabled = false, identityHash = null, now = Date.now() },
+  {
+    memberRoute,
+    wechatEnabled = false,
+    identityHash = null,
+    identityOnly = false,
+    webIdentityVersion,
+    now = Date.now(),
+  },
 ) {
   const { op } = input
   check(typeof op === 'string' && memberRoute === !guestOps.has(op), '身份操作入口无效', 403)
-  const session = memberRoute ? currentSession(sql, authorization) : null
+  const session = memberRoute ? currentSession(sql, authorization, { allowIdentity: true }) : null
+  if (identityOnly || session?.identityOnly) check(miniProgramOps.has(op), identityRestriction, 403)
   const me = session?.me
   if (session) check(me.active, '成员资格已停用', 403)
   else check(!authorization, '已登录，请使用原账号', 409)
@@ -43,7 +64,10 @@ export function identityAction(
         '成员资格已停用，请联系管理员',
         403,
       )
-      return { status: 'joined', ...startSession(sql, linked.memberId, now, { deviceKey: input.deviceKey }) }
+      return {
+        status: 'joined',
+        ...startSession(sql, linked.memberId, now, { deviceKey: input.deviceKey, identityOnly: true }),
+      }
     }
     if (op === 'wxUnbind') {
       check(linked?.memberId === me.id, '只能由已绑定的微信解绑', 403)
@@ -75,9 +99,11 @@ export function identityAction(
       : result
   }
   check(op.startsWith('venue'), '不支持的身份操作')
-  if (op === 'venueJoin' || op === 'venuePoll') return claimAdmission(sql, input, identityHash, now)
+  if (op === 'venueJoin' || op === 'venuePoll')
+    return claimAdmission(sql, input, identityHash, now, { weixin: identityOnly, webIdentityVersion })
   const { memberId, ...result } = handleVenue(sql, input, me, identityHash, now)
   if (op === 'venueInspect') {
+    if (identityOnly) sql.run('INSERT INTO identity_claims VALUES(?)', digest(result.claim))
     result.wechatEnabled = wechatEnabled
     result.deviceKey = randomBytes(32).toString('hex')
   }
@@ -87,7 +113,8 @@ export function identityAction(
 // A device can start several applications, but only the first successful
 // admission in this batch creates a member. A network retry may obtain the same
 // live session for two minutes; it cannot create a session after logout.
-function claimAdmission(sql, input, identityHash, now) {
+function claimAdmission(sql, input, identityHash, now, client) {
+  let identityOnly = client.weixin || !!identityHash
   const valid = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
   check(valid(input.claim) && valid(input.deviceKey), '请在扫码设备完成入驻')
   const claimHash = digest(input.claim)
@@ -98,6 +125,22 @@ function claimAdmission(sql, input, identityHash, now) {
       .update('admission/' + input.claim + '/' + input.deviceKey)
       .digest('hex')
   if (device && device.deviceHash !== deviceHash) return { status: 'expired' }
+  // Neither a delayed approval nor a retry without a client header can
+  // turn a mini-program admission into a community bearer.
+  if (identityOnly)
+    sql.run(
+      'INSERT OR IGNORE INTO identity_claims SELECT claimHash FROM admission_claims WHERE claimHash=?',
+      claimHash,
+    )
+  else {
+    // Pre-migration applications that asked to bind WeChat are also
+    // identifiable, even if they were still awaiting approval at upgrade.
+    identityOnly = !!sql.get(
+      `SELECT 1 FROM admission_claims c LEFT JOIN identity_claims i ON c.claimHash=i.claimHash
+       WHERE c.claimHash=? AND (c.identityHash IS NOT NULL OR i.claimHash IS NOT NULL)`,
+      claimHash,
+    )
+  }
   // A retry can race a delayed submit. It may only read the earlier result.
   if (device && input.op === 'venueJoin') input = { ...input, op: 'venuePoll' }
   if (device?.deliveryNonce) {
@@ -109,7 +152,11 @@ function claimAdmission(sql, input, identityHash, now) {
       now,
     )
     if (!me) return { status: 'expired' }
-    return { status: 'joined', token, state: snapshot(sql, me, hash) }
+    if (identityOnly && !identitySession(sql, hash)) {
+      sql.run('INSERT OR IGNORE INTO session_scopes VALUES(?,1)', hash)
+      check(identitySession(sql, hash), identityRestriction, 403)
+    }
+    return { status: 'joined', token, state: resumeSnapshot(sql, me, hash, client) }
   }
   if (
     !device &&
@@ -157,6 +204,10 @@ function claimAdmission(sql, input, identityHash, now) {
   )
   return {
     ...result,
-    ...startSession(sql, memberId, now, { token: sessionToken(nonce), deviceKey: input.deviceKey }),
+    ...startSession(sql, memberId, now, {
+      token: sessionToken(nonce),
+      deviceKey: input.deviceKey,
+      identityOnly,
+    }),
   }
 }

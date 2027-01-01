@@ -1,16 +1,21 @@
-// Only talk to the isolated, freshly built Worker. Use the actual compiled MP transport.
+// Only talk to the isolated, freshly built Worker. Observe changes from two web sessions.
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import sharp from 'sharp'
 import WebSocket from 'ws'
 import { runtimeSite } from './runtime.mjs'
-import { weixinFixture } from './weixin-fixture.mjs'
+import { webMember } from './web-member-fixture.mjs'
 
 const site = await runtimeSite()
 assert.match(site.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const base = 'agent/v1/'
 const frames = []
-let mp, socket
+const weixin = {
+  'X-DN-Client': 'weixin',
+  'X-DN-Avatars': 'identity-v1',
+  Referer: 'https://servicewechat.com/' + site.appid + '/1/page-frame.html',
+}
+let observer, socket
 
 async function send(path, token, body, status = 200, extra = {}) {
   const response = await fetch(site.origin + '/api/' + path, {
@@ -24,7 +29,11 @@ async function send(path, token, body, status = 200, extra = {}) {
     redirect: 'error',
     signal: AbortSignal.timeout(6000),
   })
-  assert.equal(response.status, status, path + ' returned ' + response.status + ', expected ' + status)
+  assert.equal(
+    response.status,
+    status,
+    path.split('?')[0] + ' returned ' + response.status + ', expected ' + status,
+  )
   assert.match(response.headers.get('cache-control'), /no-store/)
   if (status === 202 || status === 405) return
   // The Worker can reject Content-Length before the client finishes sending a
@@ -49,16 +58,12 @@ async function until(condition, what) {
 }
 
 async function sync(action, check) {
-  const from = frames.length,
-    cursor = mp.events.length
+  const from = frames.length
+  const previous = observer.state
   const result = await action()
   await until(
-    () =>
-      frames.includes('changed', from) &&
-      mp.events.includes(mp.httpsOnly ? 'https-changed' : 'changed', cursor) &&
-      check(result) &&
-      (!mp.httpsOnly || mp.waits.size === 1),
-    'Web or mini-program missed an Agent operation',
+    () => frames.includes('changed', from) && observer.state !== previous && check(result),
+    'A web session missed an Agent operation',
   )
   return result
 }
@@ -154,7 +159,7 @@ async function checkImagePublishing(member, originalToken, event, entryId) {
   assert.equal((await send('state', member.token)).state.entries.length, 2)
   assert.equal(changes(), before)
 
-  const lookup = (id) => mp.store.state.entries.find((e) => e.id === id)
+  const lookup = (id) => observer.state.entries.find((e) => e.id === id)
   const visible = (result) => lookup(result.entryId)?.authorId === member.state.me.id
   const created = await sync(() => tool(token, 'create_event', outing), visible)
   const retry = await send(base + 'events', token, outing)
@@ -177,6 +182,7 @@ async function checkImagePublishing(member, originalToken, event, entryId) {
   assert.equal(photo.status, 200)
   assert.ok(Buffer.from(await photo.arrayBuffer()).equals(png), 'Member signed image content mismatch')
   await send(signed.split('?')[0].slice('/api/'.length), token, null, 403)
+  await send(signed.slice('/api/'.length), null, null, 403, weixin)
 
   for (const [receipt, originals] of [
     [created, [png]],
@@ -185,15 +191,22 @@ async function checkImagePublishing(member, originalToken, event, entryId) {
     const paths = lookup(receipt.entryId).images
     assert.equal(paths.length, originals.length)
     for (const [index, path] of paths.entries()) {
-      assert.ok((await mp.loadImage(path)).equals(originals[index]), 'MP signed image content mismatch')
+      assert.ok(path.startsWith('/api/images/'))
+      const response = await fetch(site.origin + path, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(6000),
+      })
+      assert.equal(response.status, 200)
+      assert.match(response.headers.get('cache-control'), /no-store/)
+      assert.ok(Buffer.from(await response.arrayBuffer()).equals(originals[index]), 'Observer image mismatch')
     }
   }
   assert.equal(changes(), before + 2)
-  assert.equal(mp.store.state.entries.length, 4)
-  assert.deepEqual(mp.errors, [])
+  assert.equal(observer.state.entries.length, 4)
+  assert.deepEqual(observer.errors, [])
   await send('agent/keys', member.token, { action: 'revoke', id: keys[0].id })
   await send(base + 'posts', token, post, 401)
-  console.log('PASS image scopes, body limits, previews, HTTP ↔ MCP retries and MP signed image bytes')
+  console.log('PASS image scopes, body limits, previews, HTTP ↔ MCP retries and web signed image bytes')
 }
 
 try {
@@ -235,21 +248,23 @@ try {
     'PASS OpenAPI, scoped MCP tools, no shared session privileges, grant isolation and origin checks',
   )
 
-  mp = weixinFixture(site)
-  assert.ok(
-    await mp.store.login({ invite: (await send('action', host.token, { type: 'deviceCode' })).invite }),
-  )
-  const { state } = mp.store
+  const device = await send('action', host.token, { type: 'deviceCode' })
+  const phone = await send('login', null, { invite: device.invite }, 200, weixin)
+  assert.equal(phone.state.identityOnly, true)
+  assert.equal(phone.state.me.id, host.state.me.id)
+  assert.deepEqual(Object.keys(phone.state).sort(), ['identityOnly', 'me'])
+  // A WeChat session remains restricted even when presented as a web session.
+  for (const headers of [weixin, { Origin: site.origin }]) {
+    await send('agent/keys', phone.token, { action: 'list' }, 403, headers)
+    await send('action', phone.token, { type: 'create' }, 403, headers)
+  }
+  await send(base + 'events', token, null, 403, weixin)
+  const invitation = await send('action', host.token, { type: 'invite' })
+  observer = await webMember(site, { invite: invitation.invite, name: '网页观察员' })
   socket = new WebSocket(site.origin.replace('http:', 'ws:') + '/api/live', { origin: site.origin })
   socket.on('open', () => socket.send(JSON.stringify({ type: 'auth', token: member.token })))
   socket.on('message', (data) => frames.push(data.toString()))
-  await until(
-    () =>
-      frames.includes('ready') &&
-      mp.store.syncStatus.value === 'live' &&
-      (!mp.httpsOnly || mp.waits.size === 1),
-    'Subscriptions unavailable',
-  )
+  await until(() => frames.includes('ready'), 'Web subscription unavailable')
   const event = {
     title: '运河边散步',
     location: '创营东门',
@@ -259,11 +274,12 @@ try {
   const preview = await tool(token, 'create_event', { ...event, dryRun: true })
   assert.ok(preview.dryRun && !preview.entryId && preview.preview.capacity === 12)
   assert.equal((await send(base + 'events', token)).items.length, 0)
-  assert.ok(!frames.includes('changed') && state.entries.length === 0)
+  assert.ok(!frames.includes('changed') && observer.state.entries.length === 0)
   const idempotencyKey = 'walk:local:01'
   const { entryId } = await sync(
     () => tool(token, 'create_event', { ...event, idempotencyKey }),
-    (created) => state.entries.some((e) => e.id === created.entryId && e.authorId === member.state.me.id),
+    (created) =>
+      observer.state.entries.some((e) => e.id === created.entryId && e.authorId === member.state.me.id),
   )
   const retry = await send(base + 'events', token, event, 200, { 'Idempotency-Key': idempotencyKey })
   assert.ok(retry.replayed && retry.entryId === entryId)
@@ -273,7 +289,7 @@ try {
     entryId,
   )
   const path = base + 'events/' + entryId
-  const attendees = () => state.entries.find((e) => e.id === entryId).attendees
+  const attendees = () => observer.state.entries.find((e) => e.id === entryId).attendees
   await sync(
     () => send(path + '/join', guest.token, {}),
     () => attendees().includes(host.state.me.id),
@@ -286,22 +302,22 @@ try {
   )
   const post = await sync(
     () => send(base + 'posts', token, { title: '散步路线', body: '沿运河南行' }),
-    (p) => state.entries.some((e) => e.id === p.entryId && e.authorId === member.state.me.id),
+    (p) => observer.state.entries.some((e) => e.id === p.entryId && e.authorId === member.state.me.id),
   )
   assert.equal((await tool(token, 'list_posts', {})).items.length, 1)
   const comment = { entryId: post.entryId, body: '建议带上水壶' }
   const [first, second] = await sync(
     () => Promise.all([send(base + 'comments', token, comment), tool(token, 'comment', comment)]),
-    () => state.comments.length === 1 && state.comments[0].authorId === member.state.me.id,
+    () => observer.state.comments.length === 1 && observer.state.comments[0].authorId === member.state.me.id,
   )
   assert.equal(first.commentId, second.commentId)
   assert.notEqual(first.replayed, second.replayed)
   assert.equal((await tool(token, 'get_post', { entryId: post.entryId })).comments[0].body, comment.body)
   assert.equal(frames.filter((frame) => frame === 'changed').length, 5)
-  assert.equal(state.entries.length, 2)
-  assert.deepEqual(mp.errors, [])
+  assert.equal(observer.state.entries.length, 2)
+  assert.deepEqual(observer.errors, [])
   console.log(
-    'PASS preview, MCP → HTTP retry, RSVP, concurrent comment deduplication, web socket and MP sync',
+    'PASS preview, MCP → HTTP retry, RSVP, concurrent comment deduplication, web sync and WeChat isolation',
   )
   await checkImagePublishing(member, token, event, post.entryId)
   // Exhaust a member's listing budget. They can still revoke, and others can still list.
@@ -318,6 +334,6 @@ try {
   )
 } finally {
   socket?.terminate()
-  mp?.close()
+  await observer?.close()
   await site.close()
 }

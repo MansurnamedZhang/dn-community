@@ -133,7 +133,7 @@ onBeforeUnmount(() => {
       </button>
     </view>
     <view class="pair-hint">
-      在已登录的小程序中，点「我的」→「扫码登录电脑」。已在微信内登录网页版的成员也可用微信「扫一扫」。
+      打开已登录的「DN营里见」小程序，在首页点「扫码登录电脑」。已在微信内登录网页版的成员也可用微信「扫一扫」。
     </view>
     <view v-if="url" class="pair-qr">
       <AccessQr :value="url" />

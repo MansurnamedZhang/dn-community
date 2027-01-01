@@ -108,9 +108,7 @@ test('审核码遇到登录历史仍默认填写，切换已有账号后可返�
   get('venue-name', 'bindinput')({ detail: { value: '测试小雨' } })
   const kind = (attr) => get('venue-kind', attr, get('venue-kind', 'wx:for')[1])
   kind('bindtap')()
-  assert.equal(get('venue-more', 'aria-expanded'), false)
-  get('venue-more', 'bindtap')()
-  get('venue-bio', 'bindinput')({ detail: { value: '喜欢画画' } })
+  assert.doesNotMatch(read('wxml'), /venue-more|venue-bio|venue-tags/, '小程序仅填写入驻必需信息')
   get('access-recover', 'bindtap')()
   assert.equal(login(), true)
   assert.equal(get('access-recover', 'aria-pressed'), true)
@@ -127,7 +125,6 @@ test('审核码遇到登录历史仍默认填写，切换已有账号后可返�
   assert.equal(get('access-back', 'aria-pressed'), true)
   assert.equal(get('venue-name', 'value'), '测试小雨')
   assert.equal(kind('aria-pressed'), true)
-  assert.equal(get('venue-bio', 'value'), '喜欢画画')
   assert.equal(calls.length, 1)
 })
 

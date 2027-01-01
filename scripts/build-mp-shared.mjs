@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import config, { weixinAppId } from '../cloudflare.config.ts'
-import { origin, httpsOnly } from './mp-endpoint.mjs'
+import { origin } from './mp-endpoint.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 // Keep the open developer-tools project and its local settings intact.
@@ -32,7 +32,6 @@ const build = spawnSync(
       VITE_DN_MODE: 'shared',
       VITE_DN_API_ORIGIN: origin,
       VITE_DN_WEB_ORIGIN: website,
-      VITE_DN_HTTPS_ONLY: httpsOnly,
     },
   },
 )

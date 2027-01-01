@@ -152,7 +152,7 @@ function imageMetadata(sql, session, { state, entryId }) {
 // is an independent, atomic insert. Failure leaves a usable original-only snapshot.
 export function withImageMetadata(sql, result, authorization) {
   const { state, token } = result
-  if (!state?.me?.active) return result
+  if (!state?.me?.active || state.identityOnly) return result
   const hash = sessionHash(token ? 'Bearer ' + token : authorization)
   const session = sql.get(
     'SELECT rowid,imageKey FROM sessions WHERE hash=? AND userId=? AND expires>?',

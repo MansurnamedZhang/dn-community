@@ -1,16 +1,16 @@
-// Disposable shared Worker, H5 UI and compiled mini-program store. Never access a live community.
+// Disposable shared Worker, H5 UI and a web author. Never access a live community.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { Response } from 'miniflare'
 import { runtimeSite } from './runtime.mjs'
-import { weixinFixture } from './weixin-fixture.mjs'
+import { webInvites, webMember } from './web-member-fixture.mjs'
 
 const site = await runtimeSite({ outboundService: () => new Response(null, { status: 403 }) })
 const out = '.qa/discussion'
 mkdirSync(out, { recursive: true })
-let browser, mp, page
+let browser, store, page
 const errors = []
 const posted = []
 const a = '[表情·见见·算我一个]'
@@ -87,10 +87,8 @@ try {
     ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
     args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   })
-  mp = weixinFixture(site)
-  const { store } = mp
-  assert.ok(await store.login({ invite: site.code, name: '见见' }))
-  const { invite } = await store.act('invite')
+  const [authorInvite, invite] = await webInvites(site, 2)
+  store = await webMember(site, { invite: authorInvite, name: '见见' })
   const create = async (type, data) =>
     (await store.act(type, { images: [], category: '兴趣生活', ...data })).entryId
   const topic = await create('createTopic', {
@@ -162,7 +160,7 @@ try {
   await visible('.inline .reply ' + art(a))
   await until(
     () => store.state.comments.some((c) => c.entryId === topic && c.body.endsWith(a)),
-    'MP receives quick comment',
+    'Web author receives quick comment',
   )
   assert.equal(posted.length, 1)
   assert.equal(posted[0].body, '我有一台，周五带过来！\n' + a)
@@ -180,7 +178,7 @@ try {
   await visible('#comment-' + commentId + ' ' + art(b))
   assert.match(await page.locator('#comment-' + commentId + ' .quote').innerText(), /算我一个/)
   await capture('topic', '.discussion')
-  console.log('PASS quick comment keyboard, tab draft, approved answer, MP and browser reply round trip')
+  console.log('PASS quick comment keyboard, tab draft, approved answer, author and browser reply round trip')
 
   await visit(event)
   const { commentId: question } = await store.act('comment', { entryId: event, body: '可以再带个朋友吗？' })
@@ -224,7 +222,7 @@ try {
   assert.equal(posted[2].replyTo, question)
   await until(
     () => store.state.comments.some((c) => c.replyTo === question && c.body === '我也来，门口见！\n' + b),
-    'MP receives event reply',
+    'Web author receives event reply',
   )
   await capture('event', '.discussion')
   console.log('PASS activity reply, preview, replace, remove, length, failed send, confirmed retry')
@@ -243,7 +241,7 @@ try {
   await visible('.reply ' + art(b))
   await until(
     () => store.state.comments.some((c) => c.entryId === note && c.body === b),
-    'MP receives sticker only',
+    'Web author receives sticker only',
   )
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
@@ -257,13 +255,13 @@ try {
   assert.equal(await message.locator('uni-image').count(), 0)
   assert.equal(posted.length, 4)
   assert.deepEqual(errors, [])
-  assert.deepEqual(mp.errors, [])
+  assert.deepEqual(store.errors, [])
   console.log('PASS 320 / 375 / 390 px note, standalone sticker, reload and unknown text fallback')
 } catch (error) {
   await page?.screenshot({ path: out + '/failure.png' })
   throw error
 } finally {
   await browser?.close()
-  mp?.close()
+  await store?.close()
   await site.close()
 }
