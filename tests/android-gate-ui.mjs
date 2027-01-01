@@ -73,6 +73,10 @@ async function checkBrowser() {
   await page.close()
 }
 
+function androidBack(page) {
+  return page.evaluate(() => window.dispatchEvent(new Event('dn-before-back', { cancelable: true })))
+}
+
 async function checkApk() {
   const page = await phone('DNCommunityAndroid/1.0')
   await page.locator('.web-username').waitFor()
@@ -81,22 +85,38 @@ async function checkApk() {
   assert.equal(await page.locator('.install-guide,.gate-name').count(), 0)
   await page.locator('.pair-start').tap()
   await page.locator('.pair-input').waitFor()
-  assert.equal(
-    await page.evaluate(() => window.dispatchEvent(new Event('dn-before-back', { cancelable: true }))),
-    false,
-  )
+  assert.equal(await androidBack(page), false)
   await page.locator('.web-username').waitFor()
   await page.locator('.join-mode').tap()
   await page.locator('.gate-code input[aria-label="一次性邀请码"]').waitFor()
   await page.locator('.gate-name input[aria-label="你的昵称"]').waitFor()
   assert.equal(await page.locator('.install-guide').count(), 0)
+  await page.locator('.login-mode').tap()
+  await page.locator('.web-code-mode').tap()
+  await page.locator('.gate-code input').fill(await site.issue())
+  await page.locator('.gate-submit').tap()
+  await page.locator('.navigation .nav-item').filter({ hasText: '我的' }).tap()
+  const entry = page.locator('.account .heading .device-pair')
+  const panel = page.locator('dialog.device-pair-dialog[open]')
+  await entry.tap()
+  await panel.locator('.pair-code').waitFor()
+  assert.equal(await page.locator('.account .records .device').count(), 0)
+  await panel.locator('.pair-method-12').tap()
+  await panel.locator('.device-generate').tap()
+  await panel.locator('.device-code').waitFor()
+  assert.equal(await androidBack(page), false)
+  await panel.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('.device-code').count(), 0)
+  await entry.tap()
+  await panel.locator('.pair-code').waitFor()
+  assert.equal(await panel.locator('.pair-method-6').getAttribute('aria-pressed'), 'true')
+  assert.equal(await androidBack(page), false)
+  await entry.waitFor()
   await page.close()
 }
 
 async function checkComposer() {
   const page = await phone('DNCommunityAndroid/1.0')
-  const back = () =>
-    page.evaluate(() => window.dispatchEvent(new Event('dn-before-back', { cancelable: true })))
   const launch = page.locator('.board .launch')
   const title = page.locator('.composer .headline input')
   const choose = async () => {
@@ -117,7 +137,7 @@ async function checkComposer() {
   await title.fill('选图后的新标题')
   await page.locator('.show-preview').tap()
   await page.locator('.event-preview .preview-cover').waitFor()
-  assert.equal(await back(), false)
+  assert.equal(await androidBack(page), false)
   await page.locator('.composer .media-gallery .preview').first().waitFor()
   assert.equal(await title.inputValue(), '选图后的新标题')
   await page.goBack()
@@ -128,7 +148,7 @@ async function checkComposer() {
   await choose()
   await page.locator('.preview-post').tap()
   await page.locator('.post-preview .post-photo').waitFor()
-  assert.equal(await back(), false)
+  assert.equal(await androidBack(page), false)
   await page.locator('.composer .media-gallery .preview').first().waitFor()
   assert.equal(await page.locator('.composer .body textarea').inputValue(), '未发布的图文动态')
   await page.close()
@@ -148,7 +168,9 @@ try {
   await checkApk()
   await checkComposer()
   assert.deepEqual(errors, [])
-  console.log('PASS Android guidance, login scroll, APK gate, media drafts and preview back navigation')
+  console.log(
+    'PASS Android guidance, login scroll, APK gate, 6/12-digit dialog, media drafts and back navigation',
+  )
 } finally {
   await browser?.close()
   await site.close()
