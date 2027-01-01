@@ -59,7 +59,7 @@ async function fixture(
         return {}
       }
       assert.equal(input.op, 'list')
-      if (input.pendingIds?.length && onCheck) await onCheck(input)
+      const matches = input.pendingIds?.length && onCheck ? await onCheck(input) : undefined
       const rows = history.filter((row) => row.id > (input.after ?? 0) && row.id < (input.before ?? Infinity))
       return {
         ...(input.context && { firstUnreadId }),
@@ -69,7 +69,7 @@ async function fixture(
         since: 0,
         joinVersion: 1,
         memberIds: ['me', 'peer'],
-        ...(!legacy && input.pendingIds && { matchedIds: [] }),
+        ...(!legacy && input.pendingIds && { matchedIds: Array.isArray(matches) ? matches : [] }),
       }
     },
   }
@@ -564,6 +564,8 @@ test('消息引用和单人提醒绑定同一发送意图，断网重试仍用�
   sends[0].reject(gatewayError())
   await tick()
   assert.ok(room.retrySend(id))
+  assert.equal(room.retrySend(id), false)
+  await tick()
   assert.deepEqual(sends[1].input, sends[0].input)
   sends[1].resolve({ id: 2, message: { ...message(2, '好的'), reply: first, mentionId: 'peer' } })
   await tick()
@@ -702,4 +704,46 @@ test('同一成员期并发已读，较早请求的失权结果不能被更新�
   marks[1].resolve({ read: true })
   await tick()
   assert.equal(room.messages.value.length, 0)
+})
+
+test('提醒对象注销后重试前核对已送达的编号，不重发已清理的提醒', async (t) => {
+  const history = [message(1, '原有消息', 'peer')]
+  let checks = 0
+  const { room, sends } = await fixture(t, 'event', history, {
+    onCheck: ({ pendingIds }) => (++checks === 1 ? [] : pendingIds),
+  })
+  room.mentionId.value = 'peer'
+  const id = submit(room, '一起出发')
+  sends[0].reject(gatewayError())
+  await tick()
+  assert.equal(checks, 1)
+  assert.equal(room.messages.value.at(-1).delivery, 'failed')
+  // The late commit is now visible without the deleted member's mention.
+  history.push(message(2, '一起出发'))
+  assert.ok(room.retrySend(id))
+  await tick()
+  assert.equal(checks, 2)
+  assert.equal(sends.length, 1)
+  assert.equal(room.messages.value.length, 2)
+  assert.equal(room.messages.value.at(-1).id, 2)
+  assert.equal(room.messages.value.at(-1).mentionId, undefined)
+  assert.equal(room.verifying.value, false)
+})
+
+test('提醒补查尚未返回时离开，旧页面不可在后台自动重发', async (t) => {
+  const gate = Promise.withResolvers()
+  let checks = 0
+  const { room, sends, hide } = await fixture(t, 'event', [message(1, '集合地点', 'peer')], {
+    onCheck: () => (++checks === 1 ? [] : gate.promise),
+  })
+  room.mentionId.value = 'peer'
+  const id = submit(room, '收到')
+  sends[0].reject(gatewayError())
+  await tick()
+  assert.ok(room.retrySend(id))
+  assert.equal(checks, 2)
+  hide()
+  gate.resolve([])
+  await tick()
+  assert.equal(sends.length, 1)
 })

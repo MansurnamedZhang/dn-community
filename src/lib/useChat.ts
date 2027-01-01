@@ -467,6 +467,17 @@ export function useChat() {
       toast('引用或提醒已失效，请确认内容后再发送')
       return true
     }
+    if (job?.uncertain && job.mentionId) {
+      // The recipient may have closed their account after the server saved
+      // this message. Confirm by our own receipt before replaying an erased
+      // mention. fetchMessages reconciles even receipts outside this page.
+      const generation = visiblePage
+      verifying.value = recheckOutbox = true
+      void fetchMessages().then(() => {
+        if (current(generation) && !denied.value && !error.value && box.valid()) box.retry(id)
+      })
+      return true
+    }
     return box.retry(id)
   }
   function dismissCheck(id: number) {

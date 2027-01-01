@@ -328,3 +328,21 @@ test('注销清理个人偏好和提醒，其他人的群回复不再显示已�
   assert.ok(!sql.get('SELECT 1 FROM chat_message_context WHERE mentionId IS NOT NULL'))
   assert.deepEqual(sql.all('PRAGMA foreign_key_check'), [])
 })
+
+test('注销后使用原编号补查已送达的提醒，不恢复已清理的身份', (t) => {
+  const { a, b } = setup(t)
+  const intent = { clientId: 'retry-closed-member', body: '一起出发', mentionId: 'member', echo: true }
+  const sent = b.chat(group, 'sendContext', intent).chat
+  a.act('closeAccount', { memberId: 'member', confirmation: '确认注销' })
+  const current = b.list(group, { echo: true, pendingIds: [intent.clientId] })
+  assert.deepEqual(current.matchedIds, [intent.clientId])
+  assert.equal(current.messages.length, 1)
+  assert.equal(current.messages[0].id, sent.id)
+  assert.ok(!('mentionId' in current.messages[0]))
+  // The stored recipient has been erased, so replay cannot safely compare it.
+  reject(() => b.chat(group, 'sendContext', intent), 409)
+  const check = b.list(group, { echo: true, after: sent.id, pendingIds: [intent.clientId] })
+  assert.deepEqual(check.matchedIds, [intent.clientId])
+  assert.deepEqual(check.messages, [])
+  assert.equal(b.list(group).messages.length, 1)
+})

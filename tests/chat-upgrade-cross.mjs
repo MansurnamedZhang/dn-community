@@ -437,6 +437,17 @@ try {
 
   stage = 'unread and reference across history pages'
   await phone.goBack()
+  // Leave a failed local bubble behind. While this room is closed, a full
+  // page can arrive ahead of it, so the first rendered row can have a negative ID.
+  await dmRow.locator('.chat-row').click()
+  await message(phone, dm).waitFor()
+  await phone.route('**/api/action', failFirst)
+  await composer(phone).fill('稍后再发的私聊')
+  await phone.locator('.chat-compose .chat-send').click()
+  await phone.locator('.retry-send').waitFor()
+  await phone.unroute('**/api/action', failFirst)
+  await phone.goBack()
+  await checkInbox(phone)
   const toGuest = { kind: 'direct', targetId: guest.state.me.id }
   const start = await chat(host, toGuest, 'send', { body: '请从北门入园', clientId: 'first-not-seen' })
   for (let i = 0; i < 30; i++) {
@@ -448,6 +459,7 @@ try {
     replyTo: start.id,
   })
   await rows.filter({ hasText: '入口确认' }).locator('.chat-row').click()
+  await phone.locator('.chat-item').first().locator('.retry-send').waitFor()
   const jump = phone.locator('.unread-jump')
   await jump.waitFor()
   await jump.click()

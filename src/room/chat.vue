@@ -330,6 +330,9 @@ const scrollTop = ref(0)
 const unseen = ref(false)
 const locating = ref(false)
 const highlighted = ref(0)
+// Failed and queued rows use negative local IDs, even when displayed
+// above the first loaded page. Only a server ID can anchor history.
+const firstLoadedId = computed(() => messages.value.find((row) => row.id > 0)?.id ?? 0)
 const seeking = ref(false)
 const visitedUnread = ref(0)
 const showUnreadJump = computed(() => {
@@ -402,14 +405,14 @@ async function locate(id: number, unread = false) {
   try {
     // An explicit tap may fetch a few preceding pages. Bound each trip on
     // mobile, and stop as soon as navigation or a membership change intervenes.
-    for (let i = 0; i < 3 && hasMore.value && id < messages.value[0]?.id; i++) {
-      const first = messages.value[0].id
+    for (let i = 0; i < 3 && hasMore.value && id < firstLoadedId.value; i++) {
+      const first = firstLoadedId.value
       await older()
-      if (generation !== seekGeneration || !available.value || first === messages.value[0]?.id) return
+      if (generation !== seekGeneration || !available.value || first === firstLoadedId.value) return
     }
     const source = messages.value.find((row) => row.id === id && !row.removed)
     if (!source) {
-      if (hasMore.value && id < messages.value[0]?.id) return toast('已加载更早的消息，再点一次继续定位')
+      if (hasMore.value && id < firstLoadedId.value) return toast('已加载更早的消息，再点一次继续定位')
       return toast('原消息已不可用')
     }
     anchor.value = ''
@@ -469,13 +472,13 @@ function rowOffset(id: number) {
   })
 }
 async function older() {
-  const first = messages.value[0]?.id
+  const first = firstLoadedId.value
   if (!first || loadingMore.value) return
   anchor.value = ''
   scrollTop.value = lastTop
   const before = await rowOffset(first)
   await loadOlder()
-  if (messages.value[0]?.id === first) return
+  if (firstLoadedId.value === first) return
   await nextTick()
   const after = await rowOffset(first)
   if (before !== undefined && after !== undefined) scrollTop.value = lastTop + after - before
