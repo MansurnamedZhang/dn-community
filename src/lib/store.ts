@@ -4,6 +4,7 @@ import type {
   ChatKind,
   ChatMessage,
   ChatPage,
+  ChatSummary,
   Entry,
   Listing,
   Member,
@@ -304,8 +305,72 @@ export function openChat(kind: ChatKind, targetId: string) {
 export function chatPath(kind: ChatKind, targetId: string) {
   return '/room/chat?kind=' + kind + '&id=' + encodeURIComponent(targetId)
 }
+// Muting suppresses the global badge only. The thread keeps its true unread
+// count, and a directed mention still deserves attention.
+export function chatUnreadCount() {
+  return state.chats.reduce((total, c) => total + (c.muted ? (c.mentions ?? 0) : c.unread), 0)
+}
 export function unreadCount() {
-  return state.chats.reduce((total, c) => total + c.unread, 0) + state.notices.filter((n) => !n.read).length
+  return chatUnreadCount() + state.notices.filter((n) => !n.read).length
+}
+
+type DraftRoom = Pick<ChatCommand, 'kind' | 'targetId' | 'joinVersion'>
+const drafts = reactive(new Map<string, { value: string; updatedAt: number }>())
+const draftKey = (room: DraftRoom) =>
+  room.kind === 'event' ? 'e' + room.joinVersion + ':' + room.targetId : 'd:' + room.targetId
+
+// Text only, never in a snapshot, local storage or a message request. Even
+// returning to the same event with a new membership gets a fresh draft.
+export function chatDraft(room: DraftRoom) {
+  return drafts.get(draftKey(room))?.value ?? ''
+}
+export function saveChatDraft(room: DraftRoom, value: string) {
+  const key = draftKey(room)
+  if (!value || !state.me.active) drafts.delete(key)
+  else if (drafts.get(key)?.value !== value) drafts.set(key, { value, updatedAt: Date.now() })
+}
+
+// The outbox owns the text. Only keep a pointer so a failed first message
+// can be retried from the inbox before a server summary exists.
+const pendingDirect = reactive(new Map<string, number>())
+export function trackPendingDirect(targetId: string, time?: number) {
+  const key = 'd:' + targetId
+  if (!time || !state.me.active) pendingDirect.delete(key)
+  else pendingDirect.set(key, time)
+}
+
+// A first private draft is visible only here. Do not create a server thread,
+// trigger notifications or offer room settings before either person sends.
+export function unstartedChats() {
+  const summaries: ChatSummary[] = []
+  if (!drafts.size && !pendingDirect.size) return summaries
+  const waiting = new Map(pendingDirect)
+  for (const [key, draft] of drafts)
+    if (key.startsWith('d:') && draft.value.trim()) waiting.set(key, draft.updatedAt)
+  for (const chat of state.chats) if (chat.kind === 'direct') waiting.delete(draftKey(chat))
+  for (const [key, updatedAt] of waiting) {
+    summaries.push({
+      kind: 'direct',
+      targetId: key.slice(2),
+      updatedAt,
+      lastId: 0,
+      memberCount: 2,
+      unread: 0,
+      joinVersion: 0,
+      since: 0,
+      exchangeVersion: 0,
+      preview: pendingDirect.has(key) ? '有待发送的消息，点开查看' : '',
+    })
+  }
+  return summaries
+}
+function pruneDrafts(next: Snapshot) {
+  if (!drafts.size && !pendingDirect.size) return
+  const valid = new Set(next.chats.filter((c) => c.kind === 'event').map(draftKey))
+  const blocked = new Set([...next.blockedIds, ...next.unavailableDirectIds])
+  for (const user of next.members) if (user.active && !blocked.has(user.id)) valid.add('d:' + user.id)
+  for (const key of drafts.keys()) if (!valid.has(key)) drafts.delete(key)
+  for (const key of pendingDirect.keys()) if (!valid.has(key)) pendingDirect.delete(key)
 }
 export function back() {
   if (getCurrentPages().length > 1) uni.navigateBack()
@@ -313,6 +378,8 @@ export function back() {
 }
 
 function clearSession() {
+  drafts.clear()
+  pendingDirect.clear()
   recentlyDenied.clear()
   listingDrafts.clear()
   eventDrafts.clear()
@@ -611,7 +678,9 @@ function sendRequest(path: string, data?: Record<string, unknown>, identity?: { 
           if (path === 'login' || next.me.id !== state.me.id || !next.me.active) {
             recentlyDenied.clear()
             clearImageCache()
-          }
+            drafts.clear()
+            pendingDirect.clear()
+          } else pruneDrafts(next)
           listingDrafts.clear()
           eventDrafts.clear()
           if (next.me.active) {
@@ -776,7 +845,49 @@ export function refresh(quiet = false): Promise<boolean> {
 }
 // Chat payloads never pass through snapshot merging or persistent storage.
 // Use the existing action endpoint so WeChat's registered gateway also works.
-type ChatReply = { id?: number; read?: boolean; wechat?: string; message?: ChatMessage }
+type ChatReply = {
+  id?: number
+  read?: boolean
+  wechat?: string
+  message?: ChatMessage
+  pinned?: boolean
+  muted?: boolean
+}
+
+type ChatPrefs = Pick<ChatCommand, 'pinned' | 'muted'>
+export function setChatPrefs(chat: ChatSummary, patch: ChatPrefs) {
+  return changeConversation(chat, { op: 'prefs', pinned: patch.pinned, muted: patch.muted })
+}
+export function readConversation(chat: ChatSummary) {
+  // Never include a message that arrived after the user clicked.
+  return changeConversation(chat, { op: 'read', through: chat.lastId })
+}
+async function changeConversation(
+  chat: ChatSummary,
+  action: ({ op: 'prefs' } & ChatPrefs) | { op: 'read'; through: number },
+) {
+  const { kind, targetId, joinVersion } = chat
+  const generation = epoch
+  try {
+    const result = await chatRequest({ ...action, kind, targetId, joinVersion })
+    const current = state.chats.find((c) => c.kind === kind && c.targetId === targetId)
+    if (generation !== epoch || !current || current.joinVersion !== joinVersion) return false
+    if (action.op === 'prefs') {
+      if (action.muted !== undefined) current.muted = result.muted
+      if (action.pinned !== undefined) current.pinned = result.pinned
+    } else if (result.read && current.lastId === action.through) {
+      current.unread = 0
+      current.mentions = current.firstUnreadId = undefined
+    }
+    return true
+  } catch (error) {
+    if (generation === epoch) {
+      fail(error)
+      void refresh(true)
+    }
+    return false
+  }
+}
 export function chatRequest(input: ChatCommand & { op: 'list' }): Promise<ChatPage>
 export function chatRequest(input: ChatCommand): Promise<ChatReply>
 export async function chatRequest(input: ChatCommand): Promise<ChatPage | ChatReply> {
@@ -813,7 +924,7 @@ export async function chatRequest(input: ChatCommand): Promise<ChatPage | ChatRe
   // echo reconciles in the room, so avoid a second whole-community snapshot.
   const pushed =
     input.echo === true &&
-    (input.op === 'send' || input.op === 'read') &&
+    (input.op === 'send' || input.op === 'sendContext' || input.op === 'read') &&
     isShared.value &&
     syncStatus.value === 'live'
   if (!pushed && !['list', 'reveal'].includes(input.op)) {

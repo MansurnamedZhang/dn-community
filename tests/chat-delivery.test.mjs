@@ -15,7 +15,12 @@ const chat = compile('useChat')
 const message = (id, body, senderId = 'me') => ({ id, senderId, body, type: 'text', createdAt: Date.now() })
 const gatewayError = () => Object.assign(new Error('Bad Gateway'), { status: 502 })
 
-async function fixture(t, kind, history, { unread = 0, legacy = false, onCheck } = {}) {
+async function fixture(
+  t,
+  kind,
+  history,
+  { unread = 0, legacy = false, onCheck, onRead, firstUnreadId } = {},
+) {
   const targetId = kind === 'direct' ? 'peer' : 'coffee'
   const members = ['me', 'peer'].map((id) => ({ id, active: true }))
   const state = vue.reactive({
@@ -28,28 +33,36 @@ async function fixture(t, kind, history, { unread = 0, legacy = false, onCheck }
   })
   const sends = []
   const reads = []
+  let draft = ''
   const store = {
+    chatDraft: () => draft,
+    saveChatDraft: t.mock.fn((_, value) => {
+      draft = value
+    }),
     state,
     phase: vue.ref('ready'),
     isShared: vue.ref(true),
     chatSession: () => 1,
+    trackPendingDirect: t.mock.fn(),
     member: (id) => members.find((m) => m.id === id),
     refresh: async () => true,
     toast: t.mock.fn(),
     async chatRequest(input) {
-      if (input.op === 'send') {
+      if (input.op === 'send' || input.op === 'sendContext') {
         const { promise, resolve, reject } = Promise.withResolvers()
         sends.push({ input, resolve, reject })
         return promise
       }
       if (input.op === 'read') {
         reads.push(input.through)
+        if (onRead) return onRead(input)
         return {}
       }
       assert.equal(input.op, 'list')
       if (input.pendingIds?.length && onCheck) await onCheck(input)
       const rows = history.filter((row) => row.id > (input.after ?? 0) && row.id < (input.before ?? Infinity))
       return {
+        ...(input.context && { firstUnreadId }),
         messages: input.after ? rows.slice(0, 30) : rows.slice(-30),
         hasMore: rows.length > 30,
         lastId: history.at(-1).id,
@@ -97,7 +110,16 @@ async function fixture(t, kind, history, { unread = 0, legacy = false, onCheck }
     assert.ok(room.initialized.value)
   }
   await show()
-  return { room, reads, sends, show, hide: hooks.hide, summary: state.chats[0] }
+  return {
+    room,
+    reads,
+    sends,
+    show,
+    hide: hooks.hide,
+    summary: state.chats[0],
+    state,
+    saveDraft: store.saveChatDraft,
+  }
 }
 
 const olderUnreadPage = () => [
@@ -501,3 +523,183 @@ for (const kind of ['direct', 'event']) {
     )
   })
 }
+
+test('打开时保留未读分隔，已读回执不移动它，隐藏后清空上下文但恢复纯文本草稿', async (t) => {
+  const history = [message(1, '集合地点', 'peer'), message(2, '南门', 'peer')]
+  const { room, summary, hide, show } = await fixture(t, 'event', history, { unread: 2 })
+  hide()
+  summary.firstUnreadId = 1
+  await show()
+  assert.equal(room.firstUnreadId.value, 1)
+  room.markVisible()
+  summary.firstUnreadId = undefined
+  summary.unread = 0
+  await tick()
+  assert.equal(room.firstUnreadId.value, 1)
+  room.draft.value = '还在路上'
+  room.reply.value = room.messages.value[0]
+  room.mentionId.value = 'peer'
+  hide()
+  await tick()
+  await show()
+  assert.equal(room.reply.value, undefined)
+  assert.equal(room.mentionId.value, '')
+  assert.equal(room.firstUnreadId.value, 0)
+  assert.equal(room.draft.value, '还在路上')
+})
+
+test('消息引用和单人提醒绑定同一发送意图，断网重试仍用同一编号且不上传原文', async (t) => {
+  const first = message(1, '只在服务器补全的原文', 'peer')
+  const { room, sends } = await fixture(t, 'event', [first])
+  room.reply.value = first
+  room.mentionId.value = 'peer'
+  const id = submit(room, '好的')
+  assert.equal(room.reply.value, undefined)
+  assert.equal(room.mentionId.value, '')
+  assert.equal(room.messages.value.at(-1).reply.body, first.body)
+  assert.equal(sends[0].input.op, 'sendContext')
+  assert.equal(sends[0].input.replyTo, first.id)
+  assert.equal(sends[0].input.mentionId, 'peer')
+  assert.equal(JSON.stringify(sends[0].input).includes(first.body), false)
+  sends[0].reject(gatewayError())
+  await tick()
+  assert.ok(room.retrySend(id))
+  assert.deepEqual(sends[1].input, sends[0].input)
+  sends[1].resolve({ id: 2, message: { ...message(2, '好的'), reply: first, mentionId: 'peer' } })
+  await tick()
+  assert.equal(room.messages.value.length, 2)
+  assert.equal(room.messages.value[1].reply.id, 1)
+})
+
+test('原消息移除后，历史、输入栏、待发送气泡及迟到的回执均不保留引用原文', async (t) => {
+  const first = message(1, '不再可见', 'peer')
+  const history = [first, { ...message(2, '一条引用'), reply: first }]
+  const { room, summary, sends } = await fixture(t, 'direct', history)
+  room.reply.value = first
+  submit(room, '再确认一下')
+  room.reply.value = first
+  summary.removedIds = [1]
+  await tick()
+  assert.equal(room.reply.value, undefined)
+  assert.equal(JSON.stringify(room.messages.value).includes(first.body), false)
+  sends[0].resolve({ id: 3, message: { ...message(3, '再确认一下'), reply: first } })
+  await tick()
+  assert.equal(room.messages.value.length, 3)
+  assert.equal(JSON.stringify(room.messages.value).includes(first.body), false)
+  assert.ok(room.mayRead.value)
+})
+
+test('引用或提醒失效后只允许重新编辑，不重试空引用和覆盖草稿，仍可继续聊天', async (t) => {
+  const { room, sends } = await fixture(t, 'event', [message(1, '问题', 'peer')])
+  room.mentionId.value = 'peer'
+  const id = submit(room, '答案')
+  sends[0].reject(Object.assign(new Error('无法提醒该成员'), { status: 422 }))
+  await tick()
+  assert.equal(room.messages.value.at(-1).invalidContext, true)
+  room.draft.value = '另一条'
+  assert.equal(room.retrySend(id), false)
+  assert.equal(room.draft.value, '另一条')
+  room.draft.value = ''
+  assert.ok(room.retrySend(id))
+  assert.equal(sends.length, 1)
+  assert.equal(room.messages.value.length, 1)
+  assert.equal(room.draft.value, '答案')
+  assert.ok(room.send())
+  assert.notEqual(sends[1].input.clientId, sends[0].input.clientId)
+  assert.equal(sends[1].input.mentionId, undefined)
+  sends[1].resolve({ id: 2, message: message(2, '答案') })
+  await tick()
+})
+
+test('上一页先收到移除标记，摘要延迟时也立即清除所有现存的引用', async (t) => {
+  const first = message(1, '原文必须消失', 'peer')
+  const history = [first, ...Array.from({ length: 29 }, (_, i) => message(i + 2, '普通文字'))]
+  history.push({ ...message(31, '最新回复'), reply: first })
+  const { room, summary } = await fixture(t, 'event', history)
+  assert.ok(room.hasMore.value)
+  assert.ok(room.messages.value.at(-1).reply)
+  room.reply.value = room.messages.value.at(-1)
+  history[0] = { ...message(1, '该消息已移除', ''), removed: true }
+  await room.loadOlder()
+  await tick()
+  assert.equal(summary.removedIds, undefined)
+  assert.ok(room.messages.value[0].removed)
+  assert.equal(room.messages.value.at(-1).reply, undefined)
+  assert.equal(room.reply.value.body, '最新回复')
+  assert.equal(room.reply.value.reply, undefined)
+  assert.equal(JSON.stringify(room.messages.value).includes(first.body), false)
+})
+
+test('历史页比摘要先返回，使用同一事务的未读起点，旧成员期已读冲突立即失权', async (t) => {
+  const { room, reads } = await fixture(t, 'event', [message(1, '上一期内容', 'peer')], {
+    firstUnreadId: 1,
+    onRead: ({ joinVersion }) => {
+      assert.equal(joinVersion, 1)
+      throw Object.assign(new Error('入群状态已更新'), { status: 409 })
+    },
+  })
+  assert.equal(room.firstUnreadId.value, 1)
+  room.draft.value = '活动草稿'
+  room.markVisible()
+  await tick()
+  assert.deepEqual(reads, [1])
+  assert.match(room.denied.value, /入群状态/)
+  assert.equal(room.messages.value.length, 0)
+  assert.equal(room.draft.value, '')
+  assert.equal(room.send('不能再发'), false)
+})
+
+test('连续输入不逐字刷新后台会话预览，离开时只保存最终文本，发出后清空', async (t) => {
+  const { room, hide, show, saveDraft, sends } = await fixture(t, 'direct', [message(1, '你好', 'peer')])
+  for (let i = 0; i < 500; i++) room.draft.value += '字'
+  await tick()
+  assert.equal(saveDraft.mock.callCount(), 0)
+  hide()
+  assert.equal(saveDraft.mock.callCount(), 1)
+  assert.equal(saveDraft.mock.calls[0].arguments[1].length, 500)
+  await show()
+  assert.equal(room.draft.value.length, 500)
+  assert.ok(room.send())
+  assert.equal(saveDraft.mock.calls.at(-1).arguments[1], '')
+  sends[0].resolve({ id: 2, message: message(2, '字'.repeat(500)) })
+  await tick()
+})
+
+test('发送回执先追加本行，增量页返回相同编号的移除标记时仍应打码', async (t) => {
+  const held = Promise.withResolvers()
+  const history = [message(1, '早安', 'peer')]
+  const { room, sends, summary } = await fixture(t, 'event', history, { onCheck: () => held.promise })
+  submit(room, '不可保留的文字')
+  const loading = room.reload()
+  sends[0].resolve({ id: 2, message: message(2, '不可保留的文字') })
+  await tick()
+  room.reply.value = room.messages.value.at(-1)
+  assert.equal(room.reply.value.id, 2)
+  history.push({ ...message(2, '该消息已移除', ''), removed: true })
+  held.resolve()
+  await loading
+  await tick()
+  assert.equal(summary.removedIds, undefined)
+  assert.ok(room.messages.value.at(-1).removed)
+  assert.equal(room.reply.value, undefined)
+  assert.equal(JSON.stringify(room.messages.value).includes('不可保留的文字'), false)
+})
+
+test('同一成员期并发已读，较早请求的失权结果不能被更新的请求吞掉', async (t) => {
+  const marks = [Promise.withResolvers(), Promise.withResolvers()]
+  const { room, reads } = await fixture(t, 'event', [message(1, '一', 'peer'), message(2, '二', 'peer')], {
+    onRead: ({ through }) => marks[through - 1].promise,
+  })
+  room.draft.value = '旧会话'
+  room.markVisible(1)
+  room.markVisible(2)
+  assert.deepEqual(reads, [1, 2])
+  marks[0].reject(Object.assign(new Error('旧成员期'), { status: 409 }))
+  await tick()
+  assert.match(room.denied.value, /入群状态/)
+  assert.equal(room.messages.value.length, 0)
+  assert.equal(room.draft.value, '')
+  marks[1].resolve({ read: true })
+  await tick()
+  assert.equal(room.messages.value.length, 0)
+})

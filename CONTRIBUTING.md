@@ -44,6 +44,10 @@ npm start
 4. **退出。** 阿川退出活动，再报名，检查先前的群记录和未发送草稿都没有恢复。付费活动在申请退出等待核款或退款时就会失去群权限，名额仍按收退款流程处理。
 5. **私聊。** 从「消息 → 发起私聊」搜索另一位成员，或在名片点「发私聊」。双方用虚构微信号测试交换。对方同意前看不到号码。确认后双方可查看、复制。任一方停止共享，另一端打开的号码应消失。已复制到设备的内容无法收回。
 
+验证引用和提醒时，先让阿川在「消息」里置顶活动群、打开免打扰并离开群聊页面。林沐先发普通消息，再引用一条群消息并在「群成员」中 @ 阿川。确认群里显示两条新消息，总提醒只增加一条。阿川点开引用应能找到原消息。退群再加入后，旧引用、草稿和置顶设置都应清空。
+
+验证草稿时，发起一次新的私聊，输入文字后返回列表。重新打开应恢复文字，另一位成员不应收到任何消息。共享版的自动化用例还覆盖了发送失败、断网重试和通知连点。
+
 ## 从功能找到源码
 
 | 入口 | 主要文件 | 修改时要注意 |
@@ -54,7 +58,7 @@ npm start
 | 成员马甲 | `src/components/BadgeEditor.vue`、`src/components/MemberName.vue`、`src/lib/memberBadges.ts`、`server/member-badges.mjs` | 只有管理员可给在册普通成员设置马甲。马甲只影响展示和搜索，权限取决于账号角色 |
 | 活动编辑与下架 | `src/pages/write.vue`、`src/components/AdminEvents.vue`、`server/event-management.mjs`、`server/event-access.mjs` | 发起人编辑，管理员下架或恢复。同步检查报名版本、费用锁、图片权限以及群聊和结算 |
 | 现场入驻与登录 | `src/components/Gate.vue`、`AdmissionDesk.vue`、`src/pages/access.vue`、`src/lib/identity.ts`、`server/identity.mjs`、`cloud/wechat-login.mjs` | 现场入驻码、申请审核、微信绑定和电脑登录，详见[身份指南](docs/identity.md) |
-| 成员与消息 | `src/components/Inbox.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
+| 成员与消息 | `src/components/Inbox.vue`、`ConversationList.vue`、`ChatPicker.vue`、`ProfileCard.vue` | 私聊对象、筛选和未读总数 |
 | 会话与交换 | `src/room/chat.vue`、`src/lib/useChat.ts`、`src/components/WechatExchange.vue` | 翻页、草稿隔离、撤回时清屏 |
 | 话题与动态 | `src/components/PostFeedTools.vue`、`src/pages/write.vue`、`server/topic-engagement.mjs` | [关注、反馈和采纳](docs/topics-media.md)、本机草稿、重复提交 |
 | 视频和讨论表情 | `src/lib/postMedia.ts`、`src/lib/stickers.ts`、`server/video.mjs` | 粘贴、视频分段读取、旧版本查看评论 |
@@ -73,7 +77,7 @@ npm start
 | --- | --- |
 | 基础检查 | `npm run check`、`npm test` |
 | 社区身份 | `node --test tests/identity-*.test.mjs` 检查票据、权限和弱网重试。完成下方构建后运行 `npm run test:identity`，用临时数据测试两端和二维码 |
-| 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs tests/chat-delivery.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
+| 聊天与举报 | `node --test tests/chat.test.mjs tests/chat-safety.test.mjs tests/chat-echo.test.mjs tests/chat-outbox.test.mjs tests/chat-delivery.test.mjs tests/chat-upgrade.test.mjs`。共享版构建后运行 `npm run test:chat` 和 `npm run test:stickers` |
 | [独立测试社区](docs/trial-access.md) | 构建共享网页和微信小程序后，运行下方两项独立测试。测试会在本机生成临时凭据，无需配置线上审核账号。 |
 | 账号与隐私 | `node --test tests/account-closure.test.mjs tests/policy-consent.test.mjs`。共享版构建后运行 `npm run test:prelaunch` |
 | 社区话题 | `node --test tests/topics.test.mjs` 检查进度、置顶和权限。先运行 `npm run build:web` 和下方双端构建，再运行 `npm run test:topics` |

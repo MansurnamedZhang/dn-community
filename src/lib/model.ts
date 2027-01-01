@@ -241,6 +241,10 @@ export interface ChatReport {
   messageId: number
 }
 export interface ChatSummary {
+  pinned?: boolean
+  muted?: boolean
+  mentions?: number
+  firstUnreadId?: number
   removedIds?: number[]
   kind: ChatKind
   targetId: string
@@ -255,6 +259,8 @@ export interface ChatSummary {
   memberCount: number
 }
 export interface ChatMessage {
+  reply?: { id: number; senderId: string; body: string }
+  mentionId?: string
   removed?: boolean
   // Explicit opt-in, returned to the sender only for outbox reconciliation.
   clientId?: string
@@ -269,6 +275,7 @@ export interface ChatExchange {
   status: 'incoming' | 'outgoing' | 'accepted'
 }
 export interface ChatPage {
+  firstUnreadId?: number
   matchedIds?: string[]
   messages: ChatMessage[]
   joinVersion: number
@@ -283,7 +290,22 @@ export interface ChatCommand {
   echo?: boolean
   pendingIds?: string[]
   targetId: string
-  op: 'list' | 'send' | 'read' | 'request' | 'accept' | 'decline' | 'withdraw' | 'reveal'
+  context?: boolean
+  op:
+    | 'list'
+    | 'send'
+    | 'sendContext'
+    | 'read'
+    | 'prefs'
+    | 'request'
+    | 'accept'
+    | 'decline'
+    | 'withdraw'
+    | 'reveal'
+  pinned?: boolean
+  muted?: boolean
+  replyTo?: number
+  mentionId?: string
   before?: number
   after?: number
   through?: number

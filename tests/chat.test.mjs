@@ -512,3 +512,25 @@ test('停用任一方后恢复资格，待同意和已同意的微信交换均�
     assert.equal((await guest.list(toHost)).messages.at(-1).body, '本次微信交换已结束')
   }
 })
+
+test('单击通知只读本人的这一条，重复操作幂等，不影响其他通知、聊天和其他账号', async (t) => {
+  const { host, guest } = await start(t)
+  const { entryId } = await host.act('create', event())
+  await guest.act('comment', { entryId, body: '可以带小狗吗？' })
+  await guest.send(toHost, '下午见', 'notice-test-01')
+  const pending = (await host.state()).notices.filter((n) => !n.read)
+  assert.ok(pending.length >= 2)
+  const noticeId = pending.find((n) => n.entryId === entryId).id
+  await guest.act('readNotice', { noticeId })
+  await host.act('readNotice', { noticeId: '' }, 400)
+  assert.equal((await host.state()).notices.filter((n) => !n.read).length, pending.length)
+  for (let i = 0; i < 2; i++) {
+    const { state } = await host.act('readNotice', { noticeId })
+    assert.ok(state.notices.find((n) => n.id === noticeId).read)
+    assert.equal(state.notices.filter((n) => !n.read).length, pending.length - 1)
+    assert.equal(summary(state, toGuest).unread, 1)
+  }
+  const { state } = await host.act('read')
+  assert.ok(state.notices.every((n) => n.read))
+  assert.equal(summary(state, toGuest).unread, 1)
+})

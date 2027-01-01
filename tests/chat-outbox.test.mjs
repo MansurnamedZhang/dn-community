@@ -33,6 +33,7 @@ function fixture(t) {
     state,
     phase: vue.ref('ready'),
     chatSession: () => epoch,
+    trackPendingDirect: t.mock.fn(),
     refresh: t.mock.fn(),
     toast: t.mock.fn(),
     chatRequest(input) {

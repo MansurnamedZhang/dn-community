@@ -98,6 +98,16 @@
 - 仅私聊可用 `request` 提交自己的 `wechat`。从 `list` 的 `exchange` 读取 `requestId` 和 `status`（`outgoing`、`incoming` 或 `accepted`）。后续操作都要带当前 `requestId`。接收方可用 `accept` 提交自己的 `wechat` 或用 `decline` 拒绝，发起方可用 `withdraw` 撤回请求。
 - 双方同意后，各自用 `reveal` 单独获取对方的 `{wechat}`。任一方可用 `withdraw` 停止共享，旧请求随即失效。交换时提交的微信号不写入会话摘要或系统消息。
 
+### 0.9.0 会话设置、引用和提醒
+
+- 首次 `list` 可传 `context: true`。`firstUnreadId` 在同一事务中计算，可能在更早的历史页。没有未读时返回 0。会话摘要只在非零时附带 `firstUnreadId` 和未读提醒数 `mentions`。
+- `sendContext` 沿用 `send` 的正文、回执和去重规则，另传 `replyTo`（当前会话的可见消息序号）和 `mentionId`（要提醒的群成员 ID）中的至少一个。客户端只发送引用序号，服务端按阅读者的入群边界和移除状态补全单层 `reply`。系统消息不可引用。提醒对象必须仍在群内、非本人，且双方没有拉黑关系。
+- 重试保持 `clientId`、正文、引用序号和提醒对象一致。旧服务拒绝 `sendContext`，避免只发送正文。引用或提醒失效时返回 422，客户端让成员重新编辑和确认。
+- `prefs` 至少传一个布尔字段 `pinned` 或 `muted`。响应的 `chat` 包含两个开关，只影响本人。静音不改变 `unread`，汇总提醒只加 `mentions`。群内的 `prefs` 和 `read` 应带当前 `joinVersion`，成员期不匹配返回 409。退群重入后不继承原偏好。
+- 单条通知已读提交 `{type:'readNotice',noticeId}`，全部已读提交 `{type:'read'}`。两者均只更新本人通知，不改变聊天已读位置。
+
+先更新服务端，再更新客户端。初始化会按需新建 `chat_preferences` 和 `chat_message_context`，旧消息无需回填。前端回退时保留这两张表和新版账号注销清理逻辑。
+
 ### 聊天中的分享卡片
 
 分享复用 `send`。消息正文第一行为 `【活动分享】`、`【话题分享】`、`【动态分享】` 或 `【小橱窗分享】`，第二行为对应的[内容链接](shared.md#内容分享)。群聊沿用 `joinVersion`，同一次发送重试时复用 `clientId`。旧客户端仍可读取文本。

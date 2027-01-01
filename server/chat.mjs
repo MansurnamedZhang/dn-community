@@ -33,6 +33,21 @@ export const chatSchema = `
     joinVersion INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(roomId,userId)
   );
+  CREATE TABLE IF NOT EXISTS chat_preferences (
+    roomId INTEGER NOT NULL, userId TEXT NOT NULL, joinVersion INTEGER NOT NULL,
+    pinned INTEGER NOT NULL, muted INTEGER NOT NULL,
+    PRIMARY KEY(roomId,userId),
+    FOREIGN KEY(roomId,userId) REFERENCES chat_readers(roomId,userId) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS chat_message_context (
+    roomId INTEGER NOT NULL, messageId INTEGER NOT NULL,
+    replyTo INTEGER, mentionId TEXT REFERENCES members ON DELETE SET NULL,
+    PRIMARY KEY(roomId,messageId),
+    FOREIGN KEY(roomId,messageId) REFERENCES chat_messages(roomId,id) ON DELETE CASCADE,
+    FOREIGN KEY(roomId,replyTo) REFERENCES chat_messages(roomId,id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS chat_replies ON chat_message_context(roomId,replyTo);
+  CREATE INDEX IF NOT EXISTS chat_mentions ON chat_message_context(mentionId) WHERE mentionId IS NOT NULL;
   CREATE TABLE IF NOT EXISTS chat_exchanges (
     roomId INTEGER PRIMARY KEY REFERENCES chat_rooms ON DELETE CASCADE,
     requestId TEXT NOT NULL UNIQUE, requester TEXT NOT NULL REFERENCES members,
@@ -138,6 +153,9 @@ export function membershipChanged(sql, userId, active) {
   )
 }
 
+const notRemoved = `NOT EXISTS (
+  SELECT 1 FROM chat_removed h WHERE h.roomId=u.roomId AND h.messageId=u.id)`
+
 export function chatSummaries(sql, userId) {
   // No phone numbers or exchange payloads are joined into the community snapshot.
   // Each query starts from the exact viewer's membership, including for admins.
@@ -154,25 +172,47 @@ export function chatSummaries(sql, userId) {
       (SELECT json_group_array(h.messageId) FROM chat_removed h WHERE h.roomId=r.id
         AND h.messageId>coalesce(c.since,0)) AS removedIds,
       coalesce(substr(m.body,1,72),'') AS preview,
-      (SELECT COUNT(*) FROM chat_messages u WHERE u.roomId=r.id AND
-       u.id>coalesce(c.readThrough,0) AND u.senderId<>a.userId
-       AND NOT EXISTS (SELECT 1 FROM chat_removed h WHERE h.roomId=r.id AND h.messageId=u.id)) AS unread,
+      p.pinned,p.muted,
+      (SELECT json_array(COUNT(*),MIN(u.id),COUNT(x.mentionId)) FROM chat_messages u
+       LEFT JOIN chat_message_context x ON x.roomId=u.roomId AND x.messageId=u.id AND x.mentionId=a.userId
+       WHERE u.roomId=r.id AND u.id>max(coalesce(c.readThrough,0),coalesce(c.since,0))
+       AND u.senderId<>a.userId AND ${notRemoved}) AS unreadStats,
       CASE WHEN r.entryId IS NULL THEN 2 ELSE
         (SELECT COUNT(*) FROM chat_audience v WHERE v.roomId=r.id) END AS memberCount
     FROM chat_audience a JOIN chat_rooms r ON r.id=a.roomId
     LEFT JOIN entries e ON e.id=r.entryId
     LEFT JOIN chat_readers c ON c.roomId=r.id AND c.userId=a.userId
+    LEFT JOIN chat_preferences p ON p.roomId=c.roomId AND p.userId=c.userId AND p.joinVersion=c.joinVersion
     LEFT JOIN chat_messages m ON m.roomId=r.id AND m.id=r.lastId AND m.id>coalesce(c.since,0)
     LEFT JOIN chat_removed d ON d.roomId=r.id AND d.messageId=m.id
     WHERE a.userId=? AND (r.entryId IS NOT NULL OR r.lastId>0)
-    ORDER BY updatedAt DESC, r.id DESC`,
+    ORDER BY coalesce(p.pinned,0) DESC, updatedAt DESC, r.id DESC`,
     userId,
   )
   for (const row of summaries) {
+    const [unread, firstUnreadId, mentions] = JSON.parse(row.unreadStats)
+    delete row.unreadStats
+    row.unread = unread
+    if (firstUnreadId) row.firstUnreadId = firstUnreadId
+    if (mentions) row.mentions = mentions
+    for (const key of ['pinned', 'muted']) {
+      if (row[key]) row[key] = true
+      else delete row[key]
+    }
     if (row.removedIds === '[]') delete row.removedIds
     else row.removedIds = JSON.parse(row.removedIds)
   }
   return summaries
+}
+
+function blocked(sql, a, b) {
+  return sql.get(
+    'SELECT 1 FROM chat_blocks WHERE (blockerId=? AND blockedId=?) OR (blockerId=? AND blockedId=?)',
+    a,
+    b,
+    b,
+    a,
+  )
 }
 
 function locate(sql, me, kind, target, create) {
@@ -184,17 +224,7 @@ function locate(sql, me, kind, target, create) {
   check(kind === 'direct', '无效的会话类型')
   check(target !== me.id, '不能给自己发私聊')
   check(sql.get('SELECT 1 FROM members WHERE id=? AND active=1', target), '对方不在社区，暂时无法私聊', 403)
-  check(
-    !sql.get(
-      'SELECT 1 FROM chat_blocks WHERE (blockerId=? AND blockedId=?) OR (blockerId=? AND blockedId=?)',
-      me.id,
-      target,
-      target,
-      me.id,
-    ),
-    '当前无法私聊',
-    403,
-  )
+  check(!blocked(sql, me.id, target), '当前无法私聊', 403)
   const ids = [me.id, target].sort()
   if (create) sql.run('INSERT OR IGNORE INTO chat_rooms(firstUser,secondUser) VALUES(?,?)', ...ids)
   return sql.get('SELECT * FROM chat_rooms WHERE firstUser=? AND secondUser=?', ...ids)
@@ -332,15 +362,30 @@ export function safetyAction(sql, me, input, notify, now) {
   return resolveChatReport(sql, me, input, notify, admins)
 }
 
+// Resolve just one level, relative to the viewer's membership (not the page
+// cursor). Never store or trust a copy of the quoted text.
+const visibleOriginal = `o.type='text' AND o.id>? AND NOT EXISTS (
+  SELECT 1 FROM chat_removed h WHERE h.roomId=o.roomId AND h.messageId=o.id)`
+
 // Match the original sender before anonymizing removed rows. Only that
 // sender can reconcile a queued message with its server-side placeholder.
 const selectMessage = `SELECT m.id,CASE WHEN d.messageId IS NULL THEN m.senderId ELSE '' END AS senderId,
   CASE WHEN d.messageId IS NULL THEN m.body ELSE '该消息已移除' END AS body,
   m.createdAt,m.type,d.messageId IS NOT NULL AS removed,
-  CASE WHEN m.senderId=? AND m.type='text' THEN m.clientId END AS clientId
-  FROM chat_messages m LEFT JOIN chat_removed d ON d.roomId=m.roomId AND d.messageId=m.id`
+  CASE WHEN m.senderId=? AND m.type='text' THEN m.clientId END AS clientId,
+  x.replyTo,x.mentionId,o.senderId AS replySenderId,o.body AS replyBody
+  FROM chat_messages m LEFT JOIN chat_removed d ON d.roomId=m.roomId AND d.messageId=m.id
+  LEFT JOIN chat_message_context x ON x.roomId=m.roomId AND x.messageId=m.id
+  LEFT JOIN chat_messages o ON o.roomId=m.roomId AND o.id=x.replyTo AND d.messageId IS NULL
+    AND ${visibleOriginal}`
 
 function formatMessage(message) {
+  if (message.replySenderId != null)
+    message.reply = { id: message.replyTo, senderId: message.replySenderId, body: message.replyBody }
+  delete message.replyTo
+  delete message.replySenderId
+  delete message.replyBody
+  if (message.removed || message.mentionId == null) delete message.mentionId
   if (message.removed) message.removed = true
   else delete message.removed
   if (message.clientId == null) delete message.clientId
@@ -385,6 +430,7 @@ function list(sql, room, me, reader, input, memberIds, exchange) {
         `${selectMessage}
         WHERE m.roomId=? AND m.id>? AND m.id<? ORDER BY m.id ${forward ? 'ASC' : 'DESC'} LIMIT 31`,
         input.echo === true ? me.id : null,
+        since,
         room.id,
         Math.max(since, after ?? 0),
         before ?? Number.MAX_SAFE_INTEGER,
@@ -401,6 +447,22 @@ function list(sql, room, me, reader, input, memberIds, exchange) {
     since,
     joinVersion: reader?.joinVersion ?? 0,
     lastId: room?.lastId ?? 0,
+  }
+  // Capture the unread boundary in the same transaction as the first page.
+  // It can precede every message in this page, even when they are all mine.
+  if (input.context === true && before === undefined && after === undefined) {
+    const through = Math.max(since, reader?.readThrough ?? 0)
+    const first =
+      room &&
+      room.lastId > through &&
+      sql.get(
+        `SELECT u.id FROM chat_messages u WHERE u.roomId=? AND u.id>? AND u.senderId<>?
+       AND ${notRemoved} ORDER BY u.id LIMIT 1`,
+        room.id,
+        through,
+        me.id,
+      )
+    chat.firstUnreadId = first?.id ?? 0
   }
   if (input.echo === true && input.pendingIds !== undefined)
     chat.matchedIds = matchedIds(sql, room, me, since, input.pendingIds)
@@ -449,17 +511,106 @@ function exchangeAction(sql, room, me, input, exchange) {
   return exchange.accepted ? '已停止共享微信号' : mine ? '撤回了微信交换请求' : '婉拒了微信交换请求'
 }
 
+function setPreferences(sql, room, me, reader, input) {
+  check(room.entryId || room.lastId > 0, '会话不存在', 404)
+  const { pinned, muted } = input
+  check(
+    (pinned !== undefined || muted !== undefined) &&
+      (pinned === undefined || typeof pinned === 'boolean') &&
+      (muted === undefined || typeof muted === 'boolean'),
+    '无效的会话设置',
+  )
+  const chat = { pinned: pinned ?? !!reader?.pinned, muted: muted ?? !!reader?.muted }
+  // A legacy member may not have a read cursor yet. Never advance it here.
+  if (!reader) sql.run('INSERT INTO chat_readers(roomId,userId) VALUES(?,?)', room.id, me.id)
+  sql.run(
+    `INSERT INTO chat_preferences(roomId,userId,joinVersion,pinned,muted) VALUES(?,?,?,?,?)
+     ON CONFLICT(roomId,userId) DO UPDATE SET
+       joinVersion=excluded.joinVersion,pinned=excluded.pinned,muted=excluded.muted`,
+    room.id,
+    me.id,
+    reader?.joinVersion ?? 0,
+    Number(chat.pinned),
+    Number(chat.muted),
+  )
+  return { chat, recipients: [me.id] }
+}
+
+function send(sql, room, me, since, memberIds, input) {
+  const body = text(input.body, '消息', 1000)
+  const clientId = text(input.clientId, '消息标识', 80)
+  check(clientId === input.clientId && clientIdPattern.test(clientId), '无效的消息标识')
+  const { replyTo, mentionId } = input
+  if (input.op === 'sendContext')
+    check(replyTo !== undefined || mentionId !== undefined, '请选择引用消息或提醒成员')
+  if (replyTo !== undefined) check(Number.isSafeInteger(replyTo) && replyTo > 0, '引用的消息已不可用', 422)
+  if (mentionId !== undefined) check(typeof mentionId === 'string', '无法提醒该成员', 422)
+  // Match the committed identifiers before checking their current availability.
+  // Removal of a quoted message or a member leaving must not cause a resend.
+  const existing = sql.get(
+    `${selectMessage} WHERE m.roomId=? AND m.senderId=? AND m.clientId=?`,
+    me.id,
+    since,
+    room.id,
+    me.id,
+    clientId,
+  )
+  if (existing) {
+    check(
+      existing.id > since &&
+        existing.body === body &&
+        existing.replyTo === (replyTo ?? null) &&
+        existing.mentionId === (mentionId ?? null),
+      '消息标识已使用，请重新发送',
+      409,
+    )
+    return { chat: receipt(formatMessage(existing), input.echo) }
+  }
+  let reply
+  if (replyTo !== undefined) {
+    reply = sql.get(
+      `SELECT o.id,o.senderId,o.body FROM chat_messages o
+       WHERE o.roomId=? AND o.id=? AND ${visibleOriginal}`,
+      room.id,
+      replyTo,
+      since,
+    )
+    check(reply, '引用的消息已不可用', 422)
+  }
+  if (mentionId !== undefined)
+    check(
+      room.entryId && mentionId !== me.id && memberIds.includes(mentionId) && !blocked(sql, me.id, mentionId),
+      '无法提醒该成员',
+      422,
+    )
+  const message = appendMessage(sql, room, me.id, body, clientId)
+  if (reply || mentionId) {
+    sql.run(
+      'INSERT INTO chat_message_context(roomId,messageId,replyTo,mentionId) VALUES(?,?,?,?)',
+      room.id,
+      message.id,
+      replyTo ?? null,
+      mentionId ?? null,
+    )
+    if (reply) message.reply = { ...reply }
+    if (mentionId) message.mentionId = mentionId
+  }
+  return { chat: receipt(message, input.echo), recipients: memberIds }
+}
+
 // The HTTP caller owns the transaction and strips recipients from the response.
 export function chatRequest(sql, authorization, input) {
   const { me } = currentSession(sql, authorization)
   check(me.active, '成员资格已停用', 403)
-  const { op, kind } = input
+  const { kind } = input
+  // Older servers reject this operation instead of silently dropping context.
+  const op = input.op === 'sendContext' ? 'send' : input.op
   const target = text(input.targetId, '会话对象', 80)
   check(
-    ['list', 'send', 'read', 'request', 'accept', 'decline', 'withdraw', 'reveal'].includes(op),
+    ['list', 'send', 'read', 'prefs', 'request', 'accept', 'decline', 'withdraw', 'reveal'].includes(op),
     '不支持的聊天操作',
   )
-  check(kind === 'direct' || ['list', 'send', 'read'].includes(op), '只能在私聊中交换微信', 403)
+  check(kind === 'direct' || ['list', 'send', 'read', 'prefs'].includes(op), '只能在私聊中交换微信', 403)
   const room = locate(sql, me, kind, target, op === 'send' || op === 'request')
   const memberIds = room
     ? sql.all('SELECT userId FROM chat_audience WHERE roomId=?', room.id).map((x) => x.userId)
@@ -468,7 +619,9 @@ export function chatRequest(sql, authorization, input) {
   const reader =
     room &&
     sql.get(
-      'SELECT since,readThrough,joinVersion FROM chat_readers WHERE roomId=? AND userId=?',
+      `SELECT c.since,c.readThrough,c.joinVersion,p.pinned,p.muted FROM chat_readers c
+       LEFT JOIN chat_preferences p ON p.roomId=c.roomId AND p.userId=c.userId AND p.joinVersion=c.joinVersion
+       WHERE c.roomId=? AND c.userId=?`,
       room.id,
       me.id,
     )
@@ -477,6 +630,12 @@ export function chatRequest(sql, authorization, input) {
     room && kind === 'direct' && sql.get('SELECT * FROM chat_exchanges WHERE roomId=?', room.id)
   if (op === 'list') return list(sql, room, me, reader, input, memberIds, exchange)
   check(room, '会话不存在', 404)
+  // Older clients omit joinVersion. Updated clients bind delayed writes to
+  // the membership that was active when the conversation was opened.
+  if (kind === 'event' && input.joinVersion !== undefined)
+    check(input.joinVersion === (reader?.joinVersion ?? 0), '入群状态已更新，请刷新会话', 409)
+  if (op === 'prefs') return setPreferences(sql, room, me, reader, input)
+  if (op === 'send') return send(sql, room, me, since, memberIds, input)
   if (op === 'read') {
     const { through } = input
     check(Number.isSafeInteger(through) && through >= 0 && through <= room.lastId, '无效的已读位置')
@@ -494,28 +653,7 @@ export function chatRequest(sql, authorization, input) {
     check(exchange?.accepted && exchange.requestId === input.requestId, '双方同意后才能查看微信号', 403)
     return { chat: { wechat: me.id === exchange.requester ? exchange.accepted : exchange.offered } }
   }
-  let clientId = null,
-    body
-  if (op === 'send') {
-    // For older clients the field is absent. Updated clients bind a delayed
-    // send to the membership that was active when the composer was opened.
-    if (kind === 'event' && input.joinVersion !== undefined)
-      check(input.joinVersion === (reader?.joinVersion ?? 0), '入群状态已更新，请重新发送', 409)
-    body = text(input.body, '消息', 1000)
-    clientId = text(input.clientId, '消息标识', 80)
-    check(clientId === input.clientId && clientIdPattern.test(clientId), '无效的消息标识')
-    const existing = sql.get(
-      `${selectMessage} WHERE m.roomId=? AND m.senderId=? AND m.clientId=?`,
-      me.id,
-      room.id,
-      me.id,
-      clientId,
-    )
-    if (existing) {
-      check(existing.id > since && existing.body === body, '消息标识已使用，请重新发送', 409)
-      return { chat: receipt(formatMessage(existing), input.echo) }
-    }
-  } else body = exchangeAction(sql, room, me, input, exchange)
-  const message = appendMessage(sql, room, me.id, body, clientId)
+  const body = exchangeAction(sql, room, me, input, exchange)
+  const message = appendMessage(sql, room, me.id, body)
   return { chat: receipt(message, input.echo), recipients: memberIds }
 }

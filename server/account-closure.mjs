@@ -74,6 +74,12 @@ function clearChats(sql, id) {
   sql.run('DELETE FROM chat_rooms WHERE firstUser=? OR secondUser=?', id, id)
   sql.run('DELETE FROM chat_blocks WHERE blockerId=? OR blockedId=?', id, id)
   sql.run('DELETE FROM chat_readers WHERE userId=?', id)
+  sql.run('UPDATE chat_message_context SET mentionId=NULL WHERE mentionId=?', id)
+  sql.run(
+    `DELETE FROM chat_message_context WHERE
+     (roomId,messageId) IN (SELECT roomId,id FROM chat_messages WHERE senderId=?)`,
+    id,
+  )
   sql.run(
     `DELETE FROM chat_reports WHERE reporterId=? OR
      (roomId,messageId) IN (SELECT roomId,id FROM chat_messages WHERE senderId=?)`,

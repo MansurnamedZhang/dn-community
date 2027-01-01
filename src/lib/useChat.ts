@@ -1,14 +1,28 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { onLoad, onShow, onHide } from '@dcloudio/uni-app'
 import type { ChatExchange, ChatKind, ChatMessage } from './model'
-import { chatRequest, chatSession, isShared, member, phase, refresh, state, toast } from './store'
+import {
+  chatDraft,
+  chatRequest,
+  chatSession,
+  isShared,
+  member,
+  phase,
+  refresh,
+  saveChatDraft,
+  state,
+  toast,
+} from './store'
 
 import { roomOutbox, type ChatRow } from './chatOutbox'
 
 export function useChat() {
   const kind = ref<ChatKind>('direct')
   const targetId = ref('')
-  const active = ref(false)
+  // A hide/show pair can be batched into one Vue tick. The next visit must
+  // still trigger enter() after the previous history was cleared.
+  let visit = 0
+  const active = ref(0)
   const summary = computed(() =>
     state.chats.find((c) => c.kind === kind.value && c.targetId === targetId.value),
   )
@@ -32,6 +46,10 @@ export function useChat() {
     return [item.authorId, ...item.attendees].filter((id) => activeIds.has(id)).join(',')
   })
   const history = ref<ChatMessage[]>([])
+  const reply = ref<ChatMessage>()
+  const mentionId = ref('')
+  // Freeze the divider on entry. The read receipt must not make it vanish.
+  const firstUnreadId = ref(0)
   const outbox = shallowRef<ReturnType<typeof roomOutbox>>()
   let detach: (() => void) | undefined
   const legacyList = ref(false)
@@ -80,7 +98,10 @@ export function useChat() {
     }
     return rows
   })
-  const removed = computed(() => new Set(summary.value?.removedIds))
+  // Either a page or a snapshot may be first to deliver a removal. Once
+  // observed in this room it takes precedence over any in-flight response.
+  const pageRemovals = ref(new Set<number>())
+  const removed = computed(() => new Set([...pageRemovals.value, ...(summary.value?.removedIds ?? [])]))
   const unavailable = computed(
     () =>
       kind.value === 'direct' &&
@@ -89,15 +110,39 @@ export function useChat() {
   // A page can arrive after a newer snapshot, including while paging backwards.
   // Redact in the retained history as well as the current viewport.
   function redact(rows: ChatMessage[]) {
+    for (const row of rows) if (row.removed) pageRemovals.value.add(row.id)
     const ids = removed.value
     if (!ids.size) return rows
-    return rows.map((row) =>
-      ids.has(row.id) && !row.removed ? { ...row, removed: true, senderId: '', body: '该消息已移除' } : row,
-    )
+    return rows.map((row) => {
+      if (ids.has(row.id))
+        return {
+          ...row,
+          removed: true,
+          senderId: '',
+          body: '该消息已移除',
+          reply: undefined,
+          mentionId: undefined,
+        }
+      return row.reply && ids.has(row.reply.id) ? { ...row, reply: undefined } : row
+    })
   }
   watch(removed, (ids, previous) => {
-    if (history.value.some((row) => !row.removed && removed.value.has(row.id)))
+    if (!ids.size) return
+    if (
+      history.value.some((row) => (!row.removed && ids.has(row.id)) || (row.reply && ids.has(row.reply.id)))
+    )
       history.value = redact(history.value)
+    if (reply.value && ids.has(reply.value.id)) {
+      reply.value = undefined
+      if (active.value) toast('引用的消息已移除')
+    } else if (reply.value?.reply && ids.has(reply.value.reply.id)) {
+      reply.value = { ...reply.value, reply: undefined }
+    }
+    if (ids.has(firstUnreadId.value)) {
+      const next = summary.value?.firstUnreadId ?? 0
+      firstUnreadId.value = ids.has(next) ? 0 : next
+    }
+    outbox.value?.redactQuotes(ids)
     // Removals do not advance the server's lastId. Resolve outstanding
     // receipts even if a moderated message is outside the current page.
     if (outbox.value?.rows.value.length && [...ids].some((id) => !previous.has(id))) {
@@ -114,6 +159,10 @@ export function useChat() {
     error = ref(''),
     denied = ref('')
   const target = () => ({ kind: kind.value, targetId: targetId.value })
+  const currentRoom = () => ({
+    ...target(),
+    ...(kind.value === 'event' && { joinVersion: summary.value?.joinVersion }),
+  })
   const last = () => history.value[history.value.length - 1]?.id ?? 0
   const serverTail = computed(last)
   let visiblePage = 0
@@ -179,6 +228,10 @@ export function useChat() {
     loading.value = loadingMore.value = hasMore.value = false
     recipients.value = []
     history.value = []
+    firstUnreadId.value = 0
+    pageRemovals.value.clear()
+    reply.value = undefined
+    mentionId.value = ''
     exchange.value = undefined
     if (resetDraft) {
       draft.value = ''
@@ -190,6 +243,7 @@ export function useChat() {
     const { status, message } = reason as { status?: number; message?: string }
     if (status === 401 || status === 403 || status === 404) {
       outbox.value?.close()
+      saveChatDraft(currentRoom(), '')
       clearPage(true)
       denied.value = message || '当前无法进入此会话'
       void refresh(true)
@@ -210,7 +264,7 @@ export function useChat() {
           ...target(),
           op: 'list',
           echo: true,
-          ...(!initial && { after }),
+          ...(initial ? { context: true } : { after }),
           ...((initial || pendingIds?.length) && { pendingIds }),
         })
         if (!current(generation)) return
@@ -222,22 +276,30 @@ export function useChat() {
         clearTimeout(retryList)
         loadedSince = item.since
         if (initial || pendingIds?.length) legacyList.value = !Array.isArray(item.matchedIds)
-        if (legacyList.value) outbox.value?.noteLegacyMessages(item.messages)
+        // A send receipt may already have appended a row in this page.
+        // A later removal is authoritative even for a duplicate sequence.
+        const incoming = redact(item.messages)
+        if (legacyList.value) outbox.value?.noteLegacyMessages(incoming)
         if (initial) {
-          history.value = redact(item.messages)
+          firstUnreadId.value = item.firstUnreadId ?? summary.value?.firstUnreadId ?? 0
+          history.value = incoming
           hasMore.value = item.hasMore
           outbox.value?.anchorDetachedFailures(last())
           initialized.value = true
         } else if (item.messages.length) {
           // A direct send receipt may already have advanced the contiguous tail.
           const through = last()
-          const fresh = item.messages.filter((message) => message.id > through)
-          if (fresh.length) history.value = history.value.concat(redact(fresh))
+          const fresh = incoming.filter((message) => message.id > through)
+          if (fresh.length) history.value = history.value.concat(fresh)
         }
         outbox.value?.reconcile(item.messages, initial || !item.hasMore ? item.matchedIds : undefined)
         if (!recheckOutbox && (initial || !item.hasMore)) verifying.value = false
         if (roster === rosterKey.value) {
           recipients.value = item.memberIds
+          if (mentionId.value && !item.memberIds.includes(mentionId.value)) {
+            mentionId.value = ''
+            toast('被提醒的成员已离群')
+          }
           rosterLoaded = roster
         }
         if (item.lastId >= (summary.value?.exchangeVersion ?? 0)) {
@@ -338,6 +400,7 @@ export function useChat() {
     if (!mayRead.value || denied.value) return
     const box = outbox.value
     if (!box) return
+    if (message?.removed && message.id === id) pageRemovals.value.add(id)
     if (initialized.value && message && message.id === id && id === (last() || loadedSince) + 1) {
       history.value.push(...redact([message]))
       box.reconcile([message])
@@ -356,8 +419,32 @@ export function useChat() {
       toast('每条消息最多 1000 字')
       return false
     }
-    if (!outbox.value?.enqueue(body)) return false
-    if (stickerCode === undefined) draft.value = ''
+    const quote = reply.value
+    if (quote && (quote.id <= 0 || quote.removed || quote.type !== 'text' || removed.value.has(quote.id))) {
+      reply.value = undefined
+      toast('原消息已不可引用，请确认后重发')
+      return false
+    }
+    const mention = mentionId.value
+    if (
+      mention &&
+      (kind.value !== 'event' ||
+        mention === state.me.id ||
+        !recipients.value.includes(mention) ||
+        state.unavailableDirectIds.includes(mention) ||
+        state.blockedIds.includes(mention))
+    ) {
+      mentionId.value = ''
+      toast('当前无法提醒该成员，请确认后重发')
+      return false
+    }
+    if (!outbox.value?.enqueue(body, quote, mention)) return false
+    reply.value = undefined
+    mentionId.value = ''
+    if (stickerCode === undefined) {
+      draft.value = ''
+      saveChatDraft(currentRoom(), '')
+    }
     return true
   }
 
@@ -365,7 +452,22 @@ export function useChat() {
     if (pendingChecks.value.some((job) => job.id === id && job.removed)) return false
     if (verifying.value && outbox.value?.rows.value.some((job) => job.id === id && job.uncertain))
       return false
-    return !!(mayRead.value && !denied.value && outbox.value?.retry(id))
+    const box = outbox.value
+    if (!mayRead.value || denied.value || !box?.valid()) return false
+    const job = box.rows.value.find((item) => item.id === id)
+    if (job?.invalidContext) {
+      // A stale reference cannot be retried or silently downgraded. Let the
+      // sender review the text, without overwriting another draft.
+      if (draft.value || reply.value || mentionId.value) {
+        toast('请先处理输入框中的草稿')
+        return false
+      }
+      draft.value = job.body
+      box.dismiss(id)
+      toast('引用或提醒已失效，请确认内容后再发送')
+      return true
+    }
+    return box.retry(id)
   }
   function dismissCheck(id: number) {
     if (pendingChecks.value.some((job) => job.id === id)) outbox.value?.dismiss(id)
@@ -391,13 +493,17 @@ export function useChat() {
     const gen = visiblePage
     clearTimeout(retryRead)
     pendingRead = through
-    void chatRequest({ ...target(), op: 'read', through, echo: true })
+    void chatRequest({ ...currentRoom(), op: 'read', through, echo: true })
       .then(() => {
         if (current(gen)) acknowledged = Math.max(acknowledged, through)
       })
       .catch((reason) => {
-        if (!current(gen) || pendingRead !== through) return
+        if (!current(gen)) return
+        // Losing this membership invalidates every read in the same visit.
+        if (reason?.status === 409 && kind.value === 'event')
+          return failed({ status: 403, message: '入群状态已更新，请重新进入' })
         if ([401, 403, 404].includes(reason?.status)) return failed(reason)
+        if (pendingRead !== through) return
         // Retry only the position already seen, never newer off-screen messages.
         if (attempt < 2)
           retryRead = setTimeout(
@@ -415,8 +521,8 @@ export function useChat() {
   function enter() {
     if (!active.value || !targetId.value || phase.value === 'init') return
     const changed = !!owner && owner !== membership.value
-    owner = membership.value
     clearPage(changed || !mayRead.value)
+    owner = membership.value
     if (!mayRead.value) {
       denied.value =
         phase.value === 'offline'
@@ -427,6 +533,7 @@ export function useChat() {
       return
     }
     denied.value = ''
+    draft.value = chatDraft(currentRoom())
     const box = roomOutbox(
       kind.value,
       targetId.value,
@@ -483,7 +590,7 @@ export function useChat() {
     targetId.value = query.id
   })
   onShow(() => {
-    active.value = true
+    active.value = ++visit
     if (!isShared.value) {
       clearInterval(poll)
       poll = setInterval(() => {
@@ -493,7 +600,11 @@ export function useChat() {
     void refresh(true)
   })
   function hide() {
-    active.value = false
+    // The inbox stays mounted under the room on both platforms. Update its
+    // preview once on departure, not on each keystroke in a long conversation.
+    if (active.value && mayRead.value && owner === membership.value && !denied.value)
+      saveChatDraft(currentRoom(), draft.value)
+    active.value = 0
     clearInterval(poll)
     clearPage(false)
   }
@@ -520,6 +631,9 @@ export function useChat() {
     verifying,
     pendingChecks,
     dismissCheck,
+    reply,
+    mentionId,
+    firstUnreadId,
     draft,
     send,
     loadOlder,

@@ -1,12 +1,19 @@
 import { ref, watch } from 'vue'
 import type { ChatKind, ChatMessage } from './model'
-import { chatRequest, chatSession, phase, refresh, state, toast } from './store'
+import { chatRequest, chatSession, phase, refresh, state, toast, trackPendingDirect } from './store'
 
 type Delivery = 'queued' | 'sending' | 'failed' | 'accepted'
-export type ChatRow = ChatMessage & { delivery?: Delivery; failure?: string; verifying?: boolean }
+export type ChatRow = ChatMessage & {
+  delivery?: Delivery
+  failure?: string
+  verifying?: boolean
+  invalidContext?: boolean
+}
 type Outgoing = ChatRow & {
   clientId: string
   delivery: Delivery
+  // Keep the original intent even if the preview is redacted while offline.
+  replyTo?: number
   serverId?: number
   failedAfter?: number
   sentAfter?: number
@@ -129,6 +136,7 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
   function close() {
     if (closed) return
     closed = true
+    if (kind === 'direct') trackPendingDirect(targetId)
     rows.value = []
     listeners.clear()
     boxes.delete(key)
@@ -139,6 +147,8 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
       rows.value = rows.value.filter((row) => row.delivery !== 'accepted')
       if (!rows.value.length) close()
     }
+    if (!closed && !listeners.size && kind === 'direct' && valid())
+      trackPendingDirect(targetId, rows.value[0]?.createdAt)
   }
   function reconcile(
     messages: Pick<ChatMessage, 'id' | 'clientId' | 'removed' | 'senderId'>[],
@@ -171,10 +181,14 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
             kind,
             targetId,
             joinVersion,
-            op: 'send',
+            // Older servers must reject a context-bearing message instead
+            // of silently delivering the body without the quote or alert.
+            op: item.replyTo || item.mentionId ? 'sendContext' : 'send',
             echo: true,
             body: item.body,
             clientId: item.clientId,
+            ...(item.replyTo !== undefined && { replyTo: item.replyTo }),
+            ...(item.mentionId && { mentionId: item.mentionId }),
           })
           if (!valid()) break
           // A push may already have confirmed this message while the HTTP
@@ -207,7 +221,11 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
           const uncertain = !status || (status >= 200 && status < 300) || status === 408 || status >= 500
           if (uncertain) item.uncertain = true
           item.delivery = 'failed'
-          item.failure = status === 429 ? '发送频繁，稍后重试' : '发送失败，点此重试'
+          if ((status === 422 || status === 400) && (item.replyTo || item.mentionId)) {
+            item.reply = undefined
+            item.invalidContext = true
+            item.failure = '引用或提醒已失效，点此重新编辑'
+          } else item.failure = status === 429 ? '发送频繁，稍后重试' : '发送失败，点此重试'
           // The write may have succeeded even when the acknowledgement was
           // lost. Retry only on user action, using exactly the same clientId.
           if (uncertain || status === 409) for (const observer of listeners) observer.uncertain()
@@ -220,7 +238,7 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
     }
   }
 
-  function enqueue(body: string) {
+  function enqueue(body: string, quote?: ChatMessage, mentionId?: string) {
     if (!valid()) return false
     if (rows.value.length >= 50) {
       toast('待发送消息较多，请稍后再试')
@@ -229,14 +247,27 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
     const id = --localId
     const clientId =
       Date.now().toString(36) + '-' + (-id).toString(36) + '-' + Math.random().toString(36).slice(2)
-    rows.value.push({ id, clientId, body, type: 'text', senderId, createdAt: Date.now(), delivery: 'queued' })
+    rows.value.push({
+      id,
+      clientId,
+      body,
+      type: 'text',
+      senderId,
+      createdAt: Date.now(),
+      delivery: 'queued',
+      ...(quote && {
+        replyTo: quote.id,
+        reply: { id: quote.id, senderId: quote.senderId, body: quote.body },
+      }),
+      ...(mentionId && { mentionId }),
+    })
     void drain()
     return true
   }
   function retry(id: number) {
     if (!valid()) return false
     const index = rows.value.findIndex((row) => row.id === id && row.delivery === 'failed')
-    if (index < 0) return false
+    if (index < 0 || rows.value[index].invalidContext) return false
     const [row] = rows.value.splice(index, 1)
     row.delivery = 'queued'
     row.failedAfter = undefined
@@ -247,7 +278,15 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
   }
   function dismiss(id: number) {
     if (!valid()) return
-    rows.value = rows.value.filter((row) => row.id !== id || row.delivery !== 'failed' || !row.uncertain)
+    rows.value = rows.value.filter(
+      (row) => row.id !== id || row.delivery !== 'failed' || !(row.uncertain || row.invalidContext),
+    )
+  }
+  function redactQuotes(known?: Set<number>) {
+    if (!rows.value.some((item) => item.reply)) return
+    const ids =
+      known ?? new Set(state.chats.find((c) => c.kind === kind && c.targetId === targetId)?.removedIds)
+    for (const item of rows.value) if (item.reply && ids.has(item.reply.id)) item.reply = undefined
   }
   function listen(observer: Observer) {
     listeners.add(observer)
@@ -271,6 +310,7 @@ function makeBox(kind: ChatKind, targetId: string, joinVersion?: number) {
     pendingIds,
     anchorDetachedFailures,
     noteLegacyMessages,
+    redactQuotes,
   }
 }
 
@@ -296,6 +336,9 @@ watch(
     () => state.entries,
   ],
   () => {
-    for (const box of boxes.values()) if (!box.valid()) box.close()
+    for (const box of boxes.values()) {
+      if (!box.valid()) box.close()
+      else box.redactQuotes()
+    }
   },
 )

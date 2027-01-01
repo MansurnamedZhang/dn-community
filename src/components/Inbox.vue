@@ -1,91 +1,56 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { act, detail, eventTime, member, openChat, state, timeAgo, unreadCount } from '@/lib/store'
-import DnIcon from '@/components/Icon.vue'
-import Avatar from '@/components/Avatar.vue'
-import MemberName from '@/components/MemberName.vue'
+import type { Notice } from '@/lib/model'
+import { act, chatUnreadCount, detail, openChat, state, timeAgo } from '@/lib/store'
+import DnIcon from './Icon.vue'
 import TopicFollows from './TopicFollows.vue'
-import ChatPicker from '@/components/ChatPicker.vue'
-import ChatBlockButton from '@/components/ChatBlockButton.vue'
-import { compactPreview } from '@/lib/share'
+import ChatPicker from './ChatPicker.vue'
+import ConversationList from './ConversationList.vue'
 // #ifdef H5
 import { useDesktop } from '@/lib/webLayout'
 import WebIcon from '@/components/web/WebIcon.vue'
-
 const desktop = useDesktop()
 // #endif
 
-const categories = [
-  { key: 'all', name: '全部会话' },
-  { key: 'direct', name: '私聊' },
-  { key: 'event', name: '活动群' },
-] as const
-const category = ref<(typeof categories)[number]['key']>('all')
 const picking = ref(false)
-const expanded = ref(false)
-const showBlocked = ref(false)
-const blocked = computed(() => state.blockedIds.map((id) => ({ id, user: member(id) })))
-const totalUnread = computed(unreadCount)
-const conversations = computed(() => {
-  if (!state.me.active) return []
-  const events = new Map(
-    state.entries
-      .filter((e) => e.kind === 'event' && (e.authorId === state.me.id || e.attendees.includes(state.me.id)))
-      .map((e) => [e.id, e]),
-  )
-  const rows = []
-  for (const chat of state.chats) {
-    if (category.value !== 'all' && category.value !== chat.kind) continue
-    const event = chat.kind === 'event' ? events.get(chat.targetId) : undefined
-    const peer = chat.kind === 'direct' ? member(chat.targetId) : undefined
-    if (peer && state.unavailableDirectIds.includes(peer.id)) continue
-    if (peer ? !peer.active || peer.id === state.me.id : !event) continue
-    const sender =
-      chat.senderId === state.me.id ? '我' : event && chat.senderId ? member(chat.senderId).name : ''
-    const preview = chat.preview
-      ? (sender ? sender + '：' : '') + compactPreview(chat.preview)
-      : event?.startsAt
-        ? eventTime(event.startsAt) + ' · 还没有消息'
-        : '还没有消息'
-    rows.push({
-      ...chat,
-      key: chat.kind + ':' + chat.targetId,
-      title: event?.title,
-      peer,
-      preview,
-    })
-  }
-  return rows.sort((a, b) => b.updatedAt - a.updatedAt || b.lastId - a.lastId)
-})
-const visibleChats = computed(() => {
+const compact = computed(() => {
   // #ifdef H5
-  if (desktop.value) return conversations.value
+  if (desktop.value) return false
   // #endif
-  return expanded.value || category.value !== 'all' ? conversations.value : conversations.value.slice(0, 4)
+  return true
 })
+const chatUnread = computed(chatUnreadCount)
 function startDirect(id: string) {
   picking.value = false
-  category.value = 'direct'
   openChat('direct', id)
 }
-
-const heading = computed(() => {
-  // #ifdef H5
-  if (desktop.value) return '消息中心'
-  // #endif
-  return '消息'
-})
+const opening = new Set<string>()
+let recentId = ''
+let recentAt = 0
+function openNotice(item: Notice & { available: boolean }) {
+  const now = Date.now()
+  if (opening.has(item.id) || (recentId === item.id && now - recentAt < 500)) return
+  recentId = item.id
+  recentAt = now
+  if (!item.read) {
+    opening.add(item.id)
+    void act('readNotice', { noticeId: item.id }).finally(() => opening.delete(item.id))
+  }
+  if (item.available && item.entryId) detail(item.entryId)
+}
 const filters = ['全部通知', '未读', '已读'] as const
 const filter = ref<(typeof filters)[number]>('全部通知')
 const reading = ref(false)
-const unread = computed(() => state.notices.filter((item) => !item.read).length)
-const notices = computed(() => {
+const unread = computed(() => state.notices.reduce((n, item) => n + Number(!item.read), 0))
+const noticeItems = computed(() => {
   const ids = new Set(state.entries.map((item) => item.id))
   for (const listing of state.listings) ids.add(listing.id)
-  const items = state.notices.filter(
-    (item) => filter.value === '全部通知' || item.read === (filter.value === '已读'),
-  )
-  return items.map((item) => ({ ...item, available: !!item.entryId && ids.has(item.entryId) }))
+  return state.notices.map((item) => ({ ...item, available: !!item.entryId && ids.has(item.entryId) }))
+})
+const notices = computed(() => {
+  if (filter.value === '全部通知') return noticeItems.value
+  const read = filter.value === '已读'
+  return noticeItems.value.filter((item) => item.read === read)
 })
 
 async function markAllRead() {
@@ -103,128 +68,24 @@ async function markAllRead() {
   <view v-if="state.me.active" class="page inbox">
     <view class="between heading">
       <view class="row">
-        <text class="title">{{ heading }}</text>
-        <text v-if="totalUnread" class="tag count">{{ totalUnread }} 条未读</text>
+        <text class="title">{{ compact ? '消息' : '消息中心' }}</text>
+        <text v-if="chatUnread + unread" class="tag count">{{ chatUnread + unread }} 条提醒</text>
       </view>
       <button
-        v-if="!picking"
-        class="primary new-chat"
+        class="new-chat"
+        :class="picking ? 'secondary' : 'primary'"
         role="button"
         tabindex="0"
-        @tap="picking = true"
-        @keydown.enter.prevent="picking = true"
-        @keydown.space.prevent="picking = true"
+        @tap="picking = !picking"
+        @keydown.enter.space.prevent="picking = !picking"
       >
-        <DnIcon name="plus" color="white" :size="32" />
-        发起私聊
-      </button>
-      <button
-        v-else
-        class="secondary new-chat"
-        role="button"
-        tabindex="0"
-        @tap="picking = false"
-        @keydown.enter.prevent="picking = false"
-        @keydown.space.prevent="picking = false"
-      >
-        取消
+        <DnIcon v-if="!picking" name="plus" color="white" :size="32" />
+        {{ picking ? '取消' : '发起私聊' }}
       </button>
     </view>
     <view class="columns">
       <ChatPicker v-if="picking" @select="startDirect" @close="picking = false" />
-      <view v-else class="panel conversations">
-        <view class="row filters">
-          <button
-            v-for="option in categories"
-            class="filter-tab"
-            :key="option.key"
-            role="button"
-            tabindex="0"
-            :class="{ selected: category === option.key }"
-            :aria-pressed="category === option.key"
-            @tap="category = option.key"
-            @keydown.enter.prevent="category = option.key"
-            @keydown.space.prevent="category = option.key"
-          >
-            {{ option.name }}
-          </button>
-          <button
-            v-if="blocked.length"
-            class="filter-tab blacklist"
-            role="button"
-            tabindex="0"
-            :aria-expanded="showBlocked"
-            @tap="showBlocked = !showBlocked"
-            @keydown.enter.prevent="showBlocked = !showBlocked"
-            @keydown.space.prevent="showBlocked = !showBlocked"
-          >
-            {{ showBlocked ? '收起名单' : '黑名单' }}
-          </button>
-        </view>
-        <view v-if="showBlocked && blocked.length" class="blocked-list">
-          <view v-for="item in blocked" :key="item.id" class="row chat-row">
-            <Avatar :user="item.user" :size="64" />
-            <view class="cut chat-body"><MemberName :user="item.user" /></view>
-            <ChatBlockButton :member-id="item.id" />
-          </view>
-        </view>
-        <button
-          v-for="chat in visibleChats"
-          :key="chat.key"
-          class="row chat-row"
-          :class="{ unseen: chat.unread }"
-          role="button"
-          tabindex="0"
-          @tap="openChat(chat.kind, chat.targetId)"
-          @keydown.enter.prevent="openChat(chat.kind, chat.targetId)"
-          @keydown.space.prevent="openChat(chat.kind, chat.targetId)"
-        >
-          <view v-if="chat.kind === 'event'" class="row group-icon">
-            <DnIcon name="users" color="green" :size="42" />
-          </view>
-          <Avatar v-else-if="chat.peer" :user="chat.peer" :size="84" />
-          <view class="chat-body">
-            <view class="row chat-line">
-              <view class="cut chat-title">
-                <MemberName v-if="chat.peer" :user="chat.peer" />
-                <template v-else>{{ chat.title }}</template>
-              </view>
-              <text v-if="chat.memberCount && chat.kind === 'event'" class="hint">
-                {{ chat.memberCount }} 人
-              </text>
-              <text v-if="chat.lastId" class="hint time">{{ timeAgo(chat.updatedAt) }}</text>
-            </view>
-            <view class="row chat-line">
-              <view class="cut preview">{{ chat.preview }}</view>
-              <text v-if="chat.unread" class="chat-unread">{{ chat.unread > 99 ? '99+' : chat.unread }}</text>
-            </view>
-          </view>
-        </button>
-        <button
-          v-if="visibleChats.length < conversations.length"
-          class="show-all"
-          role="button"
-          tabindex="0"
-          @tap="expanded = true"
-          @keydown.enter.prevent="expanded = true"
-          @keydown.space.prevent="expanded = true"
-        >
-          查看全部 {{ conversations.length }} 个会话
-        </button>
-        <view v-if="!visibleChats.length" class="empty">
-          <view class="row symbol"><DnIcon name="messages-square" color="green" :size="46" /></view>
-          <view class="section-title">
-            {{ category === 'event' ? '暂无活动群' : category === 'direct' ? '暂无私聊' : '暂无会话' }}
-          </view>
-          <view class="hint caption">
-            {{
-              category === 'event'
-                ? '发起或报名活动后，就能在这里找到活动群'
-                : '点击「发起私聊」，和社区伙伴打个招呼'
-            }}
-          </view>
-        </view>
-      </view>
+      <ConversationList v-else :compact="compact" :unread="chatUnread" />
       <view class="panel notifications">
         <TopicFollows v-if="state.topicTools" inbox />
         <view class="row filters">
@@ -285,7 +146,10 @@ async function markAllRead() {
             :key="item.id"
             class="row notice"
             :class="{ available: item.available, unseen: !item.read }"
-            @tap="item.available && item.entryId && detail(item.entryId)"
+            :role="item.available || !item.read ? 'button' : undefined"
+            :tabindex="item.available || !item.read ? 0 : undefined"
+            @tap="openNotice(item)"
+            @keydown.enter.space.prevent="openNotice(item)"
           >
             <!-- #ifdef H5 -->
             <view v-if="desktop" class="row envelope">
@@ -324,13 +188,21 @@ async function markAllRead() {
   min-height: 72rpx;
   font-size: 27rpx;
 }
+.filter-total {
+  padding: 0 10rpx;
+  border-radius: 20rpx;
+  background: #e5f4ed;
+  color: #126b50;
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
 .columns {
   display: grid;
   align-items: start;
   grid-template-columns: minmax(0, 1fr);
   gap: 28rpx;
 }
-.inbox .panel {
+.notifications {
   padding: 0;
   overflow: hidden;
 }
@@ -355,84 +227,15 @@ async function markAllRead() {
   border-color: currentColor;
   font-weight: 650;
 }
-.filters .blacklist {
-  margin-left: auto;
-  color: #126b50;
-}
-.blocked-list {
-  border-bottom: 1px solid #e5eee9;
-  background: #f9fbf9;
-}
 .filters .read {
   color: #167450;
   margin-left: auto;
   font-size: 25rpx;
 }
-.filters .filter-total {
-  font-size: 22rpx;
-  padding: 0 10rpx;
-  border-radius: 20rpx;
-  color: #126b50;
-  background: #e5f4ed;
-}
 .show-all {
   color: #167450;
   font-size: 26rpx;
   line-height: 84rpx;
-}
-.chat-row {
-  width: 100%;
-  text-align: left;
-  padding: 24rpx 28rpx;
-  gap: 22rpx;
-  border-radius: 0;
-}
-.group-icon {
-  justify-content: center;
-  background: #e5f4ed;
-  border-radius: 26rpx;
-  width: 84rpx;
-  height: 84rpx;
-}
-.chat-body,
-.preview {
-  flex: 1;
-  min-width: 0;
-}
-.chat-line {
-  gap: 12rpx;
-}
-.chat-line + .chat-line {
-  margin-top: 6rpx;
-}
-.chat-title {
-  font-size: 30rpx;
-  font-weight: 600;
-}
-.chat-line .hint {
-  flex-shrink: 0;
-  font-size: 23rpx;
-}
-.time {
-  margin-left: auto;
-}
-.preview {
-  color: #79847e;
-  font-size: 26rpx;
-}
-.unseen .preview {
-  color: #304b41;
-}
-.chat-unread {
-  min-width: 36rpx;
-  padding: 0 10rpx;
-  border-radius: 22rpx;
-  background: #167450;
-  color: #fff;
-  text-align: center;
-  font-size: 22rpx;
-  line-height: 36rpx;
-  font-weight: 600;
 }
 .empty {
   padding: 40rpx 24rpx;
@@ -453,8 +256,6 @@ async function markAllRead() {
 .notice {
   padding: 28rpx;
 }
-.chat-row + .chat-row,
-.chat-row + .show-all,
 .notice + .notice {
   border-top: 1rpx solid #edf0ed;
 }
@@ -504,6 +305,9 @@ async function markAllRead() {
     font-size: 14px;
     border-radius: 10px;
   }
+  .filter-total {
+    font-size: 12px;
+  }
   .columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
@@ -522,31 +326,20 @@ async function markAllRead() {
   .filters .filter-tab:hover {
     color: #126b50;
   }
-  .filters .filter-total {
-    font-size: 12px;
-  }
   .unseen .envelope {
     color: #126b50;
     background: #e5f4ed;
   }
-  .notice,
-  .chat-row {
+  .notice {
     padding: 16px 18px;
     gap: 14px;
     position: relative;
   }
-  .chat-title {
-    font-size: 16px;
-  }
-  .preview {
-    font-size: 14px;
-  }
-  .notice.available {
+  .notice[role='button'] {
     cursor: pointer;
   }
   .show-all:hover,
-  .chat-row:hover,
-  .notice.available:hover {
+  .notice[role='button']:hover {
     background: #f5faf7;
   }
   .envelope {

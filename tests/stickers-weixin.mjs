@@ -38,7 +38,7 @@ async function until(test, label) {
   }
 }
 
-export async function weixinRoom(store, kind, id) {
+export async function openWeixinChat(store, kind, id) {
   const scope = effectScope()
   const show = [],
     hide = []
@@ -93,19 +93,20 @@ export async function weixinRoom(store, kind, id) {
   // A successful tap only means the outbox accepted the item. Observe the actual store reply.
   const confirmations = []
   const attempts = []
-  let holdFirst
+  const fault = {}
   const observedStore = {
     ...store,
     async chatRequest(input) {
-      if (input.op === 'send') {
+      if (input.op === 'send' || input.op === 'sendContext') {
         attempts.push(input)
-        if (holdFirst && attempts.length === 1) {
-          await holdFirst.promise
+        if (fault.holdFirst && attempts.length === 1) {
+          await fault.holdFirst.promise
           throw Object.assign(new Error('模拟请求发出前断网'), { status: 502 })
         }
       }
       const result = await store.chatRequest(input)
-      if (input.op === 'send') confirmations.push({ body: input.body, id: result.id })
+      if (input.op === 'send' || input.op === 'sendContext')
+        confirmations.push({ body: input.body, id: result.id })
       return result
     },
   }
@@ -113,7 +114,7 @@ export async function weixinRoom(store, kind, id) {
     '../common/vendor.js': vendor,
     './store.js': observedStore,
     '../lib/store.js': observedStore,
-    '../lib/share.js': { readCard: () => undefined },
+    '../lib/share.js': { readCard: () => undefined, compactPreview: identity },
   }
   function load(file) {
     const exports = {}
@@ -140,6 +141,31 @@ export async function weixinRoom(store, kind, id) {
   const render = scope.run(() => page.setup({}))
   const room = () => render({}, {})
   const props = () => room()[chat('sticker-picker', 'u-p')]
+  onLoad({ kind, id })
+  show.forEach((fn) => fn())
+  await nextTick()
+  await until(() => props() && !props().busy, 'WeChat room ready')
+  return {
+    room,
+    props,
+    component,
+    scope,
+    modules,
+    attempts,
+    confirmations,
+    fault,
+    chat,
+    submit: () => room()[binding('chat', 'chat-send', 'bindtap', -1)](),
+    close() {
+      hide.forEach((fn) => fn())
+      scope.stop()
+    },
+  }
+}
+
+export async function weixinRoom(store, kind, id) {
+  const { room, props, component, scope, modules, attempts, confirmations, fault, close, submit } =
+    await openWeixinChat(store, kind, id)
   const pickerProps = reactive({ open: false, busy: false })
   const panel = scope.run(() => component.setup(pickerProps))
   let emitted
@@ -156,10 +182,6 @@ export async function weixinRoom(store, kind, id) {
       {},
     )
   }
-  onLoad({ kind, id })
-  show.forEach((fn) => fn())
-  await nextTick()
-  await until(() => props() && !props().busy, 'WeChat room ready')
   const draft = '小程序的文字草稿'
   room()[chat('compose-input', 'bindinput')]({ detail: { value: draft } })
   room()[chat('stickers-toggle', 'bindtap')]()
@@ -215,14 +237,14 @@ export async function weixinRoom(store, kind, id) {
       const choice = items.find((item) => item[choiceKey] === code)
       assert.ok(choice, 'WeChat repeated sticker available')
       const tap = choice[picker('sticker-choice', 'bindtap')]
-      holdFirst = Promise.withResolvers()
+      fault.holdFirst = Promise.withResolvers()
       try {
         tap()
         assert.ok(!props().busy)
         tap()
         assert.equal(room()[chat('compose-input', 'value')], draft)
         // The first chat-send button belongs to the report form.
-        room()[binding('chat', 'chat-send', 'bindtap', -1)]()
+        submit()
         assert.equal(room()[chat('compose-input', 'value')], '')
         assert.equal(attempts.length, 1)
         const visible = rows()
@@ -236,7 +258,7 @@ export async function weixinRoom(store, kind, id) {
         )
         assert.ok(Object.values(visible[2]).includes(draft))
       } finally {
-        holdFirst.resolve()
+        fault.holdFirst.resolve()
       }
       await until(
         () => confirmations.length === 2 && rows().some((row) => row[retry]),
@@ -259,9 +281,6 @@ export async function weixinRoom(store, kind, id) {
       assert.equal(rows().length, 3)
       return [code, draft, code]
     },
-    close() {
-      hide.forEach((fn) => fn())
-      scope.stop()
-    },
+    close,
   }
 }

@@ -56,6 +56,7 @@ for (const [height, keyboard, resized, start] of [
     onShow: noop,
     onResize: noop,
     onBeforeUnmount: noop,
+    onUnmounted: noop,
     index: {
       hideKeyboard: noop,
       hideToast: noop,
@@ -78,6 +79,9 @@ for (const [height, keyboard, resized, start] of [
     error: ref(''),
     loading: ref(false),
     draft: ref('draft'),
+    reply: ref(),
+    mentionId: ref(''),
+    firstUnreadId: ref(0),
     pendingChecks: ref([]),
     messages: ref([]),
     serverTail: ref(0),

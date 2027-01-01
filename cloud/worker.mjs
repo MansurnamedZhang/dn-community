@@ -281,7 +281,7 @@ export class CommunityHub extends DurableObject {
       )
       if (path === '/api/login' || !['deviceCode', 'invite', 'listingContact'].includes(data.type)) {
         let recipients = result[chatAudience]
-        if (actor && data.type === 'read') recipients = [actor.id]
+        if (actor && (data.type === 'read' || data.type === 'readNotice')) recipients = [actor.id]
         if (actor && data.type === 'report')
           recipients = [
             actor.id,

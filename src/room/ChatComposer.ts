@@ -6,8 +6,9 @@ export default defineComponent({
   name: 'ChatComposer',
   props: { modelValue: { type: String, required: true } },
   emits: ['update:modelValue', 'lines'],
-  setup(props, { emit }) {
+  setup(props, { emit, expose }) {
     const field = ref<HTMLTextAreaElement>()
+    expose({ focus: () => field.value?.focus({ preventScroll: true }) })
     function measure() {
       const el = field.value
       if (!el) return

@@ -650,6 +650,13 @@ function act(sql, me, input, shared) {
       )
       return
     }
+    case 'readNotice': {
+      // Keep this separate from "read": an old server must never interpret
+      // a single notification click as a request to mark everything read.
+      const id = text(input.noticeId, '通知编号', 200)
+      sql.run('UPDATE notices SET read=1 WHERE userId=? AND id=?', me.id, id)
+      return
+    }
     case 'read':
       sql.run('UPDATE notices SET read=1 WHERE userId=?', me.id)
       return
