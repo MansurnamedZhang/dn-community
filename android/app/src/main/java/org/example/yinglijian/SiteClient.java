@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -19,6 +20,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /** The hash router always runs the APK's index, even on reload or a failed asset read. */
@@ -37,9 +39,11 @@ final class SiteClient extends WebViewClient {
     private final AssetManager assets;
     private final PosterSaver posters;
     private final UpdateController updates;
+    private Consumer<Boolean> launch;
+    private boolean frameRequested;
     private WebMessagePort updatePort;
 
-    SiteClient(AssetManager assets, PosterSaver posters, UpdateController updates) {
+    SiteClient(AssetManager assets, PosterSaver posters, UpdateController updates, Consumer<Boolean> launch) {
         boolean validOrigin = BuildConfig.QA
                 ? BuildConfig.ORIGIN.matches("http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}") && SITE.getPort() <= 65535
                 : "https".equals(SITE.getScheme()) && SITE.getHost() != null && SITE.getPort() == -1
@@ -49,6 +53,7 @@ final class SiteClient extends WebViewClient {
         this.assets = assets;
         this.posters = posters;
         this.updates = updates;
+        this.launch = launch;
     }
 
     @Override
@@ -58,9 +63,44 @@ final class SiteClient extends WebViewClient {
     }
 
     @Override
+    public void onPageCommitVisible(WebView view, String url) {
+        Uri page = Uri.parse(url);
+        if (onSite(page) && entry(page)) awaitFirstFrame(view);
+    }
+
+    private void awaitFirstFrame(WebView view) {
+        if (launch == null || frameRequested) return;
+        frameRequested = true;
+        // A commit alone may still draw just the WebView background.
+        view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override public void onComplete(long requestId) {
+                completeLaunch(true);
+            }
+        });
+    }
+
+    @Override
+    public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+        if (request.isForMainFrame()) completeLaunch(false);
+    }
+
+    @Override
+    public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+        if (request.isForMainFrame()) completeLaunch(false);
+    }
+
+    private void completeLaunch(boolean ready) {
+        if (launch == null) return;
+        Consumer<Boolean> callback = launch;
+        launch = null;
+        callback.accept(ready);
+    }
+
+    @Override
     public void onPageFinished(WebView view, String url) {
         Uri page = Uri.parse(url);
         if (!onSite(page) || !entry(page)) return;
+        awaitFirstFrame(view);
         posters.connect(view, SITE);
         if (updatePort != null) return;
         WebMessagePort[] pair = view.createWebMessageChannel();

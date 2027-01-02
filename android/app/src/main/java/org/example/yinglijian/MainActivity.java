@@ -1,6 +1,7 @@
 package org.example.yinglijian;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
@@ -11,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
+import android.view.MotionEvent;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
@@ -24,11 +26,14 @@ import android.window.OnBackInvokedDispatcher;
 import java.util.Arrays;
 
 public final class MainActivity extends Activity {
+    private static final long LAUNCH_TIMEOUT_MS = 10_000;
     private static final int PICK_MEDIA = 1;
     private static final String[] IMAGES = {"image/jpeg", "image/png", "image/webp"};
     private static final String MP4 = "video/mp4";
     private WebView web;
     private FrameLayout content;
+    private AlertDialog launchError;
+    private final Runnable launchTimeout = () -> finishLaunch(false);
     private final PosterSaver posters = new PosterSaver(this);
     private UpdateController updates;
     private SiteClient client;
@@ -38,9 +43,12 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle state) {
+        setTheme(R.style.AppTheme);
         super.onCreate(state);
         updates = new UpdateController(this, state);
         content = new FrameLayout(this);
+        // Keep the WebView attached and visible while it draws beneath the launch artwork.
+        content.setForeground(getDrawable(R.drawable.launch_screen));
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             content.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -60,7 +68,7 @@ public final class MainActivity extends Activity {
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.QA);
         web = new WebView(this);
-        web.setBackgroundColor(0xfff6f7f4);
+        web.setBackgroundColor(getColor(R.color.launch_background));
         WebSettings settings = web.getSettings();
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -74,7 +82,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
-        client = new SiteClient(getAssets(), posters, updates);
+        client = new SiteClient(getAssets(), posters, updates, this::finishLaunch);
         web.setWebViewClient(client);
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -87,6 +95,30 @@ public final class MainActivity extends Activity {
         setContentView(content);
         // Ignore launch intents and restored URLs. Only our packaged app can start.
         web.loadUrl(BuildConfig.ORIGIN + "/");
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (content != null && content.getForeground() != null) return true;
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void finishLaunch(boolean ready) {
+        if (isDestroyed() || isFinishing() || content.getForeground() == null) return;
+        content.removeCallbacks(launchTimeout);
+        if (ready) {
+            content.setForeground(null);
+            if (launchError != null) launchError.dismiss();
+            launchError = null;
+        } else if (launchError == null) {
+            // A late frame can still recover automatically after the watchdog fires.
+            launchError = new AlertDialog.Builder(this)
+                    .setMessage(R.string.launch_error)
+                    .setPositiveButton(R.string.launch_retry, (dialog, which) -> recreate())
+                    .setNegativeButton(R.string.launch_exit, (dialog, which) -> finish())
+                    .setOnCancelListener(dialog -> finish())
+                    .show();
+        }
     }
 
     private boolean chooseMedia(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
@@ -189,6 +221,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        content.removeCallbacks(launchTimeout);
         updates.pause();
         web.onPause();
         super.onPause();
@@ -198,11 +231,16 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        if (content.getForeground() != null && launchError == null) {
+            content.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
+        }
         updates.resume();
     }
 
     @Override
     protected void onDestroy() {
+        content.removeCallbacks(launchTimeout);
+        if (launchError != null) launchError.dismiss();
         client.disconnectUpdatePort();
         updates.close();
         posters.close();

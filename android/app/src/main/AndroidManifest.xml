@@ -26,6 +26,7 @@
             android:grantUriPermissions="true" />
         <activity
             android:name="org.example.yinglijian.MainActivity"
+            android:theme="@style/LaunchTheme"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">

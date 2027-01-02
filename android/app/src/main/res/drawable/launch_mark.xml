@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same 90-unit DN artwork as scripts/pwa.mjs, with a 22dp corner radius. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="88dp" android:height="88dp"
+    android:viewportWidth="90" android:viewportHeight="90">
+    <path android:fillColor="#14553e"
+        android:pathData="M22.5 0H67.5A22.5 22.5 0 0 1 90 22.5V67.5A22.5 22.5 0 0 1 67.5 90H22.5A22.5 22.5 0 0 1 0 67.5V22.5A22.5 22.5 0 0 1 22.5 0Z" />
+    <path android:fillColor="#d8f88f" android:pathData="M15 64V26H31Q53 26 53 45T31 64Z" />
+    <path android:fillColor="#14553e" android:pathData="M27 36V54H31Q41 54 41 45T31 36Z" />
+    <path android:fillColor="#f8ffea" android:pathData="M44 64V26H54L65 46V26H76V64H66L55 44V64Z" />
+    <path android:fillColor="#d8f88f" android:pathData="M44 54L47 57L44 60Z" />
+</vector>

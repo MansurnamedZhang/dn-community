@@ -59,13 +59,15 @@
 - [ ] 「社区管理 → 举报处理」只展示被举报的消息、理由和必要身份信息。测试保留、移除、双方通知、重复举报、离群后不可见、跨端同步及拉黑期间私聊分享失效。解除拉黑后重新交换微信须再次取得双方同意。
 - [ ] 在手机和电脑网页、桌面应用（PWA）及安卓预览版打开「我的 → 登录其他设备」，确认默认显示 6 位码，页面下方不再有单独的 12 位码卡片。在新设备输入 6 位码，核对两边显示的 4 位数字。分别测试确认、拒绝、重新生成和超过 2 分钟后失效。确认只有原设备同意后，新设备才能登录。
 - [ ] 在新设备输入前切换到「12 位码」，确认原 6 位码失效，点「生成 12 位登录码」后才显示新码。验证 12 位码可在 10 分钟内直接登录，无需原设备确认，已使用或已过期的码不能再登录。
-- [ ] 关闭不支持更新提示的旧网页或桌面应用，再重新打开。检查手机「我的」和电脑「我的空间」显示的 8 位构建号，手动检查更新。用不同构建测试打开、回到前台和恢复联网时匿名检查 `/version.json`，分别选择「稍后」和「立即更新」。验证更新不会打断草稿编辑、登录码使用或正在进行的写入。安卓预览 APK 另行覆盖安装。
+- [ ] 关闭不支持更新提示的旧网页或桌面应用，再重新打开。检查手机「我的」和电脑「我的空间」显示的 8 位构建号，手动检查更新。用不同构建测试打开、回到前台和恢复联网时匿名检查 `/version.json`，分别选择「稍后」和「立即更新」。验证更新不会打断草稿编辑、登录码使用或正在进行的写入。
+- [ ] 在浏览器、iPhone 主屏幕和 Android 预览版分别冷启动，真机检查网页启动画面、iPhone 主屏幕启动图和 Android 原生标志与首页的衔接。模拟加载失败，恢复网络后点重试。
+- [ ] 启用[安卓更新](android-preview.md#发布更新)时，用同一签名的新旧版本检查回到前台的 6 小时间隔、「稍后」推迟 24 小时和「我的」手动检查。确认下载前需征得同意，测试拒绝与允许安装权限、取消系统安装、覆盖更新后版本号和登录状态。
 - [ ] 在 iOS 和 Android 浏览器测试现场扫码、固定码申请与进度、断网重连。核对审批、旧会话确认、手机桌面入口、12 位登录码、图片重试、聊天与分享链接回跳。验证未入驻者仍需登录或加入。维护旧小程序时另测微信绑定与解绑、主动退出不自动登录和域名白名单。
 - [ ] 检查发布包无调试入口、演练账号、长期凭证、私有配置或内部地址。确认测试数据不进入正式库，已有数据库和图片清理流程可以恢复，准备回滚记录。
 
 ## 四、开发复测
 
-先按[共享版维护说明](shared.md)准备本机隔离环境。运行 `npm run check`、`npm test`、`npm run build:shared`、`npm run test:update`、`npm run test:web-account`、`npm run test:pair-code`、`npm run test:staff`、`npm run build:mp:shared`、`npm run test:mp:shared`。再运行 `npm run test:mobile`、`npm run test:prelaunch`、`npm run test:identity`、`npm run test:chat`、`npm run test:commerce` 和 `npm run test:cross`。浏览器检查使用本地 Chrome。小程序自动化覆盖编译产物、网络和存储适配层，微信原生授权与设备表现需另行实测。
+先按[共享版维护说明](shared.md)准备本机隔离环境。运行 `npm run check`、`npm test`、`npm run build:shared`、`npm run test:update`、`npm run test:android-update`、`node tests/launch-ui.mjs`、`npm run test:web-account`、`npm run test:pair-code`、`npm run test:staff`、`npm run build:mp:shared`、`npm run test:mp:shared`。再运行 `npm run test:mobile`、`npm run test:prelaunch`、`npm run test:identity`、`npm run test:chat`、`npm run test:commerce` 和 `npm run test:cross`。浏览器检查使用本地 Chrome。小程序自动化覆盖编译产物、网络和存储适配层，微信原生授权与设备表现需另行实测。
 
 要单独验证演练构建，运行 `npm run review:local`，待打印本机地址后输入 `q` 退出，再执行 `npm run test:prelaunch -- --review-local`。测试使用演练目录里的程序包，重新生成临时成员，无需上一次的登录码。常规 `npm run test:prelaunch` 使用共享版构建。
 

@@ -4,11 +4,18 @@
     <string name="picker_unavailable">无法打开系统文件选择器</string>
     <string name="picker_invalid">无法读取所选文件，请重新选择</string>
     <string name="map_unavailable">无法打开地图，请复制地址查询</string>
+    <string name="launch_error">营里见未能打开，请重试。</string>
+    <string name="launch_retry">重试</string>
+    <string name="launch_exit">退出</string>
+    <color name="launch_background">#F6F7F4</color>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F6F7F4</item>
-        <item name="android:statusBarColor">#F6F7F4</item>
+        <item name="android:windowBackground">@color/launch_background</item>
+        <item name="android:statusBarColor">@color/launch_background</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:navigationBarColor">#F6F7F4</item>
+        <item name="android:navigationBarColor">@color/launch_background</item>
+    </style>
+    <style name="LaunchTheme" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/launch_screen</item>
     </style>
 </resources>

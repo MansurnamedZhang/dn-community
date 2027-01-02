@@ -88,6 +88,7 @@ try {
     UNI_OUTPUT_DIR: build,
     VITE_DN_MODE: 'shared',
     DN_CHUNK_MANIFEST: '1',
+    DN_ANDROID_EMBEDDED: '1',
     DN_WEB_ORIGIN: port ? '' : process.env.DN_WEB_ORIGIN || origin,
     DN_WEB_ALIAS_ORIGIN: alias,
     DN_IMAGE_CDN_ORIGIN: images,

@@ -1,20 +1,219 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#f6f7f4" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="DN营里见" />
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="icon" type="image/png" href="/static/art/mark.png" />
-  <meta name="description" content="杭州创营 OPC 社区 · 活动与交流" />
-  <title>DN营里见</title>
-</head>
-<body>
-  <div id="app"><!--app-html--></div>
-  <script type="module" src="/src/main.ts"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f7f4" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="DN营里见" />
+    <meta name="description" content="杭州创营 OPC 社区 · 活动与交流" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="/static/art/mark.png" />
+    <title>DN营里见</title>
+    <style>
+      /* Do not expose the underlying form to autofill until it can accept input. */
+      #dn-launch ~ #app {
+        visibility: hidden;
+      }
+      #dn-launch {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 2147483646;
+        overflow: hidden;
+        background: #f6f7f4;
+        color: #173e31;
+        text-align: center;
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+      }
+      #dn-launch .dn-brand {
+        position: absolute;
+        top: calc(50% - 44px);
+        width: 100%;
+        z-index: 1;
+      }
+      #dn-launch .dn-mark {
+        display: block;
+        margin: 0 auto 18px;
+        border-radius: 22px;
+      }
+      #dn-launch strong {
+        display: block;
+        font-size: 27px;
+        font-weight: 700;
+        line-height: 1.35;
+        letter-spacing: 0.1em;
+        padding-left: 0.1em;
+      }
+      #dn-launch .dn-sub {
+        margin-top: 6px;
+        letter-spacing: 0.09em;
+        color: #537365;
+      }
+      #dn-launch .dn-lake {
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        width: 100%;
+        height: 23%;
+        max-height: 300px;
+        overflow: visible;
+      }
+      #dn-launch .dn-wait {
+        display: flex;
+        justify-content: center;
+        gap: 6px;
+        margin: 23px auto 0;
+      }
+      #dn-launch .dn-wait i {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: #287857;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #dn-launch .dn-wait i {
+          animation: dn-pulse 1.35s ease-in-out infinite;
+        }
+        #dn-launch .dn-wait i:nth-child(2) {
+          animation-delay: 0.16s;
+        }
+        #dn-launch .dn-wait i:last-child {
+          animation-delay: 0.32s;
+        }
+      }
+      @keyframes dn-pulse {
+        0%,
+        65%,
+        100% {
+          opacity: 0.26;
+        }
+        32% {
+          opacity: 1;
+        }
+      }
+      #dn-launch a {
+        display: inline-block;
+        padding: 12px 18px;
+        color: #176044;
+        text-decoration: underline;
+        text-underline-offset: 4px;
+        visibility: hidden;
+        animation: dn-retry 1ms 12s forwards;
+      }
+      #dn-launch.dn-stalled a {
+        visibility: visible;
+        animation: none;
+      }
+      @keyframes dn-retry {
+        to {
+          visibility: visible;
+        }
+      }
+      @media (max-height: 580px) {
+        #dn-launch .dn-lake {
+          height: 19%;
+        }
+        #dn-launch .dn-brand {
+          top: calc(46% - 44px);
+        }
+        #dn-launch .dn-mark {
+          margin-bottom: 12px;
+        }
+        #dn-launch .dn-wait {
+          margin-top: 14px;
+        }
+      }
+      @media (max-height: 415px) {
+        #dn-launch .dn-lake,
+        #dn-launch .dn-wait {
+          display: none;
+        }
+        #dn-launch .dn-brand {
+          top: 50%;
+          transform: translateY(-46%);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Independent of the Vue mount point, JS chunks, external styles and member data. -->
+    <div id="dn-launch">
+      <div class="dn-brand">
+        <svg class="dn-mark" width="88" height="88" viewBox="0 0 90 90" aria-hidden="true">
+          <rect width="90" height="90" rx="22.5" fill="#14553e" />
+          <path d="M15 64V26H31Q53 26 53 45T31 64Z" fill="#d8f88f" />
+          <path d="M27 36V54H31Q41 54 41 45T31 36Z" fill="#14553e" />
+          <path d="M44 64V26H54L65 46V26H76V64H66L55 44V64Z" fill="#f8ffea" />
+          <path d="M44 54L47 57L44 60Z" fill="#d8f88f" />
+        </svg>
+        <strong>营里见</strong>
+        <div class="dn-sub">杭州创营 OPC 社区</div>
+        <div class="dn-wait" role="status" aria-label="正在打开社区">
+          <i></i>
+          <i></i>
+          <i></i>
+        </div>
+        <a href="/">返回社区首页</a>
+      </div>
+      <svg class="dn-lake" viewBox="0 0 430 198" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+        <circle cx="103" cy="88" r="23" fill="#f4dea1" />
+        <path
+          fill="#e0eae1"
+          d="M-2500 48H-600Q-500 86-404 52T-278 47Q-198 100-127 70T-44 68Q-25 80 0 70Q29 57 59 80T124 95Q145 88 163 96T209 100Q254 68 288 80T353 69Q389 36 430 50Q478 72 523 43T611 47Q690 75 749 60T893 54H2800V198H-2500Z"
+        />
+        <path
+          fill="#cfe1d5"
+          d="M-2500 75H-562Q-471 79-433 67T-325 85Q-289 100-236 78T-87 82Q-47 96 0 74Q28 72 52 93T104 108T173 113T242 102T307 98Q344 71 368 84L430 60Q460 65 512 83T626 80Q696 39 790 78T928 88H2800V198H-2500Z"
+        />
+        <g fill="#80a994" transform="translate(351 50)">
+          <path
+            d="M0 0L1 7Q4 11 11 12L6 14V19H-6V14L-11 12Q-4 11-1 7ZM-6 18H6L13 21L7 23V28H-7V23L-13 21ZM-7 27H7L14 30L8 32V38H-8V32L-14 30ZM-8 36H8L16 39L9 41V53H-9V41L-16 39Z"
+          />
+        </g>
+        <path
+          fill="#adcbbb"
+          d="M-2500 89H-596Q-469 56-382 94T-202 97T-90 94Q-53 104 0 91Q23 87 50 104T129 123H248Q303 109 321 102T359 97Q411 64 430 87Q506 115 595 100T748 92T937 78H2800V198H-2500Z"
+        />
+        <path fill="#e5efea" d="M-2500 123H2800V198H-2500Z" />
+        <path
+          fill="#d1e4d9"
+          d="M-2500 124H2800V133H768L659 143L677 136L450 132L358 136L273 138L308 133H151L196 137L83 140L-57 133L-196 142L-175 134L-368 138L-540 133H-2500Z"
+        />
+        <g stroke="#fff" stroke-linecap="round" stroke-width="2" opacity=".85">
+          <path
+            d="M-406 157H-285M-368 169H-334M-219 135H-188M-138 175H-80M-72 140H-4M78 129H123M109 135H138M87 143H114M30 155H81M60 163H96M125 179H189M258 157H301M332 149H408M280 169H342M351 186H381M495 156H541M568 177H633M590 145H681M746 159H803"
+          />
+        </g>
+        <g fill="#739e89" transform="translate(210 153)">
+          <path d="M0 0Q15 3 33 0L28 5H6Z M9 0Q10-10 20-7Q24-6 25 0Z" />
+          <path
+            d="M4 2L-6 7M4 2L6-6"
+            fill="none"
+            stroke="#739e89"
+            stroke-linecap="round"
+            stroke-width="1.5"
+          />
+        </g>
+        <path
+          d="M54 52Q59 50 63 55Q65 49 71 48M77 37Q81 36 84 40Q87 36 90 36"
+          stroke="#89a99a"
+          fill="none"
+          stroke-width="1.7"
+          stroke-linecap="round"
+        />
+      </svg>
+    </div>
+    <div id="app"><!--app-html--></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>

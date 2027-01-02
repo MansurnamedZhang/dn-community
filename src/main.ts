@@ -8,7 +8,9 @@ import WebUpdateNotice from './components/web/WebUpdateNotice.vue'
 import { startWebUpdates } from './lib/webUpdate'
 import { initWebInstall } from './lib/webInstall'
 import { initWebSurface } from './lib/webSurface'
+import { startLaunch } from './lib/launch'
 
+if (typeof document !== 'undefined') startLaunch()
 // Capture the one-shot prompt before the async gate or home page mounts.
 const apk = typeof window !== 'undefined' && initWebSurface()
 if (!apk && import.meta.env.VITE_DN_MODE === 'shared' && typeof window !== 'undefined') initWebInstall()

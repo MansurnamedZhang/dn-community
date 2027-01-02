@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Resvg } from '@resvg/resvg-js'
+import { appleLaunchLinks } from './apple-launch.mjs'
 
 const output = resolve(import.meta.dirname, '..', process.env.UNI_OUTPUT_DIR || 'dist/build/h5')
-const index = readFileSync(join(output, 'index.html'))
+let index = readFileSync(join(output, 'index.html'), 'utf8')
 const write = (file, data) => writeFileSync(join(output, file), data)
 
 // Use the original curves from scripts/art.mjs with a full-bleed background.
@@ -25,6 +26,26 @@ function icon(name, size, purpose = 'any') {
 }
 
 icon('apple-touch-icon.png', 180)
+if (index.includes('id="dn-launch"')) {
+  // uni and Vite put blocking stylesheets in the head. Start fetching immediately,
+  // but let the inline launch screen paint before the application activates them.
+  const stylesheet = /\srel\s*=\s*(["'])stylesheet\1/i
+  index = index.replace(/<link\b[^>]*>/gi, (tag) => {
+    if (!stylesheet.test(tag)) return tag
+    if (!/\shref\s*=\s*(["'])\/assets\/[^"']+\.css\1/i.test(tag)) throw Error('启动页存在未知的阻塞样式表')
+    return tag.replace(stylesheet, ' rel="preload" as="style" data-dn-style')
+  })
+  // A broken entry bundle must not lose a bookmark's path, query or hash.
+  // This independent, nonblocking handler also works with script-src 'self'.
+  const rescue = `(function(){var a=document.querySelector('#dn-launch a');if(!a)return;
+a.textContent='重新加载';a.onclick=function(e){e.preventDefault();location.reload()}})()`
+  const file = 'assets/dn-retry-' + createHash('sha256').update(rescue).digest('hex').slice(0, 8) + '.js'
+  write(file, rescue)
+  index = index.replace('</body>', `<script async fetchpriority="low" src="/${file}"></script>\n  </body>`)
+  if (process.env.DN_ANDROID_EMBEDDED !== '1')
+    index = index.replace('</head>', () => appleLaunchLinks(write, logo()) + '\n  </head>')
+  write('index.html', index)
+}
 const manifest = JSON.stringify(
   {
     id: '/',
