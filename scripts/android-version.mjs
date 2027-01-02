@@ -1,5 +1,5 @@
-export const versionCode = 10004
-export const versionName = '1.0.0-preview.4'
+export const versionCode = 10005
+export const versionName = '1.0.0-preview.5'
 
 // The pin identifies a public signing certificate. No key material goes into the source tree.
 export function previewSigner(env) {

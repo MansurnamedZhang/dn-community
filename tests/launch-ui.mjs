@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
+import { versionName } from '../scripts/android-version.mjs'
 import { reviewSite } from '../scripts/review-local.mjs'
 
 const shots = process.env.DN_LAUNCH_SHOTS
@@ -83,7 +84,7 @@ async function exercise(mode, viewport) {
     viewport,
     isMobile: !desktop,
     hasTouch: !desktop,
-    ...(!desktop && { userAgent: chrome + (apk ? ' DNCommunityAndroid/1.0.0-preview.4' : '') }),
+    ...(!desktop && { userAgent: chrome + (apk ? ' DNCommunityAndroid/' + versionName : '') }),
     serviceWorkers: 'block',
   })
   const release = Promise.withResolvers()

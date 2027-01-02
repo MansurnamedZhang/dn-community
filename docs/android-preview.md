@@ -1,6 +1,6 @@
 # 营里见 Android 预览版
 
-当前版本为 `1.0.0-preview.4`（版本号 `10004`）。APK 内置 H5 页面、脚本、图标和通用插画，由 Android System WebView 显示。登录、活动、聊天和成员图片需要网络。网站发布不会替换包内资源，更新需安装新版 APK。
+当前版本为 `1.0.0-preview.5`（版本号 `10005`）。APK 内置 H5 页面、脚本、图标和通用插画，由 Android System WebView 显示。登录、活动、聊天和成员图片需要网络。网站发布不会替换包内资源，更新需安装新版 APK。
 
 站点启用更新后，应用回到前台时每隔至少 6 小时自动检查一次。选择「稍后」可推迟提醒 24 小时，也可在「我的」手动检查更新。确认后才会下载。若系统要求授权，请先允许此应用安装未知应用，再按系统提示确认安装。尚不支持检查更新的旧版需手动下载同一签名的新版覆盖安装。
 
@@ -20,7 +20,7 @@ $env:DN_ANDROID_APPLICATION_ID = 'org.example.yinglijian'
 npm.cmd run build:android
 ```
 
-产物为 `.qa/android/preview-10004/yinglijian-preview.apk`。脚本编译共享前端，在独立临时目录使用 aapt2、javac、D8 和 zipalign 打包，验证签名后写入输出目录。构建不会发布 Worker 或替换站点资源。图片由系统选择器提供，海报由用户在系统对话框选择保存位置。
+产物为 `.qa/android/preview-10005/yinglijian-preview.apk`。脚本编译共享前端，在独立临时目录使用 aapt2、javac、D8 和 zipalign 打包，验证签名后写入输出目录。构建不会发布 Worker 或替换站点资源。图片由系统选择器提供，海报由用户在系统对话框选择保存位置。
 
 预览包使用 `DN_WEB_ALIAS_ORIGIN`，未设别名时使用 `DN_WEB_ORIGIN`。登录后操作会写入所连站点。安装不继承其他浏览器的登录状态。
 
@@ -29,9 +29,9 @@ npm.cmd run build:android
 ## 发布更新
 
 1. 在同一 PowerShell 会话中设置 `DN_ANDROID_CERT_SHA256`、`DN_ANDROID_APPLICATION_ID`、`DN_WEB_ORIGIN` 和 `DN_IMAGE_CDN_ORIGIN`。如有第二入口，沿用 `DN_WEB_ALIAS_ORIGIN`。保持原应用 ID 和签名，确认版本号高于已分发版本，重新运行 `npm.cmd run build:android`。
-2. 运行 `node scripts/android-release.mjs prepare '更新说明'`，将说明换成本次变更。此步只在本机校验签名并生成候选清单 `.qa/android/preview-10004/releases.json`。用 `Get-FileHash .qa/android/preview-10004/yinglijian-preview.apk -Algorithm SHA256` 核对清单中的 APK 摘要。上传时使用 APK 文件摘要，切勿填入签名证书指纹。
+2. 运行 `node scripts/android-release.mjs prepare '更新说明'`，将说明换成本次变更。此步只在本机校验签名并生成候选清单 `.qa/android/preview-10005/releases.json`。用 `Get-FileHash .qa/android/preview-10005/yinglijian-preview.apk -Algorithm SHA256` 核对清单中的 APK 摘要。上传时使用 APK 文件摘要，切勿填入签名证书指纹。
 3. 确认分发后，运行 `node scripts/android-release.mjs upload <核对后的 sha256>`，把含尖括号的部分替换为实际摘要。此步使用 `.private/dn-images.json` 中已有的 COS/CDN 授权，上传并回读校验通过后才写入本机忽略的 `.private/android/releases.json`。
-4. 保留同一组域名、应用 ID 和 `DN_ANDROID_CERT_SHA256`，运行 `npm.cmd run build:shared`。Worker 构建会核对本地清单所附的公钥证书和各版本签名。没有本机清单时，在线更新默认关闭。按[共享版说明](shared.md)验收并另行部署 Worker。部署后核对版本接口 `/api/android/preview`、最新安装包 `/api/android/preview.apk` 和固定版本 `/api/android/1.0.0-preview.4.apk`。
+4. 保留同一组域名、应用 ID 和 `DN_ANDROID_CERT_SHA256`，运行 `npm.cmd run build:shared`。Worker 构建会核对本地清单所附的公钥证书和各版本签名。没有本机清单时，在线更新默认关闭。按[共享版说明](shared.md)验收并另行部署 Worker。部署后核对版本接口 `/api/android/preview`、最新安装包 `/api/android/preview.apk` 和固定版本 `/api/android/1.0.0-preview.5.apk`。
 
 ## 分享下载页
 
@@ -49,7 +49,7 @@ npm.cmd run build:android
 npm.cmd run build:android -- --qa-port=63932
 $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
 & $adb -s $device reverse --no-rebind tcp:63932 "tcp:$port"
-& $adb -s $device install -r .qa/android/preview-10004/yinglijian-qa.apk
+& $adb -s $device install -r .qa/android/preview-10005/yinglijian-qa.apk
 $app = if ($env:DN_ANDROID_APPLICATION_ID) { $env:DN_ANDROID_APPLICATION_ID } else { 'org.example.yinglijian' }
 & $adb -s $device shell am start -W -n "$app/org.example.yinglijian.MainActivity"
 ```
@@ -58,7 +58,7 @@ QA 包仅连接手机回环地址并启用 WebView 调试。它与预览包签�
 
 ```powershell
 & $adb -s $device reverse --remove tcp:63932
-& $adb -s $device install -r .qa/android/preview-10004/yinglijian-preview.apk
+& $adb -s $device install -r .qa/android/preview-10005/yinglijian-preview.apk
 ```
 
 ## 验收
