@@ -7,7 +7,7 @@ import { h, render } from 'vue'
 import WebUpdateNotice from './components/web/WebUpdateNotice.vue'
 import { startWebUpdates } from './lib/webUpdate'
 import { initWebInstall } from './lib/webInstall'
-import { initWebSurface } from './lib/webSurface'
+import { initWebSurface, supportsWebUpdates } from './lib/webSurface'
 import { startLaunch } from './lib/launch'
 
 if (typeof document !== 'undefined') startLaunch()
@@ -23,9 +23,9 @@ async function registerWorker() {
     // Some embedded browsers expose serviceWorker but disable registration.
   }
 }
-if (!apk && import.meta.env.PROD && typeof window !== 'undefined') {
-  if (window.isSecureContext) void registerWorker()
-  if (import.meta.env.VITE_DN_MODE === 'shared') {
+if (import.meta.env.PROD && typeof window !== 'undefined') {
+  if (!apk && window.isSecureContext) void registerWorker()
+  if (import.meta.env.VITE_DN_MODE === 'shared' && supportsWebUpdates()) {
     // The page stack can start at a deep link. Keep one prompt outside the
     // router so back navigation and cached pages never duplicate it.
     const host = document.createElement('div')

@@ -40,6 +40,7 @@ secrets.json
 *.pass
 *.apk
 *.apk.idsig
+/cloud/android-releases.json
 *.aab
 /android/local.properties
 /android/key.properties

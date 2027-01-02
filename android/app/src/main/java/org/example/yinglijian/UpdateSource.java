@@ -116,18 +116,50 @@ final class UpdateSource {
         verifyBytes(input, output, release.size, release.sha256, progress);
     }
 
-    static File verifiedCache(Context context, String hash, int version) throws Exception {
-        if (!hash.matches("[a-f0-9]{64}") || version <= BuildConfig.VERSION_CODE)
+    // A UI hint only. Installation always requires a fresh signed release and full verification.
+    static boolean hasCache(Context context, Release release) {
+        File file = new File(new File(context.getCacheDir(), "updates"), release.sha256 + ".apk");
+        return file.isFile() && file.length() == release.size;
+    }
+
+    private static Release refresh(Context context, String hash, int version) throws Exception {
+        if (hash == null || !hash.matches("[a-f0-9]{64}") || version <= BuildConfig.VERSION_CODE)
             throw new SecurityException("Invalid cached release");
-        File file = new File(new File(context.getCacheDir(), "updates"), hash + ".apk");
-        long size = file.length();
-        File expected = new File(new File(context.getCacheDir().getCanonicalFile(), "updates"), hash + ".apk");
-        if (!file.isFile() || size < 1 || size > MAX_APK || !file.getCanonicalFile().equals(expected))
-            throw new IOException("Invalid cached file");
+        Release release = check(context);
+        if (release == null || release.versionCode != version || !hash.equals(release.sha256))
+            throw new IOException("Release changed");
+        return release;
+    }
+
+    private static File cacheTarget(Context context, Release release) throws IOException {
+        File cache = context.getCacheDir();
+        String name = release.sha256 + ".apk";
+        File file = new File(new File(cache, "updates"), name);
+        File expected = new File(new File(cache.getCanonicalFile(), "updates"), name);
+        if (!file.getCanonicalFile().equals(expected)) throw new IOException("Invalid cache path");
+        return file;
+    }
+
+    // Returning from settings never authorizes a new transfer.
+    static File verifiedCache(Context context, String hash, int version) throws Exception {
+        Release release = refresh(context, hash, version);
+        File file = cacheTarget(context, release);
+        verifyCacheBytes(file, release);
+        return verifyApk(context, file, release);
+    }
+
+    private static void verifyCacheBytes(File file, Release release) throws Exception {
+        checkCancelled();
+        if (!file.isFile() || file.length() != release.size) throw new IOException("Invalid cached file");
         try (FileInputStream in = new FileInputStream(file)) {
-            verifyBytes(in, null, size, hash, null);
+            verifyBytes(in, null, release.size, release.sha256, null);
         }
-        ApkInstaller.verify(context, file, version);
+    }
+
+    private static File verifyApk(Context context, File file, Release release) throws Exception {
+        checkCancelled();
+        ApkInstaller.verify(context, file, release.versionCode);
+        checkCancelled();
         return file;
     }
 
@@ -155,10 +187,26 @@ final class UpdateSource {
 
     static File download(Context context, Release selected, Progress progress) throws Exception {
         // Refresh the 10-minute CDN ticket, and stop if the operator changed the release.
-        Release release = check(context);
-        if (release == null || selected.versionCode != release.versionCode || !selected.sha256.equals(release.sha256))
+        Release release = refresh(context, selected.sha256, selected.versionCode);
+        if (selected.size != release.size || !selected.versionName.equals(release.versionName))
             throw new IOException("Release changed");
-        File directory = new File(context.getCacheDir(), "updates");
+        File target = cacheTarget(context, release);
+        if (target.isFile()) {
+            boolean intact = false;
+            try {
+                verifyCacheBytes(target, release);
+                intact = true;
+            } catch (InterruptedIOException cancelled) {
+                throw cancelled;
+            } catch (IOException | SecurityException invalid) {
+                checkCancelled();
+                if (!target.delete() && target.exists()) throw invalid;
+            }
+            // If these exact signed bytes fail Android's checks, downloading them again cannot help.
+            if (intact) return verifyApk(context, target, release);
+        }
+        checkCancelled();
+        File directory = target.getParentFile();
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("No cache");
         File[] files = directory.listFiles();
         if (files != null) for (File old : files) {
@@ -168,7 +216,6 @@ final class UpdateSource {
         }
         if (directory.getUsableSpace() < release.size + 1024 * 1024) throw new IOException("Not enough space");
         File temp = File.createTempFile("part-", ".apk", directory);
-        File target = new File(directory, release.sha256 + ".apk");
         try {
             HttpURLConnection request = connect(release.url);
             try {
@@ -182,9 +229,7 @@ final class UpdateSource {
             } finally {
                 request.disconnect();
             }
-            checkCancelled();
-            ApkInstaller.verify(context, temp, release.versionCode);
-            checkCancelled();
+            verifyApk(context, temp, release);
             if (!temp.renameTo(target)) throw new IOException("Cannot save app");
             return target;
         } finally {

@@ -10,6 +10,7 @@
     "build:web": "uni build -p h5 && node scripts/pwa.mjs",
     "build:shared": "node scripts/build-shared.mjs",
     "build:android": "node scripts/build-android.mjs",
+    "test:android-shell": "node tests/android-shell.mjs && node tests/web-update-ui.mjs && node tests/page-recovery-ui.mjs",
     "test:android-update": "node --test tests/android-settings.test.mjs tests/android-distribution.test.mjs && node tests/android-update-source.mjs && node tests/android-update-worker.mjs && node tests/android-gate-ui.mjs",
     "test:launch": "node --test tests/apple-launch.test.mjs && node tests/launch-ui.mjs",
     "test:download": "node --test tests/download-page.test.mjs && node tests/download-ui.mjs",

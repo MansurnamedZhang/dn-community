@@ -9,20 +9,21 @@ import {
   writeFileSync,
   rmSync,
 } from 'node:fs'
-import { join, resolve, relative, dirname, extname, delimiter } from 'node:path'
+import { join, resolve, dirname, extname, delimiter } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { androidEndpoints, androidSettings } from './android-settings.mjs'
 import { previewSigner, versionCode, versionName } from './android-version.mjs'
+import { iconPng, offlinePage } from './site-art.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const flags = process.argv.slice(2)
 const loopback = flags.find((x) => x.startsWith('--qa-port='))
 assert.ok(flags.length === Number(!!loopback), 'Only --qa-port=PORT is supported')
 const port = loopback && Number(loopback.slice(10))
-const { origin, images, applicationId, alias } = androidSettings(process.env, port)
+const { origin, images, applicationId } = androidSettings(process.env, port)
 const input = join(root, 'android/app/src/main')
 const sdk = process.env.ANDROID_HOME || join(process.env.LOCALAPPDATA, 'Android/Sdk')
 const tools = join(sdk, 'build-tools', process.env.DN_ANDROID_TOOLS || '36.0.0')
@@ -83,36 +84,10 @@ function signer() {
   }
 }
 try {
-  const build = dir('web')
-  const env = {
-    UNI_OUTPUT_DIR: build,
-    VITE_DN_MODE: 'shared',
-    DN_CHUNK_MANIFEST: '1',
-    DN_ANDROID_EMBEDDED: '1',
-    DN_WEB_ORIGIN: port ? '' : process.env.DN_WEB_ORIGIN || origin,
-    DN_WEB_ALIAS_ORIGIN: alias,
-    DN_IMAGE_CDN_ORIGIN: images,
-  }
-  run(process.execPath, ['node_modules/@dcloudio/vite-plugin-uni/bin/uni.js', 'build', '-p', 'h5'], env)
-  run(process.execPath, ['scripts/pwa.mjs'], env)
-  const version = JSON.parse(readFileSync(join(build, 'version.json'))).version
-  const site = dir('assets/site')
+  // WebView loads the community online. Keep only the fallback and the public
+  // endpoint identity checked by SignRelease before preparing a release.
+  writeFileSync(join(dir('assets'), 'offline.html'), offlinePage(true))
   writeFileSync(path('assets/android-build.json'), androidEndpoints({ origin, images }))
-  const allowed =
-    /^(?:(?:assets|static|room\/static)\/[\w./@-]+\.(?:js|mjs|css|png|webp|jpe?g|gif|avif|svg|ico|woff2?|ttf|otf)|index\.html|version\.json|manifest\.webmanifest|(?:apple-touch-icon|icon-192|icon-512|icon-maskable)\.png)$/
-  for (const item of readdirSync(build, { recursive: true, withFileTypes: true })) {
-    if (!item.isFile()) continue
-    const from = join(item.parentPath, item.name)
-    const name = relative(build, from).replaceAll('\\', '/')
-    if (!allowed.test(name) || /(^|\/)\./.test(name)) continue
-    const to = join(site, name)
-    mkdirSync(dirname(to), { recursive: true })
-    copyFileSync(from, to)
-  }
-  const html = readFileSync(join(site, 'index.html'), 'utf8')
-  assert.ok(html.includes('content="' + version + '"'))
-  for (const [, asset] of html.matchAll(/(?:src|href)="\/([^"]+)"/g))
-    assert.ok(existsSync(join(site, asset)), asset)
   const manifest = readFileSync(join(input, 'AndroidManifest.xml'), 'utf8').replace(
     'android:authorities="org.example.yinglijian.updates"',
     'android:authorities="' + applicationId + '.updates"',
@@ -127,7 +102,7 @@ try {
   const aapt = join(tools, 'aapt2.exe')
   run(aapt, ['compile', '--dir', join(input, 'res'), '-o', path('res.zip')])
   const res = dir('icon/drawable-nodpi')
-  copyFileSync(join(build, 'icon-512.png'), join(res, 'dn_icon.png'))
+  writeFileSync(join(res, 'dn_icon.png'), iconPng(512))
   run(aapt, ['compile', '--dir', path('icon'), '-o', path('icon.zip')])
   run(aapt, [
     'link',
@@ -194,11 +169,11 @@ try {
   const entries = spawnSync(jdk('jar'), ['tf', path('raw.apk')], { encoding: 'utf8', windowsHide: true })
   assert.equal(entries.status, 0)
   const names = new Set(entries.stdout.split(/\r?\n/))
-  assert.ok(names.has('assets/site/index.html') && names.has('classes.dex') && !entries.stdout.includes('\\'))
-  for (const file of readdirSync(site, { recursive: true, withFileTypes: true })) {
-    if (file.isFile())
-      assert.ok(names.has(relative(tmp, join(file.parentPath, file.name)).replaceAll('\\', '/')), file.name)
-  }
+  assert.ok(names.has('classes.dex') && !entries.stdout.includes('\\'))
+  assert.deepEqual(
+    [...names].filter((name) => name.startsWith('assets/') && !name.endsWith('/')).sort(),
+    ['assets/android-build.json', 'assets/offline.html'],
+  )
   run(join(tools, 'zipalign.exe'), ['-f', '4', path('raw.apk'), path('aligned.apk')])
   signer()
   const apksigner = join(tools, 'lib/apksigner.jar')
@@ -230,7 +205,7 @@ try {
     assert.ok(digest?.toLowerCase() === pin, 'Different preview signing certificate')
   }
   copyFileSync(path('app.apk'), result)
-  console.log('APK verified', result, version)
+  console.log('APK verified', result, versionName, versionCode)
 } finally {
   if (dirname(tmp) === resolve(tmpdir()) && /^dn-apk-[a-zA-Z0-9]+$/.test(tmp.slice(dirname(tmp).length + 1)))
     rmSync(tmp, { recursive: true, force: true })

@@ -1,14 +1,27 @@
 <script setup lang="ts">
 import { applyWebUpdate, deferWebUpdate, webUpdate } from '@/lib/webUpdate'
+import { activeOnlineRecovery } from '@/lib/pageRecovery'
 import { keyboardButton } from '@/lib/webLayout'
+import { isOnlineAndroidApp } from '@/lib/webSurface'
 import WebIcon from './WebIcon.vue'
+
+const onlineApp = isOnlineAndroidApp()
 </script>
 
 <template>
-  <view v-if="webUpdate.visible" class="web-update-notice" role="region" aria-label="网页更新">
+  <view
+    v-if="webUpdate.visible && !activeOnlineRecovery"
+    class="web-update-notice"
+    role="region"
+    aria-label="网页更新"
+  >
     <view class="update-heading" role="status">
-      <WebIcon name="download" :size="18" color="#126b50" />
-      <text>发现新版本</text>
+      <WebIcon :name="onlineApp ? 'rotate-ccw' : 'download'" :size="18" color="#126b50" />
+      <view v-if="onlineApp">
+        页面有更新
+        <view class="update-detail">无需重装应用</view>
+      </view>
+      <text v-else>发现新版本</text>
     </view>
     <button
       v-bind="keyboardButton"
@@ -24,7 +37,7 @@ import WebIcon from './WebIcon.vue'
       :disabled="webUpdate.applying"
       @tap="applyWebUpdate"
     >
-      {{ webUpdate.applying ? '检查中…' : '立即更新' }}
+      {{ webUpdate.applying ? '检查中…' : onlineApp ? '刷新页面' : '立即更新' }}
     </button>
     <view v-if="webUpdate.warning" class="update-warning" role="alert">{{ webUpdate.warning }}</view>
   </view>
@@ -58,6 +71,11 @@ import WebIcon from './WebIcon.vue'
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.update-detail {
+  color: #52695f;
+  font-size: 12px;
+  font-weight: 400;
 }
 .web-update-notice button {
   min-height: 44px;

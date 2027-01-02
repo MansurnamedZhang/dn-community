@@ -10,6 +10,14 @@ const css = /^\/assets\/detail-[^/]+\.css$/
 let site, browser, context
 let stage = 'local setup'
 
+function setApkAgent(page, online) {
+  return page.addInitScript((online) => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value: navigator.userAgent + ' DNCommunityAndroid/1.0.0-preview.9' + (online ? ' DNOnline/1' : ''),
+    })
+  }, online)
+}
+
 async function createTopic() {
   const page = await context.newPage()
   await page.goto(site.origin, { waitUntil: 'domcontentloaded' })
@@ -39,6 +47,10 @@ async function exercise({ version, target }, asset, state, stale = false, scenar
   stage = (asset === js ? 'JS' : 'CSS') + ' / ' + (scenario || state || 'automatic recovery')
   // A new tab isolates the per-tab reload guard while preserving the local login.
   const page = await context.newPage()
+  if (scenario === 'online APK' || scenario === 'bundled APK') {
+    await page.setViewportSize({ width: 320, height: 720 })
+    await setApkAgent(page, scenario === 'online APK')
+  }
   if (scenario === 'storage disabled') {
     await page.addInitScript(() => {
       const setItem = Storage.prototype.setItem
@@ -66,6 +78,10 @@ async function exercise({ version, target }, asset, state, stale = false, scenar
     (url) => url.origin === site.origin,
     async (route, request) => {
       const { pathname } = new URL(request.url())
+      if (scenario === 'bundled APK' && pathname === '/version.json') {
+        probes++
+        return route.abort()
+      }
       if (request.resourceType() === 'document' && pathname === '/') {
         documents++
         if (documents > 2 + autoReloads) return route.abort()
@@ -113,6 +129,10 @@ async function exercise({ version, target }, asset, state, stale = false, scenar
     assert.equal(documents, 1 + autoReloads)
     assert.equal(page.url(), target)
     assert.ok(await error.isVisible())
+    if (scenario === 'online APK') {
+      assert.equal(await error.locator('.page-retry').innerText(), '刷新页面')
+      assert.equal(await page.locator('.web-update-notice').count(), 0)
+    }
     if (state === 'update') assert.ok(failures >= 1 + autoReloads)
     retrying = true
     if (state === 'offline') await context.setOffline(false)
@@ -124,15 +144,17 @@ async function exercise({ version, target }, asset, state, stale = false, scenar
   assert.equal(page.url(), target)
   assert.equal(documents, 2 + autoReloads)
   assert.ok(failures > 0)
-  if (state !== 'offline') assert.ok(probes > 0)
+  if (scenario === 'bundled APK') assert.equal(probes, 0)
+  else if (state !== 'offline') assert.ok(probes > 0)
   assert.equal(await page.locator('.page-load-error, .uni-async-error, uni-async-error').count(), 0)
   await page.close()
   console.log('PASS', stage, { documents, failures, probes })
 }
 
-async function protectDraft({ target }, kind) {
-  stage = 'unsent draft / ' + kind
+async function protectDraft({ target }, kind, onlineApp = false) {
+  stage = 'unsent draft / ' + kind + (onlineApp ? ' / online APK' : '')
   const page = await context.newPage()
+  if (onlineApp) await setApkAgent(page, true)
   if (kind === 'comment') await page.setViewportSize({ width: 360, height: 750 })
   let documents = 0
   await page.route(
@@ -169,8 +191,14 @@ async function protectDraft({ target }, kind) {
     await page.locator('.directory .member .profile').first().click()
   }
   await page.locator('.page-load-error[data-state="draft"]').waitFor()
-  page.once('dialog', (dialog) => dialog.dismiss())
-  await page.locator('.page-retry').click()
+  if (onlineApp) {
+    await page.locator('.page-retry').filter({ hasText: '重新检查' }).click()
+    assert.ok(await page.locator('.page-load-error[data-state="draft"]').isVisible())
+    assert.equal(await page.locator('.web-update-notice').count(), 0)
+  } else {
+    page.once('dialog', (dialog) => dialog.dismiss())
+    await page.locator('.page-retry').click()
+  }
   await page.locator('.page-back').click()
   if (kind === 'announcement') await adminTab('社区公告')
   if (kind === 'collapsed') {
@@ -180,6 +208,100 @@ async function protectDraft({ target }, kind) {
   await field.waitFor()
   assert.equal(await field.inputValue(), draft)
   assert.equal(documents, 1)
+  await page.close()
+  console.log('PASS', stage)
+}
+
+async function recoverAfterWrite({ target, version }) {
+  stage = 'online APK / recheck after queued write'
+  const page = await context.newPage()
+  await setApkAgent(page, true)
+  await page.setViewportSize({ width: 360, height: 750 })
+  const pending = Promise.withResolvers()
+  const isLike = (req) => req.url() === site.origin + '/api/action' && req.postDataJSON()?.type === 'like'
+  const latest = (version[0] === '0' ? '1' : '0') + version.slice(1)
+  let documents = 0
+  let writes = 0
+  let missing = false
+  await page.route(
+    (url) => url.origin === site.origin,
+    async (route, req) => {
+      const path = new URL(req.url()).pathname
+      if (req.resourceType() === 'document') documents++
+      if (isLike(req)) {
+        writes++
+        await pending.promise
+      }
+      if (documents === 1 && path.includes('/pages-person.')) {
+        missing = true
+        return route.fulfill({ status: 404, body: '' })
+      }
+      if (documents === 1 && missing && path === '/version.json')
+        return route.fulfill({ json: { version: latest } })
+      return route.continue()
+    },
+  )
+  try {
+    await page.goto(target)
+    await Promise.all([
+      page.waitForRequest(isLike),
+      page.locator('.story .action').filter({ hasText: '点赞' }).click(),
+    ])
+    await page.locator('.story .author').click()
+    const blocked = page.locator('.page-load-error[data-state="draft"] .page-retry')
+    await blocked.filter({ hasText: '重新检查' }).click()
+    assert.ok(await blocked.isVisible())
+    const destination = page.url()
+    const finished = page.waitForEvent('requestfinished', isLike)
+    pending.resolve()
+    await finished
+    await blocked.click()
+    const refresh = page.locator('.page-load-error[data-state="update"] .page-retry')
+    await refresh.filter({ hasText: '刷新页面' }).waitFor()
+    assert.equal(documents, 1)
+    await refresh.click()
+    await page.locator('.person .profile').waitFor()
+    assert.equal(page.url(), destination)
+    assert.equal(documents, 2)
+    assert.equal(writes, 1)
+  } finally {
+    pending.resolve()
+    await page.close()
+  }
+  console.log('PASS', stage)
+}
+
+async function backFromEntry({ target }) {
+  stage = 'online APK / direct entry with no previous app page'
+  const page = await context.newPage()
+  await setApkAgent(page, true)
+  // Give the tab a real preceding document outside the router.
+  await page.goto(site.origin + '/version.json')
+  let documents = 0
+  await page.route(
+    (url) => url.origin === site.origin,
+    (route, req) => {
+      if (req.resourceType() === 'document') documents++
+      if (js.test(new URL(req.url()).pathname)) return route.fulfill({ status: 404, body: '' })
+      return route.continue()
+    },
+  )
+  await page.goto(target)
+  await page.locator('.page-load-error[data-state="unavailable"]').waitFor()
+  assert.ok(await page.evaluate(() => history.length > 1 && !history.state?.back))
+  // An unsaved field outside the failed component must survive the fallback.
+  await page.evaluate(() => {
+    const draft = document.createElement('textarea')
+    draft.id = 'entry-draft'
+    draft.value = '保留草稿'
+    document.body.appendChild(draft)
+  })
+  await page.locator('.page-retry').click()
+  await page.locator('.page-load-error[data-state="draft"] .page-back').click()
+  await page.locator('.feed .compose').waitFor()
+  assert.equal(page.url(), target.split('#')[0] + '#/pages/index')
+  assert.equal(documents, 1)
+  assert.equal(await page.locator('#entry-draft').inputValue(), '保留草稿')
   await page.close()
   console.log('PASS', stage)
 }
@@ -211,7 +333,12 @@ try {
   await exercise(fixture, css, 'network')
   await exercise(fixture, js, 'offline')
   await exercise(fixture, js, 'update', true)
+  await exercise(fixture, js, 'update', true, 'online APK')
+  await exercise(fixture, js, 'unavailable', true, 'bundled APK')
   for (const kind of ['comment', 'collapsed', 'announcement']) await protectDraft(fixture, kind)
+  await protectDraft(fixture, 'comment', true)
+  await recoverAfterWrite(fixture)
+  await backFromEntry(fixture)
   await exercise(fixture, js, 'update', true, 'storage disabled')
   await exercise(fixture, js, 'update', true, 'alternating releases')
   await exercise(fixture, js, 'unavailable', true, 'malformed')

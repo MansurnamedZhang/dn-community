@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.net.http.HttpResponseCache;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceError;
@@ -15,128 +16,140 @@ import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
 
-/** The hash router always runs the APK's index, even on reload or a failed asset read. */
 final class SiteClient extends WebViewClient {
     private static final Uri SITE = Uri.parse(BuildConfig.ORIGIN);
-    private static final String CDN = BuildConfig.IMAGES + "/dn-v1/";
-    private static final String SOCKET = ("https".equals(SITE.getScheme()) ? "wss://" : "ws://")
-            + SITE.getEncodedAuthority();
-    private static final String CSP = "default-src 'none'; script-src " + BuildConfig.ORIGIN
-            + "/assets/; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;"
-            + " media-src 'self' blob:; font-src 'self' data:; manifest-src 'self';"
-            + " connect-src 'self' blob: " + SOCKET + (BuildConfig.QA ? "" : " " + CDN)
-            + "; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-    // Validate the encoded path. No %-escapes, dot segments, hidden files or backslashes.
-    private static final Pattern ASSET = Pattern.compile("(/[A-Za-z0-9_-][A-Za-z0-9_@.-]*)+");
+    private final CommunitySite site = new CommunitySite(BuildConfig.ORIGIN, BuildConfig.QA);
     private final AssetManager assets;
+    private final File scriptCache;
     private final PosterSaver posters;
     private final UpdateController updates;
-    private Consumer<Boolean> launch;
+    private final Runnable beginLaunch;
+    private final Consumer<Boolean> finishLaunch;
+
+    // The request interception thread never touches the Activity or any message port.
+    private long navigation;
     private boolean frameRequested;
+    private boolean failed;
+    private boolean closed;
     private WebMessagePort updatePort;
 
-    SiteClient(AssetManager assets, PosterSaver posters, UpdateController updates, Consumer<Boolean> launch) {
-        boolean validOrigin = BuildConfig.QA
-                ? BuildConfig.ORIGIN.matches("http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}") && SITE.getPort() <= 65535
-                : "https".equals(SITE.getScheme()) && SITE.getHost() != null && SITE.getPort() == -1
-                  && SITE.getUserInfo() == null && SITE.getEncodedPath().isEmpty()
-                  && SITE.getQuery() == null && SITE.getFragment() == null;
-        if (!validOrigin) throw new IllegalStateException("Invalid site for this build");
+    SiteClient(AssetManager assets, File cacheDir, PosterSaver posters, UpdateController updates,
+               Runnable beginLaunch, Consumer<Boolean> finishLaunch) {
         this.assets = assets;
+        this.scriptCache = new File(cacheDir, "web-scripts");
         this.posters = posters;
         this.updates = updates;
-        this.launch = launch;
+        this.beginLaunch = beginLaunch;
+        this.finishLaunch = finishLaunch;
     }
 
     @Override
     public void onPageStarted(WebView view, String url, Bitmap favicon) {
-        disconnectUpdatePort();
-        posters.close();
+        if (closed) return;
+        navigation++;
+        disconnect();
+        failed = false;
+        frameRequested = false;
+        beginLaunch.run();
     }
 
     @Override
     public void onPageCommitVisible(WebView view, String url) {
-        Uri page = Uri.parse(url);
-        if (onSite(page) && entry(page)) awaitFirstFrame(view);
+        awaitFirstFrame(view, url);
     }
 
-    private void awaitFirstFrame(WebView view) {
-        if (launch == null || frameRequested) return;
-        frameRequested = true;
-        // A commit alone may still draw just the WebView background.
-        view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
-            @Override public void onComplete(long requestId) {
-                completeLaunch(true);
-            }
-        });
+    private void awaitFirstFrame(WebView view, String url) {
+        if (!closed && !failed && site.entry(url) && !frameRequested) {
+            frameRequested = true;
+            // A visual callback from the previous document must not reveal a blank new page.
+            view.postVisualStateCallback(navigation, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long id) {
+                    if (id == navigation && !failed && !closed) finishLaunch.accept(true);
+                }
+            });
+        }
+    }
+
+    private void failLaunch() {
+        if (closed || failed) return;
+        failed = true;
+        disconnect();
+        finishLaunch.accept(false);
     }
 
     @Override
     public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-        if (request.isForMainFrame()) completeLaunch(false);
+        if (request.isForMainFrame()) failLaunch();
     }
 
     @Override
     public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-        if (request.isForMainFrame()) completeLaunch(false);
-    }
-
-    private void completeLaunch(boolean ready) {
-        if (launch == null) return;
-        Consumer<Boolean> callback = launch;
-        launch = null;
-        callback.accept(ready);
+        if (request.isForMainFrame()) failLaunch();
     }
 
     @Override
     public void onPageFinished(WebView view, String url) {
-        Uri page = Uri.parse(url);
-        if (!onSite(page) || !entry(page)) return;
-        awaitFirstFrame(view);
-        posters.connect(view, SITE);
+        if (closed || failed || !site.entry(url) || !site.entry(view.getUrl())) return;
+        awaitFirstFrame(view, url);
         if (updatePort != null) return;
+        // Offline and browser error documents have no native capabilities. Wait for the app's
+        // synchronous surface setup rather than sending the ports before its listeners exist.
+        long id = navigation;
+        view.evaluateJavascript("(function(){"
+                + "if(!document.querySelector('meta[name=dn-build]'))return false;"
+                + "if(document.documentElement.classList.contains('dn-apk'))return true;"
+                + "var screen=document.getElementById('dn-launch');"
+                + "if(screen){screen.classList.add('dn-stalled');"
+                + "var link=screen.querySelector('a');if(link)link.textContent='页面加载失败，点此重试';}"
+                + "return false})()", ready -> {
+            if (id == navigation && !closed && !failed && updatePort == null
+                    && "true".equals(ready) && site.entry(view.getUrl())) connect(view);
+        });
+    }
+
+    boolean allowsNativeActions(WebView view) {
+        return !closed && !failed && updatePort != null && site.entry(view.getUrl());
+    }
+
+    private void connect(WebView view) {
+        posters.connect(view, SITE);
         WebMessagePort[] pair = view.createWebMessageChannel();
         WebMessagePort connected = pair[0];
         updatePort = connected;
         connected.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override public void onMessage(WebMessagePort sender, WebMessage message) {
-                // No URL, file name, or install command is ever supplied by a web page.
+                // The website may ask to check. It cannot choose an APK, URL or install action.
                 if (connected == updatePort && "check".equals(message.getData())) updates.checkNow();
             }
         });
         view.postWebMessage(new WebMessage("dn-update-port", new WebMessagePort[]{pair[1]}), SITE);
     }
 
-    void disconnectUpdatePort() {
+    private void disconnect() {
         if (updatePort != null) updatePort.close();
         updatePort = null;
+        posters.close();
     }
 
-    private static boolean onSite(Uri url) {
-        return SITE.getScheme().equals(url.getScheme())
-                && SITE.getEncodedAuthority().equals(url.getEncodedAuthority());
-    }
-
-    private static boolean entry(Uri url) {
-        String path = url.getEncodedPath();
-        return "/".equals(path) || "/index.html".equals(path);
+    void close() {
+        closed = true;
+        disconnect();
     }
 
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
         if (!request.isForMainFrame()) return true;
         Uri url = request.getUrl();
-        if (onSite(url) && entry(url) && "GET".equals(request.getMethod())) return false;
-        // Only the explicit meeting-point action may leave the app, never a redirect.
-        if (!BuildConfig.QA && request.hasGesture() && !request.isRedirect()
+        if (!request.isRedirect() && site.entry(url.toString()) && "GET".equals(request.getMethod())) return false;
+        // Only an explicit meeting-point tap in the running community can leave the app.
+        if (!BuildConfig.QA && allowsNativeActions(view) && request.hasGesture() && !request.isRedirect()
                 && "https".equals(url.getScheme()) && "uri.amap.com".equals(url.getEncodedAuthority())
                 && "/marker".equals(url.getEncodedPath())) {
             try {
@@ -151,71 +164,50 @@ final class SiteClient extends WebViewClient {
 
     @Override
     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-        Uri url = request.getUrl();
-        boolean get = "GET".equals(request.getMethod());
-        if (request.isForMainFrame()) {
-            // shouldOverrideUrlLoading is not called on all navigations (e.g. POST).
-            return get && onSite(url) && entry(url) ? local("/index.html", "text/html") : blocked();
-        }
-        if (get && ("data".equals(url.getScheme()) || "blob".equals(url.getScheme()))) return null;
-        if (!onSite(url)) {
-            return !BuildConfig.QA && get && url.toString().startsWith(CDN) ? null : blocked();
-        }
-        String path = url.getEncodedPath();
-        if (path == null) return blocked();
-        if (path.startsWith("/api/") || path.startsWith("/dn-v1/")) return null;
-        if (!get || path.length() > 512 || !ASSET.matcher(path).matches() || "/sw.js".equals(path)) {
-            return blocked();
-        }
-        String mime = mimeType(path);
-        return mime == null ? blocked() : local(path, mime);
-    }
-
-    private WebResourceResponse local(String path, String mime) {
-        try {
-            InputStream stream = assets.open("site" + path, AssetManager.ACCESS_STREAMING);
-            Map<String, String> headers = new HashMap<>();
-            headers.put("Cache-Control", "no-store");
-            headers.put("X-Content-Type-Options", "nosniff");
-            if ("text/html".equals(mime)) {
-                headers.put("Content-Security-Policy", CSP);
-                headers.put("Referrer-Policy", "no-referrer");
-                headers.put("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+        String url = request.getUrl().toString();
+        if (!request.isForMainFrame()) {
+            if (!site.resource(url, request.getMethod())) return blocked();
+            if (!site.script(url)) return null;
+            try {
+                return new WebResourceResponse("text/javascript", "UTF-8",
+                        new ByteArrayInputStream(site.loadScript(url)));
+            } catch (IOException unavailable) {
+                return blocked();
             }
-            String charset = mime.startsWith("text/") ? "UTF-8" : null;
-            return new WebResourceResponse(mime, charset, 200, "OK", headers, stream);
-        } catch (IOException unavailable) {
-            // Never mix in the website's index, version file or JavaScript chunks.
-            return blocked();
         }
+        if (!"GET".equals(request.getMethod()) || request.isRedirect() || !site.entry(url)) return blocked();
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Referrer-Policy", "no-referrer");
+        headers.put("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+        // Only hash-named web scripts opt in. The entry and native updater bypass this cache.
+        if (HttpResponseCache.getInstalled() == null) {
+            try {
+                HttpResponseCache.install(scriptCache, 12L * 1024 * 1024);
+            } catch (IOException unavailable) {
+                // A cache miss or a full cache volume must not prevent loading the website.
+            }
+        }
+        InputStream body;
+        try {
+            body = new ByteArrayInputStream(site.document());
+            headers.put("Content-Security-Policy", site.contentPolicy());
+        } catch (IOException unavailable) {
+            // Always local, self-contained and separately CSP-restricted. Never return the
+            // network error body or synthesize any API data under the community origin.
+            try {
+                body = assets.open("offline.html");
+            } catch (IOException missing) {
+                return blocked();
+            }
+        }
+        return new WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, body);
     }
 
     private static WebResourceResponse blocked() {
-        byte[] message = "无法加载此资源，请检查安装包。".getBytes(StandardCharsets.UTF_8);
-        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", null,
-                new ByteArrayInputStream(message));
-    }
-
-    private static String mimeType(String path) {
-        switch (path.substring(path.lastIndexOf('.') + 1)) {
-            case "js":
-            case "mjs": return "text/javascript";
-            case "css": return "text/css";
-            case "json": return "application/json";
-            case "webmanifest": return "application/manifest+json";
-            case "woff": return "font/woff";
-            case "woff2": return "font/woff2";
-            case "ttf": return "font/ttf";
-            case "otf": return "font/otf";
-            case "jpg":
-            case "jpeg": return "image/jpeg";
-            case "png": return "image/png";
-            case "gif": return "image/gif";
-            case "svg": return "image/svg+xml";
-            case "ico": return "image/x-icon";
-            case "webp": return "image/webp";
-            case "avif": return "image/avif";
-            default: return null;
-        }
+        return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", null,
+                new ByteArrayInputStream(new byte[0]));
     }
 }

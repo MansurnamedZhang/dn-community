@@ -26,7 +26,7 @@ import android.window.OnBackInvokedDispatcher;
 import java.util.Arrays;
 
 public final class MainActivity extends Activity {
-    private static final long LAUNCH_TIMEOUT_MS = 10_000;
+    private static final long LAUNCH_TIMEOUT_MS = 12_000;
     private static final int PICK_MEDIA = 1;
     private static final String[] IMAGES = {"image/jpeg", "image/png", "image/webp"};
     private static final String MP4 = "video/mp4";
@@ -78,22 +78,28 @@ public final class MainActivity extends Activity {
         settings.setGeolocationEnabled(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " DNCommunityAndroid/" + BuildConfig.VERSION_NAME);
+        // Keep the APK version separate from the capability marker understood by newer web builds.
+        settings.setUserAgentString(settings.getUserAgentString() + " DNCommunityAndroid/"
+                + BuildConfig.VERSION_NAME + " DNOnline/1");
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
-        client = new SiteClient(getAssets(), posters, updates, this::finishLaunch);
+        client = new SiteClient(getAssets(), getCacheDir(), posters, updates, this::beginLaunch, this::finishLaunch);
         web.setWebViewClient(client);
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
+                if (!client.allowsNativeActions(view)) {
+                    callback.onReceiveValue(null);
+                    return true;
+                }
                 return chooseMedia(callback, params);
             }
         });
         content.addView(web);
         setContentView(content);
-        // Ignore launch intents and restored URLs. Only our packaged app can start.
+        // The origin is unchanged from the bundled APK so its WebView storage remains available.
         web.loadUrl(BuildConfig.ORIGIN + "/");
     }
 
@@ -101,6 +107,15 @@ public final class MainActivity extends Activity {
     public boolean dispatchTouchEvent(MotionEvent event) {
         if (content != null && content.getForeground() != null) return true;
         return super.dispatchTouchEvent(event);
+    }
+
+    private void beginLaunch() {
+        if (isDestroyed() || isFinishing()) return;
+        content.removeCallbacks(launchTimeout);
+        if (launchError != null) launchError.dismiss();
+        launchError = null;
+        content.setForeground(getDrawable(R.drawable.launch_screen));
+        content.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
     }
 
     private void finishLaunch(boolean ready) {
@@ -114,7 +129,10 @@ public final class MainActivity extends Activity {
             // A late frame can still recover automatically after the watchdog fires.
             launchError = new AlertDialog.Builder(this)
                     .setMessage(R.string.launch_error)
-                    .setPositiveButton(R.string.launch_retry, (dialog, which) -> recreate())
+                    .setPositiveButton(R.string.launch_retry, (dialog, which) -> {
+                        beginLaunch();
+                        web.reload();
+                    })
                     .setNegativeButton(R.string.launch_exit, (dialog, which) -> finish())
                     .setOnCancelListener(dialog -> finish())
                     .show();
@@ -199,6 +217,10 @@ public final class MainActivity extends Activity {
     }
 
     private void navigateBack() {
+        if (content.getForeground() != null) {
+            finish();
+            return;
+        }
         // Give the foreground modal or login step first refusal. This sends a
         // fixed event only and exposes no Java methods to the web content.
         web.evaluateJavascript("window.dispatchEvent(new Event('dn-before-back',{cancelable:true}))", allow -> {
@@ -232,6 +254,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         web.onResume();
         if (content.getForeground() != null && launchError == null) {
+            content.removeCallbacks(launchTimeout);
             content.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
         }
         updates.resume();
@@ -241,9 +264,8 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         content.removeCallbacks(launchTimeout);
         if (launchError != null) launchError.dismiss();
-        client.disconnectUpdatePort();
+        client.close();
         updates.close();
-        posters.close();
         finishSelection(null);
         content.removeView(web);
         web.destroy();

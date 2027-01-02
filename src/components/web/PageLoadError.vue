@@ -3,18 +3,24 @@ import { usePageRecovery } from '@/lib/pageRecovery'
 import { keyboardButton } from '@/lib/webLayout'
 
 const props = defineProps<{ error?: unknown }>()
-const { state, retry, back } = usePageRecovery(props.error)
+const { state, retry, back, onlineApp } = usePageRecovery(props.error)
+const updateAction = onlineApp ? '刷新页面' : '立即更新'
+const draftAction = onlineApp ? '重新检查' : '重新加载'
 
 const messages = {
   checking: { title: '正在核对页面版本', detail: '请稍等片刻。' },
   updating: { title: '发现新版本', detail: '正在更新，即将回到当前页面。' },
-  update: { title: '有新版本可用', detail: '请手动更新以继续访问当前页面。' },
+  update: onlineApp
+    ? { title: '页面有更新', detail: '刷新页面即可继续访问，无需重装应用。' }
+    : { title: '有新版本可用', detail: '请手动更新以继续访问当前页面。' },
   offline: { title: '设备已离线', detail: '请连接网络后重试。' },
   network: { title: '暂时连不上服务', detail: '请检查网络连接，或稍后重试。' },
   unavailable: { title: '页面加载失败', detail: '当前版本的页面文件未能加载，请稍后重试。' },
   draft: {
-    title: '还有内容未保存',
-    detail: '已暂停自动刷新，建议先返回保存。重新加载会丢失未保存的内容。',
+    title: onlineApp ? '还有内容未保存或操作未完成' : '还有内容未保存',
+    detail: onlineApp
+      ? '请返回保存草稿，或等操作完成后重新检查。'
+      : '已暂停自动刷新，建议先返回保存。重新加载会丢失未保存的内容。',
   },
 }
 </script>
@@ -37,7 +43,7 @@ const messages = {
           :class="{ primary: state !== 'draft' }"
           @tap="retry()"
         >
-          {{ state === 'update' ? '立即更新' : state === 'draft' ? '重新加载' : '重试' }}
+          {{ state === 'update' ? updateAction : state === 'draft' ? draftAction : '重试' }}
         </button>
         <button v-if="state !== 'draft'" v-bind="keyboardButton" class="page-back" @tap="back()">返回</button>
       </view>

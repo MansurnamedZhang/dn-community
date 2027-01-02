@@ -1,12 +1,16 @@
 import { onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
 import { commentDrafts } from './webReplies'
 import { currentBuild, fetchBuild } from './webBuild'
+import { isOnlineAndroidApp, supportsWebUpdates } from './webSurface'
 import { hasPendingWebWork } from './store'
 import { hasPendingChatJobs } from './chatOutbox'
 
 type RecoveryState = 'checking' | 'updating' | 'update' | 'offline' | 'network' | 'unavailable' | 'draft'
 const retryKey = 'dn-recovered-build:'
 const draftGuards = new Set<() => boolean>()
+// While the error panel owns the refresh action, hide the floating update prompt.
+// A previous cached page may deactivate after the next error panel has mounted.
+export const activeOnlineRecovery = ref<symbol>()
 
 // A form may be removed with v-if while its page still holds a draft in memory.
 export function protectPageDraft(hasChanges: () => boolean) {
@@ -66,15 +70,33 @@ function isResourceFailure(error: unknown) {
 export function usePageRecovery(error: unknown) {
   const state = ref<RecoveryState>('checking')
   const target = location.href
+  const onlineApp = isOnlineAndroidApp()
+  const panel = Symbol()
   let controller: AbortController | undefined
   let retryTimer: ReturnType<typeof setTimeout> | undefined
 
   function back() {
-    if (history.state?.back || getCurrentPages().length) history.back()
-    else location.replace('/')
+    // An entry page can be the only page in the stack, even after an external link.
+    // Only traverse Vue Router's in-app history. A hash change keeps drafts alive
+    // and works even if the first page failed before uni navigation was ready.
+    const previous = history.state?.back
+    if (history.length > 1 && typeof previous === 'string' && /^\/(?![\\/])/.test(previous)) history.back()
+    else location.replace('#/pages/index')
   }
   function retry() {
-    if (hasDraft() && !window.confirm('重新加载将丢失未保存的内容，确定继续吗？')) return
+    // A queued write can finish while this panel is open. Recheck in place
+    // without turning that action into consent to reload.
+    if (onlineApp && state.value === 'draft') {
+      void check()
+      return
+    }
+    if (hasDraft()) {
+      if (onlineApp) {
+        state.value = 'draft'
+        return
+      }
+      if (!window.confirm('重新加载将丢失未保存的内容，确定继续吗？')) return
+    }
     if (!navigator.onLine) {
       state.value = 'offline'
       return
@@ -84,6 +106,7 @@ export function usePageRecovery(error: unknown) {
 
   async function check() {
     if (controller || location.href !== target) return
+    if (onlineApp) activeOnlineRecovery.value = panel
     if (hasDraft()) {
       state.value = 'draft'
       return
@@ -93,15 +116,17 @@ export function usePageRecovery(error: unknown) {
       return
     }
     const current = currentBuild()
-    if (!current || !isResourceFailure(error) || navigator.userAgent.includes('DNCommunityAndroid/')) {
+    if (!current || !isResourceFailure(error) || !supportsWebUpdates()) {
       state.value = 'unavailable'
       return
     }
     const probe = new AbortController()
+    state.value = 'checking'
     controller = probe
     let latest: string
     try {
       latest = await fetchBuild(probe)
+      if (controller !== probe || location.href !== target) return
     } catch (failure) {
       if (controller === probe) {
         state.value = !navigator.onLine
@@ -111,12 +136,13 @@ export function usePageRecovery(error: unknown) {
             : 'network'
       }
       return
+    } finally {
+      if (controller === probe) controller = undefined
     }
-    if (controller !== probe || location.href !== target) return
     if (hasDraft()) state.value = 'draft'
     else if (!navigator.onLine) state.value = 'offline'
     else if (!latest || latest === current) state.value = 'unavailable'
-    else if (!claimReload(latest)) state.value = 'update'
+    else if (onlineApp || !claimReload(latest)) state.value = 'update'
     else {
       state.value = 'updating'
       // Reload the exact URL, including the hash, without reissuing any API action.
@@ -126,6 +152,7 @@ export function usePageRecovery(error: unknown) {
   }
 
   function stop() {
+    if (activeOnlineRecovery.value === panel) activeOnlineRecovery.value = undefined
     controller?.abort()
     controller = undefined
     clearTimeout(retryTimer)
@@ -134,5 +161,5 @@ export function usePageRecovery(error: unknown) {
   onActivated(check)
   onDeactivated(stop)
   onUnmounted(stop)
-  return { state, back, retry }
+  return { state, back, retry, onlineApp }
 }

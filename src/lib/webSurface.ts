@@ -69,10 +69,23 @@ function onAndroidBack(event: Event) {
   }
 }
 
+function isAndroidApp() {
+  return navigator.userAgent.includes('DNCommunityAndroid/')
+}
+
 // Older shells always sent "1.0", independently of the installed APK version.
 export function androidAppVersion() {
   const marker = /(?:^|\s)DNCommunityAndroid\/(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?=\s|$)/
   return navigator.userAgent.match(marker)?.[1] ?? ''
+}
+
+export function isOnlineAndroidApp() {
+  return !!androidAppVersion() && /(?:^|\s)DNOnline\/1(?=\s|$)/.test(navigator.userAgent)
+}
+
+// A bundled APK cannot replace its local assets by reloading the document.
+export function supportsWebUpdates() {
+  return !isAndroidApp() || isOnlineAndroidApp()
 }
 
 let updatePort: MessagePort | undefined
@@ -94,7 +107,7 @@ export function initWebSurface() {
   update()
   if (compact.addEventListener) compact.addEventListener('change', update)
   else compact.addListener(update)
-  const isApk = navigator.userAgent.includes('DNCommunityAndroid/')
+  const isApk = isAndroidApp()
   root.classList.toggle('dn-apk', isApk)
   if (isApk) {
     window.addEventListener('dn-before-back', onAndroidBack)

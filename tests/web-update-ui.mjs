@@ -36,6 +36,10 @@ async function exercise(mode) {
   stage = mode + ' / sign in'
   const desktop = mode === 'desktop'
   const standalone = mode === 'standalone'
+  const onlineApp = mode === 'online APK'
+  const apk = onlineApp || mode === 'apk' || mode === 'bundled APK'
+  const versionName = mode === 'apk' ? '1.0' : '1.0.0-preview.9'
+  const stale = desktop || onlineApp
   const { origin } = site
   const probe = origin + '/version.json'
   const context = await browser.newContext({
@@ -43,8 +47,11 @@ async function exercise(mode) {
     isMobile: !desktop,
     hasTouch: !desktop,
     serviceWorkers: 'allow',
-    ...(mode === 'apk' && {
-      userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/129 Mobile DNCommunityAndroid/1.0',
+    ...(apk && {
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14) Chrome/129 Mobile DNCommunityAndroid/' +
+        versionName +
+        (onlineApp ? ' DNOnline/1' : ''),
     }),
   })
   context.setDefaultTimeout(10000)
@@ -60,7 +67,7 @@ async function exercise(mode) {
   let documents = 0
   let errors = 0
   let probes = 0
-  let reply = desktop ? 'previous' : 'current'
+  let reply = stale ? 'previous' : 'current'
   const stalled = Promise.withResolvers()
   page.on('pageerror', () => errors++)
   page.on('request', (request) => {
@@ -89,15 +96,10 @@ async function exercise(mode) {
     return route.continue()
   })
   await page.addInitScript(
-    ({ standalone, desktop, previous }) => {
+    ({ standalone, stale, previous }) => {
       // Keep the document, WebSocket and service worker on the real loopback origin.
       // Change only the first shell's marker, before the deferred entry module runs.
-      if (
-        desktop &&
-        window === top &&
-        location.protocol === 'http:' &&
-        !sessionStorage.getItem('test-shell')
-      ) {
+      if (stale && window === top && location.protocol === 'http:' && !sessionStorage.getItem('test-shell')) {
         const observer = new MutationObserver(markPrevious)
         function markPrevious() {
           const marker = document.querySelector('meta[name="dn-build"]')
@@ -123,7 +125,7 @@ async function exercise(mode) {
         return send(input, init)
       }
     },
-    { standalone, desktop, previous },
+    { standalone, stale, previous },
   )
   const verifyOptions = async () => {
     const options = await page.evaluate(() => window.probeOptions)
@@ -132,7 +134,7 @@ async function exercise(mode) {
   }
   try {
     const open = () => page.goto(origin + '/?source=local#/pages/index?from=desktop')
-    if (mode === 'apk') await open()
+    if (apk && !onlineApp) await open()
     else await nextProbe(open)
     if (standalone) await page.locator('.added-label').filter({ hasText: '已从桌面打开' }).waitFor()
     await page.locator('.web-code-mode').click()
@@ -141,47 +143,80 @@ async function exercise(mode) {
     await page.locator('.sync-state.live').waitFor()
     await account()
     await page.locator('.account .my-showcase').waitFor()
-    if (mode === 'apk') {
-      stage = 'APK exclusion'
+    if (apk) {
+      stage = mode + ' / native update isolation'
+      assert.equal(await page.locator('.install-guide').count(), 0)
+      assert.equal(
+        await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length),
+        0,
+      )
+      if (mode !== 'apk') {
+        const card = page.locator('.account .apk-version')
+        assert.equal(await card.locator('.version-id').innerText(), versionName)
+        await page.evaluate(() => {
+          const { port1, port2 } = new MessageChannel()
+          window.updateMessages = []
+          port1.onmessage = (event) => window.updateMessages.push(event.data)
+          window.dispatchEvent(new MessageEvent('message', { data: 'dn-update-port', ports: [port2] }))
+        })
+        const before = probes
+        const native = card.locator('.apk-update-check')
+        assert.equal((await native.innerText()).trim(), onlineApp ? '检查应用更新' : '检查更新')
+        await native.tap()
+        await page.waitForFunction(() => window.updateMessages.length)
+        assert.deepEqual(await page.evaluate(() => window.updateMessages), ['check'])
+        assert.equal(probes, before)
+        await fits(page, '.apk-version,.apk-update-check')
+      }
+    }
+    if (apk && !onlineApp) {
+      stage = mode + ' / APK exclusion'
       await resume(page)
       await online(page)
       await page.waitForTimeout(500)
       assert.equal(probes, 0)
       assert.equal(await page.locator('.web-version,.web-update-check,.web-update-notice').count(), 0)
-      assert.equal(
-        await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length),
-        0,
-      )
       assert.equal(errors, 0)
       return
     }
 
     stage = mode + ' / current build'
-    const build = desktop ? previous : current
+    const build = stale ? previous : current
     await version.filter({ hasText: build.slice(0, 8) }).waitFor()
     await nextProbe(check)
     await version.filter({ hasText: '最新' }).waitFor()
+    assert.equal(
+      (await page.locator('.web-update-check').innerText()).trim(),
+      onlineApp ? '检查网页更新' : '检查更新',
+    )
     await fits(page, '.web-version,.web-update-check')
     assert.equal(await notice.isVisible(), false)
     assert.equal(documents, 1)
 
-    stage = mode + ' / active service worker'
-    await page.waitForFunction(
-      async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated',
-    )
-    if (desktop) {
-      stage = 'desktop / foreground check'
+    if (!apk) {
+      stage = mode + ' / active service worker'
+      await page.waitForFunction(
+        async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated',
+      )
+    }
+    if (stale) {
+      stage = mode + ' / foreground check'
       reply = 'current'
       await nextProbe(() => resume(page))
       await apply.waitFor()
       await later.waitFor()
+      if (onlineApp) {
+        assert.match(await notice.innerText(), /无需重装应用/)
+        assert.equal(await apply.innerText(), '刷新页面')
+        assert.deepEqual(await page.evaluate(() => window.updateMessages), ['check'])
+      }
       await fits(page, '.web-update-notice,.web-update-apply,.web-update-later')
       await later.click()
       await notice.waitFor({ state: 'hidden' })
       await nextProbe(() => online(page))
       await page.waitForTimeout(250)
       assert.equal(await notice.isVisible(), false)
-      stage = 'desktop / manual rediscovery and withdrawn release'
+      stage = mode + ' / manual rediscovery and withdrawn release'
       await nextProbe(check)
       await apply.waitFor()
       reply = 'previous'
@@ -190,7 +225,7 @@ async function exercise(mode) {
       await version.filter({ hasText: '最新' }).waitFor()
       assert.equal(documents, 1)
 
-      stage = 'desktop / background and resume during recheck'
+      stage = mode + ' / background and resume during recheck'
       reply = 'current'
       await nextProbe(check)
       await apply.waitFor()
@@ -199,12 +234,12 @@ async function exercise(mode) {
       await apply.filter({ hasText: '检查中' }).waitFor()
       await resume(page)
       await nextProbe(() => stalled.resolve())
-      await apply.filter({ hasText: '立即更新' }).waitFor()
+      await apply.filter({ hasText: onlineApp ? '刷新页面' : '立即更新' }).waitFor()
       assert.equal(await notice.isVisible(), true)
       await verifyOptions()
       assert.equal(documents, 1)
 
-      stage = 'desktop / confirmed single reload'
+      stage = mode + ' / confirmed single reload'
       reply = 'current'
       const target = page.url()
       assert.match(target, /\?source=local#\/pages\/index\?from=desktop$/)
@@ -220,7 +255,7 @@ async function exercise(mode) {
       assert.equal(await notice.isVisible(), false)
       assert.equal(
         await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL),
-        origin + '/sw.js',
+        onlineApp ? undefined : origin + '/sw.js',
       )
       await verifyOptions()
     } else {
@@ -242,7 +277,10 @@ async function exercise(mode) {
       }
       await verifyOptions()
       assert.equal(documents, 1)
-      stage = 'standalone / online recovery with unsent comment'
+    }
+    if (standalone || onlineApp) {
+      stage = mode + ' / online recovery with unsent comment'
+      const before = documents
       await nextProbe(() => page.goto(origin + '/?source=detail#/pages/detail?id=' + site.freeId))
       const draft = '尚未发送的活动提问'
       const field = page.locator('.comment textarea')
@@ -254,7 +292,8 @@ async function exercise(mode) {
       await fits(page, '.web-update-notice,.web-update-apply,.web-update-later')
       await apply.tap()
       await page.waitForTimeout(1000)
-      assert.equal(documents, 2)
+      await notice.locator('.update-warning').filter({ hasText: '未保存' }).waitFor()
+      assert.equal(documents, before + 1)
       assert.equal(await field.inputValue(), draft)
       await verifyOptions()
     }
@@ -282,7 +321,7 @@ try {
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     ],
   })
-  for (const mode of ['desktop', 'standalone', 'apk']) {
+  for (const mode of ['desktop', 'standalone', 'apk', 'bundled APK', 'online APK']) {
     await exercise(mode)
     console.log('PASS web update', mode)
   }

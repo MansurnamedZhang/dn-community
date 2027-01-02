@@ -282,7 +282,7 @@ async function signOut() {
         </view>
       </view>
       <!-- #ifdef H5 -->
-      <view v-if="apkVersion" class="panel between apk-version">
+      <view v-if="apkVersion" class="panel between apk-version" :class="{ online: webUpdate.current }">
         <view>
           <view class="version-name">应用版本</view>
           <view class="version-id">{{ apkVersion }}</view>
@@ -294,14 +294,14 @@ async function signOut() {
             @tap="updateUnavailable = !checkAndroidUpdate()"
           >
             <WebIcon name="rotate-ccw" :size="15" />
-            检查更新
+            {{ webUpdate.current ? '检查应用更新' : '检查更新' }}
           </button>
           <view v-if="updateUnavailable" class="version-status" role="status">
             无法检查更新，请重新打开应用后重试
           </view>
         </view>
       </view>
-      <view v-else-if="isShared && webUpdate.current" class="panel between web-version">
+      <view v-if="isShared && webUpdate.current" class="panel between web-version">
         <view>
           <view class="version-name">网页版本</view>
           <view class="version-id">{{ webUpdate.current.slice(0, 8) }}</view>
@@ -314,7 +314,15 @@ async function signOut() {
             @tap="checkWebUpdate(true)"
           >
             <WebIcon name="rotate-ccw" :size="15" />
-            {{ webUpdate.checking ? '检查中…' : webUpdate.target ? '查看更新' : '检查更新' }}
+            {{
+              webUpdate.checking
+                ? '检查中…'
+                : webUpdate.target
+                  ? '查看更新'
+                  : apkVersion
+                    ? '检查网页更新'
+                    : '检查更新'
+            }}
           </button>
           <view v-if="webUpdate.status" class="version-status" role="status">{{ webUpdate.status }}</view>
         </view>
@@ -587,6 +595,18 @@ async function signOut() {
 }
 .apk-version .version-action {
   max-width: 50%;
+}
+.apk-version.online {
+  border-radius: 14px 14px 0 0;
+}
+.apk-version.online .apk-update-check,
+.apk-version.online + .web-version .web-update-check {
+  padding: 0 8px;
+}
+.apk-version.online + .web-version {
+  margin-top: 0;
+  border-top: 1px solid #edf0ed;
+  border-radius: 0 0 14px 14px;
 }
 .version-action {
   display: flex;
