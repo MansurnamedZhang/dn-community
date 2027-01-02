@@ -5,7 +5,7 @@ import QRCode from 'qrcode'
 import { releasePayload } from '../cloud/android-distribution.mjs'
 import { androidSettings } from './android-settings.mjs'
 
-// Only the verified version, size and public web origin belong on the page.
+// Publish only the catalog fields needed to identify and check the APK.
 // Do not emit a link pointing to an unconfigured APK endpoint.
 export async function writeDownloadPage(directory, release, env) {
   if (!release || env.DN_ENABLE_IMAGE_COS !== '1') return
@@ -33,7 +33,10 @@ export async function writeDownloadPage(directory, release, env) {
     origin,
     url,
     version: release.versionName,
-    size: (release.size / 1e6).toFixed(2),
+    packageName: release.packageName,
+    sha256: release.sha256,
+    size:
+      release.size < 1e6 ? Math.ceil(release.size / 1000) + ' KB' : (release.size / 1e6).toFixed(2) + ' MB',
     wide: await landscape(1920),
     narrow: await landscape(960),
     qr: await QRCode.toDataURL(url, {

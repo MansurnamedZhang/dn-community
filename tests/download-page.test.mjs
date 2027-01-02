@@ -16,7 +16,7 @@ const config = {
 const release = {
   packageName: 'org.example.test',
   versionCode: 101,
-  versionName: '1.1.0-preview.1',
+  versionName: '1.1.0-preview.6',
   size: 5323021,
   sha256: randomBytes(32).toString('hex'),
   notes: 'Synthetic release note, must stay out of page HTML',
@@ -35,27 +35,34 @@ test('Download page requires a release and enabled storage, rejects untrusted li
   for (const value of ['', 'https://web.example.invalid/path', 'https://web.example.invalid?other']) {
     await assert.rejects(writeDownloadPage(root, release, { ...config, DN_WEB_ORIGIN: value }))
   }
-  await assert.rejects(writeDownloadPage(root, { ...release, versionName: '<script>' }, config))
+  for (const field of ['versionName', 'packageName', 'sha256']) {
+    await assert.rejects(writeDownloadPage(root, { ...release, [field]: '<script>' }, config))
+  }
   assert.deepEqual(await readdir(root), [])
 })
 
-test('Only the public page address, version and file size are exposed by the download page', async (t) => {
+test('Download page includes APK verification fields and shares only the configured public URL', async (t) => {
   const root = await directory(t)
-  for (const alias of ['', 'https://alt.example.invalid']) {
-    await writeDownloadPage(root, release, { ...config, DN_WEB_ALIAS_ORIGIN: alias })
+  for (const [alias, size, label] of [
+    ['', release.size, '5.32 MB'],
+    ['https://alt.example.invalid', 532001, '533 KB'],
+    ['', 1000000, '1.00 MB'],
+  ]) {
+    await writeDownloadPage(root, { ...release, size }, { ...config, DN_WEB_ALIAS_ORIGIN: alias })
     const html = await readFile(join(root, 'download.html'), 'utf8')
-    const url = (alias || config.DN_WEB_ORIGIN) + '/download'
+    const origin = alias || config.DN_WEB_ORIGIN
+    const url = origin + '/download'
     assert.ok(html.includes('rel="canonical" href="' + url + '"'))
-    assert.ok(html.includes('href="/api/android/preview.apk"'))
-    assert.ok(html.includes(release.versionName) && html.includes('5.32 MB'))
-    for (const value of [
-      release.packageName,
-      release.notes,
-      release.sha256,
-      release.signature,
-      '?sign=',
-      '{{',
-    ]) {
+    assert.ok(html.includes('property="og:url" content="' + url + '"'))
+    assert.ok(html.includes('property="og:image" content="' + origin + '/assets/download-lake-960-'))
+    // An open tab must keep downloading the APK described by its displayed checksum.
+    assert.ok(html.includes('href="/api/android/' + release.versionName + '.apk"'))
+    assert.ok(!html.includes('/api/android/preview.apk'))
+    assert.ok(html.includes('<span>' + label + '</span>'))
+    assert.ok(html.includes('<code id="apk-version">' + release.versionName + '</code>'))
+    assert.ok(html.includes('<code id="apk-package">' + release.packageName + '</code>'))
+    assert.ok(html.includes('<code id="apk-sha256">' + release.sha256 + '</code>'))
+    for (const value of [release.notes, release.signature, config.DN_IMAGE_CDN_ORIGIN, '?sign=', '{{']) {
       assert.ok(!html.includes(value))
     }
     const qr = html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)[1]
