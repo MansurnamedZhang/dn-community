@@ -127,7 +127,16 @@ async function exercise(mobile) {
         } else await badge.waitFor({ state: 'detached' })
       }
       await author.waitFor()
-      await row.locator('.badge-edit').waitFor()
+      const badgeButton = row.locator('.badge-edit')
+      await badgeButton.waitFor()
+      const offset = await badgeButton.evaluate((button) => {
+        const range = document.createRange()
+        range.selectNodeContents(button)
+        const text = range.getBoundingClientRect()
+        const box = button.getBoundingClientRect()
+        return (text.top + text.bottom - box.top - box.bottom) / 2
+      })
+      assert.ok(Math.abs(offset) <= 2, layout + ' badge button label is off center')
     }
     await synced(undefined)
     await row.locator('.badge-edit').click()

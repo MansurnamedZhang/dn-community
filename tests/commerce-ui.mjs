@@ -170,10 +170,10 @@ async function eventFlow(host, guest, mobile, admin, closeOnly) {
   await visible(a, '.paid-event .pay-note', note)
   if (!mobile) {
     const original = b.viewportSize()
-    for (const width of [860, 959]) {
+    for (const width of [860, 959, 960, original.width]) {
       stage = 'check agenda price at ' + width + ' px'
       await b.setViewportSize({ width, height: original.height })
-      const plan = b.locator('.side .plan').filter({ hasText: title })
+      const plan = b.locator(width < 960 ? '.poster .event-line' : '.side .plan').filter({ hasText: title })
       await plan.waitFor()
       assert.ok((await plan.innerText()).includes('¥36.50/人'), 'Missing agenda price at ' + width)
       assert.ok(!(await plan.innerText()).includes(note))
@@ -392,7 +392,7 @@ async function showcaseFlow(host, guest, mobile) {
     .filter({ hasText: mobile ? '我的' : '我的空间' })
     .click()
   await visible(a, '.my-showcase', '展示中 1 件')
-  await a.locator('.my-showcase').click()
+  await a.locator('.my-showcase .action svg').click()
   await a.locator('.showcase-mine.current').waitFor()
   await visible(a, '.listing-card .listing-title', updated)
   await visible(a, '.listing-card .listing-status', '在售')

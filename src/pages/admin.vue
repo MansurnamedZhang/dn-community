@@ -525,7 +525,7 @@ async function resolve(report: Report, remove: boolean) {
             </button>
             <button
               v-if="!staffView && canEditBadge(user)"
-              class="compact badge-edit"
+              class="secondary compact badge-edit"
               :aria-expanded="editingUser && editingUser.id === user.id"
               :disabled="badgeBusy"
               @tap="editBadge(user)"

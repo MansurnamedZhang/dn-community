@@ -239,7 +239,12 @@ async function signOut() {
         @keydown.space.prevent="emit('navigate', 'my-showcase')"
         @tap="emit('navigate', 'my-showcase')"
       >
-        <view class="row action">我的橱窗</view>
+        <view class="row action">
+          <!-- #ifdef H5 -->
+          <WebIcon name="tag" color="#167450" :size="19" />
+          <!-- #endif -->
+          我的橱窗
+        </view>
         <view class="row hint">
           {{ listingCount ? '展示中 ' + listingCount + ' 件' : '展示产品、服务或闲置' }}
           <DnIcon name="chevron-right" color="muted" :size="34" />
@@ -704,6 +709,14 @@ async function signOut() {
   border: 1px solid #cde5d6;
   padding: 16px;
 }
+.my-showcase,
+.management {
+  padding-inline: 16px;
+}
+.my-showcase .web-icon {
+  flex-basis: 38rpx;
+}
+.action,
 .card-title,
 .account-security-open {
   gap: 9px;
@@ -780,7 +793,7 @@ async function signOut() {
   }
   .my-showcase,
   .management {
-    padding: 18px;
+    padding-block: 18px;
     margin-top: 16px;
     font-size: 15px;
     cursor: pointer;
