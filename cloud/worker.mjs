@@ -81,6 +81,7 @@ export default {
     const url = new URL(request.url)
     if (!url.pathname.startsWith('/api/')) {
       if (url.pathname === '/') url.pathname = '/index.html'
+      if (url.pathname === '/download' || url.pathname === '/download/') url.pathname = '/download.html'
       return env.ASSETS.fetch(new Request(url, request))
     }
     try {

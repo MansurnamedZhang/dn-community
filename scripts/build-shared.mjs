@@ -16,6 +16,7 @@ import config from '../cloudflare.config.ts'
 import { retainAssets, withChunkCache } from './release-assets.mjs'
 import { imageOriginForBuild } from '../src/lib/imageOrigin.ts'
 import { readAndroidReleases } from './android-catalog.mjs'
+import { writeDownloadPage } from './download-page.mjs'
 
 const project = resolve(import.meta.dirname, '..')
 const review = process.argv.includes('--review-local')
@@ -33,6 +34,7 @@ if (process.argv.slice(2).some((arg) => arg !== (review ? '--review-local' : '--
   throw Error('不支持此构建参数')
 runScript('node_modules/@dcloudio/vite-plugin-uni/bin/uni.js', 'build', '-p', 'h5')
 runScript('scripts/pwa.mjs')
+await writeDownloadPage(sourceDirectory, androidReleases[0], env)
 const headers = `/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
@@ -46,6 +48,10 @@ const headers = `/*
 /room/static/stickers/*
   Cache-Control: public, max-age=604800, immutable
 /index.html
+  Cache-Control: public, no-cache, no-transform
+/download.html
+  Cache-Control: public, no-cache, no-transform
+/download.js
   Cache-Control: public, no-cache, no-transform
 /version.json
   Cache-Control: no-store

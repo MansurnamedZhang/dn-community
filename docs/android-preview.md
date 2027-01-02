@@ -33,6 +33,14 @@ npm.cmd run build:android
 3. 确认分发后，运行 `node scripts/android-release.mjs upload <核对后的 sha256>`，把含尖括号的部分替换为实际摘要。此步使用 `.private/dn-images.json` 中已有的 COS/CDN 授权，上传并回读校验通过后才写入本机忽略的 `.private/android/releases.json`。
 4. 保留同一组域名、应用 ID 和 `DN_ANDROID_CERT_SHA256`，运行 `npm.cmd run build:shared`。Worker 构建会核对本地清单所附的公钥证书和各版本签名。没有本机清单时，在线更新默认关闭。按[共享版说明](shared.md)验收并另行部署 Worker。部署后核对版本接口 `/api/android/preview`、最新安装包 `/api/android/preview.apk` 和固定版本 `/api/android/1.0.0-preview.4.apk`。
 
+## 分享下载页
+
+启用 `DN_ENABLE_IMAGE_COS=1` 并按上面的步骤生成已验签的发布清单后，运行 `npm.cmd run build:shared`。使用与下载接口一致的 COS 和 CDN 配置，确认 Worker 的 `DN_IMAGE_COS` 已启用 `live` 模式。未配置发布清单或未启用 COS 时，构建不会生成下载页。
+
+将站点的 `/download` 地址发给朋友。下载页可匿名访问，点击「下载安卓版」后才请求最新版 APK。复制链接和电脑端二维码优先使用 `DN_WEB_ALIAS_ORIGIN`，只配置主站时使用 `DN_WEB_ORIGIN`。安装后进入社区仍需登录或受邀加入。
+
+在同一构建环境运行 `npm.cmd run test:download`，检查桌面与手机布局、二维码、匿名访问和点击下载。验收只检查本地跳转，不访问真实 CDN。
+
 ## 隔离联调
 
 在本机运行 `npm.cmd run review:local`，保持临时服务窗口打开。在另一个 PowerShell 窗口运行下列命令。将 `$device` 设为测试设备序列号，`$port` 设为临时服务在 127.0.0.1 上监听的端口。只用虚构用户和测试数据。

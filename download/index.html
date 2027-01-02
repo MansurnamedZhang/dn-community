@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#f8f9f5" />
+    <meta
+      name="description"
+      content="下载营里见安卓版，参加杭州创营 OPC 社区的活动，聊聊近况，结识身边的伙伴。"
+    />
+    <meta property="og:title" content="营里见 · 下载安卓版" />
+    <meta property="og:description" content="杭州创营 OPC 社区的活动和交流空间。也可以直接使用网页版。" />
+    <meta property="og:image" content="{{origin}}{{narrow}}" />
+    <meta property="og:url" content="{{url}}" />
+    <link rel="canonical" href="{{url}}" />
+    <link rel="icon" href="/icon-192.png" />
+    <title>营里见 · 下载安卓版 | 杭州创营 OPC 社区</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #132f26;
+        background: #f8f9f5;
+        font:
+          16px/1.6 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      svg {
+        display: block;
+        flex-shrink: 0;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #147b59;
+        outline-offset: 4px;
+      }
+      body > header,
+      main,
+      footer {
+        width: min(1120px, 90%);
+        margin-inline: auto;
+      }
+      header,
+      .identity,
+      .web,
+      .install,
+      .share,
+      .copy,
+      summary,
+      footer {
+        display: flex;
+        align-items: center;
+      }
+      header,
+      summary,
+      footer {
+        justify-content: space-between;
+      }
+      header {
+        min-height: 104px;
+        gap: 8px;
+      }
+      .identity {
+        gap: 13px;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .identity img {
+        border-radius: 12px;
+      }
+      .web,
+      .copy {
+        gap: 7px;
+        color: #115d42;
+        font-size: 15px;
+        font-weight: 600;
+        min-height: 44px;
+      }
+      .web:hover,
+      .copy:hover,
+      .faq a:hover {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+      }
+      .hero {
+        position: relative;
+        isolation: isolate;
+        border-radius: 28px;
+        background: #0f392f;
+        color: #fffef5;
+        overflow: hidden;
+      }
+      .art,
+      .hero::before {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: -2;
+      }
+      .art {
+        object-fit: cover;
+        object-position: 71% 50%;
+      }
+      .hero::before {
+        content: '';
+        z-index: -1;
+        background: linear-gradient(90deg, rgba(5, 39, 30, 0.75), rgba(5, 39, 30, 0.52) 30%, transparent 64%);
+      }
+      .intro {
+        padding: clamp(48px, 5.3vw, 76px) 6%;
+      }
+      h1 {
+        position: relative;
+        width: fit-content;
+        font-size: clamp(50px, 5vw, 72px);
+        letter-spacing: 0.045em;
+        line-height: 1.18;
+        font-weight: 800;
+      }
+      .sun {
+        position: absolute;
+        right: -0.53em;
+        top: -0.16em;
+        width: 0.56em;
+        height: 0.56em;
+        color: #dbfa99;
+      }
+      .tagline {
+        margin: 14px 0 36px;
+        font-size: clamp(16px, 1.45vw, 19px);
+        letter-spacing: 0.015em;
+      }
+      .install {
+        width: fit-content;
+        min-height: 60px;
+        padding: 12px 24px;
+        gap: 12px;
+        border-radius: 16px;
+        font-size: 19px;
+        font-weight: 700;
+        background: #d9fa8b;
+        color: #123c28;
+        justify-content: center;
+      }
+      .install:hover {
+        background: #e7ffa9;
+      }
+      .install:focus-visible {
+        outline-color: #fff;
+      }
+      .download-arrow {
+        margin-left: 13px;
+      }
+      .version {
+        font-size: 14px;
+        color: #ebf1e6;
+        margin-top: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+      .version span {
+        white-space: nowrap;
+      }
+      .below {
+        display: grid;
+        grid-template-columns: 46fr 54fr;
+        gap: 6%;
+        padding: 52px 3% 48px;
+      }
+      .share {
+        gap: 22px;
+        align-self: start;
+      }
+      .qr {
+        width: 144px;
+        height: 144px;
+        border-radius: 16px;
+        border: 1px solid #dde6de;
+      }
+      h2 {
+        font-size: 21px;
+        font-weight: 700;
+        line-height: 1.45;
+      }
+      .share p,
+      details p,
+      .browser-hint {
+        font-size: 15px;
+        color: #50675c;
+      }
+      .share p {
+        margin: 7px 0 3px;
+      }
+      .copy {
+        background: none;
+        padding: 0;
+        border: 0;
+        cursor: pointer;
+        font-family: inherit;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .fallback {
+        overflow-wrap: anywhere;
+        user-select: all;
+      }
+      .faq h2 {
+        margin-bottom: 6px;
+      }
+      details {
+        border-bottom: 1px solid #dce4db;
+      }
+      summary {
+        list-style: none;
+        padding: 14px 0;
+        cursor: pointer;
+        gap: 12px;
+        font-weight: 550;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      summary::after {
+        content: '';
+        width: 8px;
+        height: 8px;
+        margin: 0 5px 4px 0;
+        flex: none;
+        border-right: 1.8px solid #45695a;
+        border-bottom: 1.8px solid #45695a;
+        transform: rotate(45deg);
+      }
+      details[open] summary::after {
+        transform: rotate(225deg);
+        margin-bottom: -4px;
+      }
+      details p {
+        padding: 0 24px 16px 0;
+      }
+      details a {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        color: #125c42;
+      }
+      footer {
+        border-top: 1px solid #dce4db;
+        padding: 22px 0 32px;
+        color: #526a5d;
+        font-size: 14px;
+      }
+      .browser-hint {
+        font-size: 14px;
+        padding-top: 14px;
+        color: #fbffde;
+      }
+      @media (max-width: 940px) {
+        .below {
+          grid-template-columns: 1fr 1.05fr;
+          gap: 4%;
+          padding-inline: 0;
+        }
+        .qr {
+          width: 120px;
+          height: 120px;
+        }
+        .share {
+          gap: 16px;
+        }
+        h2 {
+          font-size: 19px;
+        }
+        .art {
+          object-position: 65% 50%;
+        }
+        .hero::before {
+          background: linear-gradient(90deg, #072d24e6, rgba(6, 38, 30, 0.61) 39%, transparent 70%);
+        }
+      }
+      @media (max-width: 760px) {
+        body > header,
+        main,
+        footer {
+          width: min(92%, 520px);
+        }
+        header {
+          min-height: 76px;
+          padding: 0 3px;
+        }
+        .identity {
+          gap: 9px;
+          font-size: clamp(14px, 3.6vw, 17px);
+        }
+        .identity img {
+          width: 34px;
+          height: 34px;
+          border-radius: 10px;
+        }
+        .web {
+          font-size: 14px;
+          gap: 3px;
+        }
+        .hero {
+          border-radius: 0;
+          overflow: visible;
+          background: transparent;
+          color: inherit;
+        }
+        .hero::before {
+          display: none;
+        }
+        .art {
+          position: static;
+          display: block;
+          width: 100%;
+          height: auto;
+          aspect-ratio: 1.78;
+          object-position: 85% 50%;
+          border-radius: 20px;
+        }
+        .intro {
+          padding: 28px 6px 0;
+          text-align: center;
+        }
+        h1 {
+          margin: 0 auto;
+          font-size: 38px;
+          letter-spacing: 0.075em;
+        }
+        .sun {
+          color: #559639;
+        }
+        .tagline {
+          margin: 10px 0 22px;
+          font-size: clamp(14px, 3.9vw, 17px);
+          color: #465e53;
+          letter-spacing: 0;
+        }
+        .install {
+          width: 100%;
+          border-radius: 15px;
+          min-height: 56px;
+          color: white;
+          background: #146c4b;
+          font-size: 18px;
+          gap: 10px;
+        }
+        .install:hover {
+          background: #105c41;
+        }
+        .eyes {
+          fill: #146c4b;
+        }
+        .browser-hint {
+          color: #115d42;
+        }
+        .install:focus-visible {
+          outline-color: #146c4b;
+        }
+        .download-arrow {
+          margin-left: 4px;
+        }
+        .version {
+          color: #52685c;
+          font-size: clamp(12px, 3.4vw, 14px);
+          margin-top: 12px;
+        }
+        .below {
+          display: flex;
+          flex-direction: column;
+          gap: 22px;
+          padding: 30px 6px 22px;
+        }
+        .share {
+          order: 2;
+          align-self: center;
+          justify-content: center;
+          text-align: center;
+        }
+        .share .qr,
+        .share h2,
+        .share .qr-hint {
+          display: none;
+        }
+        .copy {
+          margin: auto;
+        }
+        .faq {
+          order: 1;
+        }
+        .faq h2 {
+          font-size: 18px;
+        }
+        summary {
+          font-size: 15px;
+        }
+        details p {
+          font-size: 14px;
+        }
+        footer {
+          display: block;
+          text-align: center;
+          padding: 18px 0 calc(24px + env(safe-area-inset-bottom, 0px));
+          font-size: 13px;
+        }
+      }
+    </style>
+    <script src="/download.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="identity">
+        <img src="/icon-192.png" width="44" height="44" alt="DN" />
+        杭州创营 OPC 社区
+      </div>
+      <a class="web" href="/">
+        打开网页版
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M6 18 18 6M7 6h11v11" />
+        </svg>
+      </a>
+    </header>
+    <main>
+      <div class="hero">
+        <img
+          class="art"
+          src="{{wide}}"
+          srcset="{{narrow}} 960w, {{wide}} 1920w"
+          sizes="(max-width: 760px) 152vw, (max-width: 1240px) 92vw, 1120px"
+          alt=""
+          width="1920"
+          height="640"
+          fetchpriority="high"
+        />
+        <div class="intro">
+          <h1>
+            营里见
+            <svg
+              class="sun"
+              viewBox="0 0 40 40"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-width="4"
+              aria-hidden="true"
+            >
+              <path d="M6 16 9 5M17 20 28 8M22 31 35 28" />
+            </svg>
+          </h1>
+          <p class="tagline">约场活动，聊聊想法，认识营里的新朋友。</p>
+          <a class="install" href="/api/android/preview.apk" aria-describedby="release">
+            <svg height="23" width="26" viewBox="0 0 28 23" fill="currentColor" aria-hidden="true">
+              <path d="M1 19C1 12 7 6 14 6s13 6 13 13H1Z" />
+              <path
+                d="m6 2 4 6m12-6-4 6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+              <g class="eyes" fill="#d9fa8b">
+                <circle cx="8.5" cy="14" r="1.5" />
+                <circle cx="19.5" cy="14" r="1.5" />
+              </g>
+            </svg>
+            下载安卓版
+            <svg
+              class="download-arrow"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+            </svg>
+          </a>
+          <p class="version" id="release">
+            <span>{{version}}</span>
+            ·
+            <span>{{size}} MB</span>
+            ·
+            <span>Android 8.0 及以上</span>
+          </p>
+          <p class="browser-hint" hidden>微信里请点右上角「···」，选择「在浏览器打开」后下载。</p>
+        </div>
+      </div>
+      <div class="below">
+        <aside class="share">
+          <img class="qr" src="{{qr}}" width="148" height="148" alt="营里见下载页二维码" />
+          <div>
+            <h2>用手机扫码下载</h2>
+            <p class="qr-hint">扫码打开本页，再点击下载。</p>
+            <button type="button" class="copy" hidden>
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M10 13a5 5 0 0 0 7.5.5l4-4a5 5 0 0 0-7-7l-2.3 2.3M14 11a5 5 0 0 0-7.5-.5l-4 4a5 5 0 1 0 7 7l2.3-2.3"
+                />
+              </svg>
+              <span role="status">复制下载页链接</span>
+            </button>
+            <p class="fallback" hidden></p>
+          </div>
+        </aside>
+        <section class="faq">
+          <h2>安装说明</h2>
+          <details id="wechat">
+            <summary>在微信里无法下载怎么办？</summary>
+            <p>
+              点右上角「···」，选择「在浏览器打开」，再点「下载安卓版」。下载完成后，打开 APK
+              文件，按系统提示安装。
+            </p>
+          </details>
+          <details>
+            <summary>装过旧版，还需要卸载吗？</summary>
+            <p>无需卸载，直接覆盖安装即可。从 preview.3 起，也可以在 App 的「我的」里点「检查更新」。</p>
+          </details>
+          <details id="ios">
+            <summary>iPhone 怎么用？</summary>
+            <p>
+              用 Safari
+              <a href="/">打开网页版</a>
+              ，点「分享」并选择「添加到主屏幕」，就能从桌面打开营里见。
+            </p>
+          </details>
+        </section>
+      </div>
+    </main>
+    <footer>下载无需登录。进入社区需要已有账号或邀请码。</footer>
+  </body>
+</html>

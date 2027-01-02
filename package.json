@@ -12,6 +12,7 @@
     "build:android": "node scripts/build-android.mjs",
     "test:android-update": "node --test tests/android-settings.test.mjs tests/android-distribution.test.mjs && node tests/android-update-source.mjs && node tests/android-update-worker.mjs && node tests/android-gate-ui.mjs",
     "test:launch": "node --test tests/apple-launch.test.mjs && node tests/launch-ui.mjs",
+    "test:download": "node --test tests/download-page.test.mjs && node tests/download-ui.mjs",
     "test:shared": "node tests/shared-ui.mjs",
     "test:recovery": "node tests/page-recovery-ui.mjs",
     "test:update": "node tests/web-update-ui.mjs",
