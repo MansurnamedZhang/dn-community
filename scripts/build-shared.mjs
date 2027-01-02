@@ -15,6 +15,7 @@ import {
 import config from '../cloudflare.config.ts'
 import { retainAssets, withChunkCache } from './release-assets.mjs'
 import { imageOriginForBuild } from '../src/lib/imageOrigin.ts'
+import { readAndroidReleases } from './android-catalog.mjs'
 
 const project = resolve(import.meta.dirname, '..')
 const review = process.argv.includes('--review-local')
@@ -22,6 +23,7 @@ const review = process.argv.includes('--review-local')
 const root = review ? join(project, '.qa/review-local') : project
 const sourceDirectory = join(root, 'dist/build/shared')
 const cdnOrigin = imageOriginForBuild(process.env.DN_IMAGE_CDN_ORIGIN)
+const androidReleases = review ? [] : readAndroidReleases(project, process.env)
 const env = { ...process.env, UNI_OUTPUT_DIR: sourceDirectory, VITE_DN_MODE: 'shared', DN_CHUNK_MANIFEST: '1' }
 function runScript(...args) {
   const child = spawnSync(process.execPath, args, { cwd: project, env, stdio: 'inherit' })
@@ -103,6 +105,7 @@ await build({
   define: {
     __OPERATOR_RECOVERY__: JSON.stringify(recovery),
     __DN_IMAGE_CDN_ORIGIN__: JSON.stringify(cdnOrigin),
+    __DN_ANDROID_RELEASES__: JSON.stringify(androidReleases),
   },
   legalComments: 'none',
   minify: false,

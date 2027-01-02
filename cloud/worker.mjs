@@ -16,7 +16,9 @@ import { handleAgent } from './agent.mjs'
 import { chatRequest, chatAudience } from '../server/chat.mjs'
 import { identityAction } from '../server/identity.mjs'
 import { enabled as wechatEnabled, wechatIdentity } from './wechat-login.mjs'
+import { androidResponse } from './android-distribution.mjs'
 
+const androidReleases = typeof __DN_ANDROID_RELEASES__ === 'undefined' ? [] : __DN_ANDROID_RELEASES__
 const communityName = 'community-v1'
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -82,6 +84,8 @@ export default {
       return env.ASSETS.fetch(new Request(url, request))
     }
     try {
+      if (url.pathname.startsWith('/api/android/'))
+        return androidResponse(request, url.pathname, env.DN_IMAGE_COS, androidReleases, headers)
       checkSource(request, url, env.DN_MP_APPID)
       // Retired media grants must never reach the community object.
       if (url.pathname.startsWith('/api/images/'))

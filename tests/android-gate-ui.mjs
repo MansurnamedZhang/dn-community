@@ -45,6 +45,30 @@ async function tapFromBottom(page, selector) {
   assert.ok((await page.evaluate(() => window.tapScroll)) > 0, selector + ' must be tapped after scrolling')
 }
 
+function sendUpdatePort(page, fromWindow = false) {
+  return page.evaluate((fromWindow) => {
+    const { port1, port2 } = new MessageChannel()
+    window.updateMessages = []
+    port1.onmessage = (event) => window.updateMessages.push(event.data)
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: 'dn-update-port',
+        source: fromWindow ? window : null,
+        ports: [port2],
+      }),
+    )
+  }, fromWindow)
+}
+
+async function checkWebVersion(page) {
+  await sendUpdatePort(page)
+  await page.locator('.navigation .nav-item').filter({ hasText: '我的' }).tap()
+  await page.locator('.account .web-version').waitFor()
+  assert.equal(await page.locator('.apk-version,.apk-update-check').count(), 0)
+  await Promise.all([page.waitForResponse(origin + '/version.json'), page.locator('.web-update-check').tap()])
+  assert.deepEqual(await page.evaluate(() => window.updateMessages), [])
+}
+
 async function checkBrowser() {
   const page = await phone('HeyTapBrowser/40.10.27.1')
   await page.locator('.gate-name input').waitFor()
@@ -70,6 +94,12 @@ async function checkBrowser() {
   await page.locator('.sync-state.live').waitFor()
   await page.locator('.main-stream').waitFor()
   assert.equal(await page.evaluate(() => window.scrollY), 0, 'sign-in should start at the top of the feed')
+  await checkWebVersion(page)
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator('.sync-state.live').waitFor()
+  await checkWebVersion(page)
+  await page.locator('.account .added-label').filter({ hasText: '已从桌面打开' }).waitFor()
   await page.close()
 }
 
@@ -78,7 +108,11 @@ function androidBack(page) {
 }
 
 async function checkApk() {
-  const page = await phone('DNCommunityAndroid/1.0')
+  const page = await phone('DNCommunityAndroid/1.0.0-preview.3')
+  let webChecks = 0
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/version.json') webChecks++
+  })
   await page.locator('.web-username').waitFor()
   await page.locator('.web-password[type=password]').waitFor()
   assert.match(await page.locator('.welcome').innerText(), /欢迎回来/)
@@ -96,6 +130,24 @@ async function checkApk() {
   await page.locator('.gate-code input').fill(await site.issue())
   await page.locator('.gate-submit').tap()
   await page.locator('.navigation .nav-item').filter({ hasText: '我的' }).tap()
+  const card = page.locator('.account .apk-version')
+  const check = card.locator('.apk-update-check')
+  assert.equal(await card.locator('.version-name').innerText(), '应用版本')
+  assert.equal(await card.locator('.version-id').innerText(), '1.0.0-preview.3')
+  assert.match(await check.innerText(), /检查更新/)
+  assert.equal(await page.locator('.web-version,.web-update-check,.web-update-notice').count(), 0)
+  const url = page.url()
+  await sendUpdatePort(page, true)
+  await check.tap()
+  await card.locator('[role=status]').filter({ hasText: '无法检查更新' }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.updateMessages), [])
+  await sendUpdatePort(page)
+  await check.tap()
+  await page.waitForFunction(() => window.updateMessages.length > 0)
+  assert.deepEqual(await page.evaluate(() => window.updateMessages), ['check'])
+  assert.equal(await card.locator('[role=status]').count(), 0)
+  assert.equal(page.url(), url)
+  assert.equal(webChecks, 0)
   const entry = page.locator('.account .heading .device-pair')
   const panel = page.locator('dialog.device-pair-dialog[open]')
   await entry.tap()
@@ -169,7 +221,7 @@ try {
   await checkComposer()
   assert.deepEqual(errors, [])
   console.log(
-    'PASS Android guidance, login scroll, APK gate, 6/12-digit dialog, media drafts and back navigation',
+    'PASS Android guidance, login scroll, APK gate and update isolation, 6/12-digit dialog, media drafts and back navigation',
   )
 } finally {
   await browser?.close()

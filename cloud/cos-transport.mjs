@@ -14,7 +14,7 @@ function objectPath(id) {
 // COS XML signing, with no query parameters. Fetch supplies Host from the
 // fixed request URL. The second HMAC uses the first digest as ASCII hex.
 // https://cloud.tencent.com/document/product/436/7778
-function authorize(method, path, headers, now, secretId, secretKey) {
+export function authorize(method, path, headers, now, secretId, secretKey) {
   const names = Object.keys(headers).sort()
   const canonical = names.map((name) => name + '=' + encodeURIComponent(headers[name])).join('&')
   const request = [method.toLowerCase(), path, '', canonical, ''].join('\n')

@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -34,8 +36,10 @@ final class SiteClient extends WebViewClient {
     private static final Pattern ASSET = Pattern.compile("(/[A-Za-z0-9_-][A-Za-z0-9_@.-]*)+");
     private final AssetManager assets;
     private final PosterSaver posters;
+    private final UpdateController updates;
+    private WebMessagePort updatePort;
 
-    SiteClient(AssetManager assets, PosterSaver posters) {
+    SiteClient(AssetManager assets, PosterSaver posters, UpdateController updates) {
         boolean validOrigin = BuildConfig.QA
                 ? BuildConfig.ORIGIN.matches("http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}") && SITE.getPort() <= 65535
                 : "https".equals(SITE.getScheme()) && SITE.getHost() != null && SITE.getPort() == -1
@@ -44,17 +48,36 @@ final class SiteClient extends WebViewClient {
         if (!validOrigin) throw new IllegalStateException("Invalid site for this build");
         this.assets = assets;
         this.posters = posters;
+        this.updates = updates;
     }
 
     @Override
     public void onPageStarted(WebView view, String url, Bitmap favicon) {
+        disconnectUpdatePort();
         posters.close();
     }
 
     @Override
     public void onPageFinished(WebView view, String url) {
         Uri page = Uri.parse(url);
-        if (onSite(page) && entry(page)) posters.connect(view, SITE);
+        if (!onSite(page) || !entry(page)) return;
+        posters.connect(view, SITE);
+        if (updatePort != null) return;
+        WebMessagePort[] pair = view.createWebMessageChannel();
+        WebMessagePort connected = pair[0];
+        updatePort = connected;
+        connected.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort sender, WebMessage message) {
+                // No URL, file name, or install command is ever supplied by a web page.
+                if (connected == updatePort && "check".equals(message.getData())) updates.checkNow();
+            }
+        });
+        view.postWebMessage(new WebMessage("dn-update-port", new WebMessagePort[]{pair[1]}), SITE);
+    }
+
+    void disconnectUpdatePort() {
+        if (updatePort != null) updatePort.close();
+        updatePort = null;
     }
 
     private static boolean onSite(Uri url) {

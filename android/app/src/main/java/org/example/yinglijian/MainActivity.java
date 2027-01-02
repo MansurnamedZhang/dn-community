@@ -28,7 +28,10 @@ public final class MainActivity extends Activity {
     private static final String[] IMAGES = {"image/jpeg", "image/png", "image/webp"};
     private static final String MP4 = "video/mp4";
     private WebView web;
+    private FrameLayout content;
     private final PosterSaver posters = new PosterSaver(this);
+    private UpdateController updates;
+    private SiteClient client;
     private ValueCallback<Uri[]> pending;
     private boolean video;
     private boolean multiple;
@@ -36,7 +39,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        FrameLayout content = new FrameLayout(this);
+        updates = new UpdateController(this, state);
+        content = new FrameLayout(this);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             content.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -66,11 +70,12 @@ public final class MainActivity extends Activity {
         settings.setGeolocationEnabled(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " DNCommunityAndroid/1.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " DNCommunityAndroid/" + BuildConfig.VERSION_NAME);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
-        web.setWebViewClient(new SiteClient(getAssets(), posters));
+        client = new SiteClient(getAssets(), posters, updates);
+        web.setWebViewClient(client);
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
@@ -177,7 +182,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle state) {
+        updates.save(state);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
     protected void onPause() {
+        updates.pause();
         web.onPause();
         super.onPause();
     }
@@ -186,13 +198,16 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        updates.resume();
     }
 
     @Override
     protected void onDestroy() {
+        client.disconnectUpdatePort();
+        updates.close();
         posters.close();
         finishSelection(null);
-        ((FrameLayout) web.getParent()).removeView(web);
+        content.removeView(web);
         web.destroy();
         super.onDestroy();
     }

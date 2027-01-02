@@ -1,6 +1,12 @@
 import { imageOriginForBuild } from '../src/lib/imageOrigin.ts'
 import { isWebOrigin, webOriginsForBuild } from '../src/lib/webOrigins.ts'
 
+// These two public URLs are baked into BuildConfig. Keep the same values inside
+// the signed APK so a release cannot accidentally target a different site.
+export function androidEndpoints({ origin, images }) {
+  return JSON.stringify({ origin, images })
+}
+
 // Only public build inputs belong in the APK. The signing key stays on the build machine.
 export function androidSettings(env, port) {
   const applicationId = env.DN_ANDROID_APPLICATION_ID || 'org.example.yinglijian'

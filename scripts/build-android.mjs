@@ -14,7 +14,8 @@ import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
-import { androidSettings } from './android-settings.mjs'
+import { androidEndpoints, androidSettings } from './android-settings.mjs'
+import { previewSigner, versionCode, versionName } from './android-version.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const flags = process.argv.slice(2)
@@ -29,7 +30,8 @@ const platform = join(sdk, 'platforms', process.env.DN_ANDROID_PLATFORM || 'andr
 const java = process.env.JAVA_HOME
 assert.ok(java && existsSync(join(java, 'bin/javac.exe')), 'Set JAVA_HOME to a local JDK')
 const jdk = (name) => join(java, 'bin', name + '.exe')
-const out = join(root, '.qa/android')
+const out = join(root, '.qa/android/preview-' + versionCode)
+const pin = port ? '' : previewSigner(process.env)
 const keys = join(root, '.private/android')
 for (const path of [out, keys]) mkdirSync(path, { recursive: true })
 const tmp = mkdtempSync(join(tmpdir(), 'dn-apk-'))
@@ -55,6 +57,7 @@ function sources(directory, extension) {
 const key = join(keys, 'local-preview.p12')
 const passFile = join(keys, 'local-preview.pass')
 function signer() {
+  if (pin) assert.ok(existsSync(key) && existsSync(passFile), 'Restore the original preview signing files')
   if (!existsSync(key)) {
     if (!existsSync(passFile))
       writeFileSync(passFile, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
@@ -93,6 +96,7 @@ try {
   run(process.execPath, ['scripts/pwa.mjs'], env)
   const version = JSON.parse(readFileSync(join(build, 'version.json'))).version
   const site = dir('assets/site')
+  writeFileSync(path('assets/android-build.json'), androidEndpoints({ origin, images }))
   const allowed =
     /^(?:(?:assets|static|room\/static)\/[\w./@-]+\.(?:js|mjs|css|png|webp|jpe?g|gif|avif|svg|ico|woff2?|ttf|otf)|index\.html|version\.json|manifest\.webmanifest|(?:apple-touch-icon|icon-192|icon-512|icon-maskable)\.png)$/
   for (const item of readdirSync(build, { recursive: true, withFileTypes: true })) {
@@ -108,7 +112,11 @@ try {
   assert.ok(html.includes('content="' + version + '"'))
   for (const [, asset] of html.matchAll(/(?:src|href)="\/([^"]+)"/g))
     assert.ok(existsSync(join(site, asset)), asset)
-  const manifest = readFileSync(join(input, 'AndroidManifest.xml'), 'utf8')
+  const manifest = readFileSync(join(input, 'AndroidManifest.xml'), 'utf8').replace(
+    'android:authorities="org.example.yinglijian.updates"',
+    'android:authorities="' + applicationId + '.updates"',
+  )
+  assert.ok(manifest.includes('android:authorities="' + applicationId + '.updates"'))
   writeFileSync(
     path('AndroidManifest.xml'),
     port
@@ -131,9 +139,9 @@ try {
     '--rename-manifest-package',
     applicationId,
     '--version-code',
-    '10002',
+    String(versionCode),
     '--version-name',
-    '1.0.0-preview.2',
+    versionName,
     '--java',
     dir('generated'),
     path('res.zip'),
@@ -147,7 +155,11 @@ try {
       images +
       '"; static final boolean QA = ' +
       !!port +
-      '; }',
+      '; static final int VERSION_CODE = ' +
+      versionCode +
+      '; static final String VERSION_NAME = "' +
+      versionName +
+      '"; }',
   )
   run(jdk('javac'), [
     '-encoding',
@@ -206,7 +218,16 @@ try {
     path('app.apk'),
     path('aligned.apk'),
   ])
-  run(jdk('java'), ['-jar', apksigner, 'verify', '--verbose', path('app.apk')])
+  const verify = spawnSync(
+    jdk('java'),
+    ['-jar', apksigner, 'verify', '--verbose', '--print-certs', path('app.apk')],
+    { encoding: 'utf8', windowsHide: true },
+  )
+  assert.equal(verify.status, 0, 'APK signature verification failed')
+  if (pin) {
+    const digest = verify.stdout.match(/^Signer #1 certificate SHA-256 digest: ([\da-f]{64})\r?$/im)?.[1]
+    assert.ok(digest?.toLowerCase() === pin, 'Different preview signing certificate')
+  }
   copyFileSync(path('app.apk'), result)
   console.log('APK verified', result, version)
 } finally {

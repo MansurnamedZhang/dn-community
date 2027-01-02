@@ -23,6 +23,7 @@ import DeviceCode from '@/components/DeviceCode.vue'
 // #endif
 // #ifdef H5
 import { useDeskViewState } from '@/lib/deskViewState'
+import { androidAppVersion, checkAndroidUpdate } from '@/lib/webSurface'
 import { checkWebUpdate, webUpdate } from '@/lib/webUpdate'
 import DevicePair from '@/components/DevicePair.vue'
 import InstallGuide from '@/components/InstallGuide.vue'
@@ -30,6 +31,8 @@ import WebIcon from '@/components/web/WebIcon.vue'
 import { keyboardButton, useDesktop } from '@/lib/webLayout'
 
 const desktop = useDesktop()
+const apkVersion = androidAppVersion()
+const updateUnavailable = ref(false)
 const icons = { event: 'calendar-days', topic: 'messages-square', note: 'image' }
 // #endif
 
@@ -274,7 +277,26 @@ async function signOut() {
         </view>
       </view>
       <!-- #ifdef H5 -->
-      <view v-if="isShared && webUpdate.current" class="panel between web-version">
+      <view v-if="apkVersion" class="panel between apk-version">
+        <view>
+          <view class="version-name">应用版本</view>
+          <view class="version-id">{{ apkVersion }}</view>
+        </view>
+        <view class="version-action">
+          <button
+            class="apk-update-check"
+            v-bind="keyboardButton"
+            @tap="updateUnavailable = !checkAndroidUpdate()"
+          >
+            <WebIcon name="rotate-ccw" :size="15" />
+            检查更新
+          </button>
+          <view v-if="updateUnavailable" class="version-status" role="status">
+            无法检查更新，请重新打开应用后重试
+          </view>
+        </view>
+      </view>
+      <view v-else-if="isShared && webUpdate.current" class="panel between web-version">
         <view>
           <view class="version-name">网页版本</view>
           <view class="version-id">{{ webUpdate.current.slice(0, 8) }}</view>
@@ -538,6 +560,7 @@ async function signOut() {
   padding: 4px 16px;
 }
 /* #ifdef H5 */
+.apk-version,
 .web-version {
   margin-top: 16px;
   padding: 12px 16px;
@@ -554,12 +577,19 @@ async function signOut() {
     13px/1.4 ui-monospace,
     monospace;
 }
+.apk-version .version-id {
+  overflow-wrap: anywhere;
+}
+.apk-version .version-action {
+  max-width: 50%;
+}
 .version-action {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   text-align: right;
 }
+.apk-update-check,
 .web-update-check {
   display: flex;
   align-items: center;

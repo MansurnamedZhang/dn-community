@@ -69,6 +69,24 @@ function onAndroidBack(event: Event) {
   }
 }
 
+// Older shells always sent "1.0", independently of the installed APK version.
+export function androidAppVersion() {
+  const marker = /(?:^|\s)DNCommunityAndroid\/(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?=\s|$)/
+  return navigator.userAgent.match(marker)?.[1] ?? ''
+}
+
+let updatePort: MessagePort | undefined
+
+export function checkAndroidUpdate() {
+  if (!updatePort) return false
+  try {
+    updatePort.postMessage('check')
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function initWebSurface() {
   const root = document.documentElement
   const compact = window.matchMedia('(max-width: 959.98px)')
@@ -80,9 +98,15 @@ export function initWebSurface() {
   root.classList.toggle('dn-apk', isApk)
   if (isApk) {
     window.addEventListener('dn-before-back', onAndroidBack)
-    // Android delivers the port once, before the lazy poster page is opened.
+    // Android can deliver both ports before the account or poster page mounts.
     window.addEventListener('message', (event) => {
-      if (event.data !== 'dn-poster-port' || event.source !== null || event.ports.length !== 1) return
+      if (event.source !== null || event.ports.length !== 1) return
+      if (event.data === 'dn-update-port' && androidAppVersion()) {
+        updatePort?.close()
+        updatePort = event.ports[0]
+        return
+      }
+      if (event.data !== 'dn-poster-port') return
       const native = window as Window & { dnPosterPort?: MessagePort }
       native.dnPosterPort?.close()
       native.dnPosterPort = event.ports[0]
